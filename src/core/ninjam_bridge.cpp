@@ -936,6 +936,19 @@ void NinjamBridge::MainThreadTick() {
     std::lock_guard<std::mutex> lock(client_mutex_);
     if (client_ != nullptr) {
       status = client_->GetStatus();
+      const int user_count =
+          status == NJClient::NJC_STATUS_OK ? client_->GetNumUsers() : 0;
+      for (int index = 0; index < kMaxRemoteUsers; ++index) {
+        const char* name = index < user_count
+                               ? client_->GetUserState(index, nullptr, nullptr, nullptr)
+                               : nullptr;
+        auto& previous = remote_solo_roster_[static_cast<std::size_t>(index)];
+        if (previous != (name ? name : "")) {
+          remote_user_solo_mask_.fetch_and(~(std::uint32_t{1} << index),
+                                          std::memory_order_relaxed);
+          previous = name ? name : "";
+        }
+      }
       if (status == NJClient::NJC_STATUS_OK) {
         negotiated_local_channel_limit =
             std::clamp(client_->GetMaxLocalChannels(), 0, kMaxSupportedLocalInputPairs);
@@ -989,7 +1002,7 @@ void NinjamBridge::MainThreadTick() {
               ? (multitrack_wav_clips_enabled_.load(std::memory_order_acquire)
                      ? 2
                      : 1)
-              : 0;
+              : (wav_stem_export_enabled ? 1 : 0);
       client_->SetLogFile(log_path_text.data());
       multitrack_capture_active_ = true;
       DebugLogf("bridge",
@@ -1203,6 +1216,7 @@ void NinjamBridge::MainThreadTick() {
       {
         std::lock_guard<std::mutex> lock(client_mutex_);
         if (client_ != nullptr) {
+          remote_user_solo_mask_.store(0, std::memory_order_relaxed);
           client_->Connect(connection_host_.data(),
                            connection_user_.data(),
                            connection_pass_.data());
@@ -1829,6 +1843,9 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
     }
 
     RemoteUserInfo user_info;
+    user_info.monitor_solo = user_index < kMaxRemoteUsers &&
+        (remote_user_solo_mask_.load(std::memory_order_relaxed) &
+         (std::uint32_t{1} << user_index)) != 0;
     user_info.runtime_user_index = user_index;
     user_info.name = user_name;
     user_info.volume =
@@ -2198,8 +2215,12 @@ void NinjamBridge::MixRemoteChannelAudio(
           ? remote_user_monitor_muted_[static_cast<std::size_t>(user_index)].load(
                 std::memory_order_relaxed)
           : false;
+  const auto solo_mask = remote_user_solo_mask_.load(std::memory_order_relaxed);
+  const bool participant_audible =
+      solo_mask == 0 || (user_index >= 0 && user_index < kMaxRemoteUsers &&
+                        (solo_mask & (std::uint32_t{1} << user_index)) != 0);
   const bool monitor_audible =
-      !participant_muted &&
+      participant_audible && !participant_muted &&
       !slot.monitor_muted.load(std::memory_order_relaxed) &&
       (!monitor_solo_active || slot.monitor_solo.load(std::memory_order_relaxed));
   const bool audition =
@@ -2497,7 +2518,7 @@ void NinjamBridge::SetMultitrackWavClipsEnabled(const bool value) {
     client_->config_savelocalaudio =
         multitrack_capture_enabled_.load(std::memory_order_acquire)
             ? (value ? 2 : 1)
-            : 0;
+            : (wav_stem_export_enabled_.load(std::memory_order_acquire) ? 1 : 0);
   }
 #endif
   DebugLogf("bridge", "SetMultitrackWavClipsEnabled=%d", value ? 1 : 0);
@@ -2609,6 +2630,16 @@ bool NinjamBridge::SetRemoteUserChannelSubscribed(const int user_index,
   (void)value;
   return false;
 #endif
+}
+
+bool NinjamBridge::SetRemoteUserSolo(int user_index, bool value) {
+  if (user_index < 0 || user_index >= kMaxRemoteUsers) return false;
+  const auto bit = std::uint32_t{1} << user_index;
+  if (value)
+    remote_user_solo_mask_.fetch_or(bit, std::memory_order_relaxed);
+  else
+    remote_user_solo_mask_.fetch_and(~bit, std::memory_order_relaxed);
+  return true;
 }
 
 bool NinjamBridge::SetRemoteUserMuted(const int user_index, const bool value) {
@@ -3930,6 +3961,18 @@ bool NinjamBridge::ProtocolSelfTest() const {
             probe.routed_output_buffers_[0].end(), 0.0f);
   std::fill(probe.routed_output_buffers_[1].begin(),
             probe.routed_output_buffers_[1].end(), 0.0f);
+  std::fill(probe.session_capture_left_buffer_.begin(),
+            probe.session_capture_left_buffer_.end(), 0.0f);
+  std::fill(probe.session_capture_right_buffer_.begin(),
+            probe.session_capture_right_buffer_.end(), 0.0f);
+  probe.SetRemoteUserSolo(1, true);
+  probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
+                              static_cast<int>(kFrames));
+  if (!close(probe.session_capture_left_buffer_[0], 0.25f) ||
+      !close(probe.routed_output_buffers_[0][0], 0.0f)) {
+    return false;
+  }
+  probe.SetRemoteUserSolo(1, false);
   std::fill(probe.session_capture_left_buffer_.begin(),
             probe.session_capture_left_buffer_.end(), 0.0f);
   std::fill(probe.session_capture_right_buffer_.begin(),

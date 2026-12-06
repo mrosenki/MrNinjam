@@ -208,6 +208,7 @@ class ConnectionEditorControllerHost {
 
   virtual bool SetRemoteUserChannelSubscribed(int user_index, int channel_index, bool value) = 0;
   virtual bool SetRemoteUserMuted(int user_index, bool value) = 0;
+  virtual bool SetRemoteUserSolo(int, bool) { return false; }
   virtual bool SetRemoteUserVolume(int user_index, double value) = 0;
   virtual bool SetRemoteUserChannelMuted(int user_index, int channel_index, bool value) = 0;
   virtual bool SetRemoteUserChannelSolo(int user_index, int channel_index, bool value) = 0;
@@ -305,6 +306,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void RemoteChannelOutputPairChanged(int output_pair_index) override;
   void RemoteMixerRowPressed(int row_index) override;
   void RemoteParticipantMuteChanged(int user_index, bool value) override;
+  void RemoteParticipantSoloChanged(int user_index, bool value) override;
   void RemoteParticipantLevelChanged(int user_index, double value) override;
   void RemoteMixerRowSubscriptionChanged(int index, bool value) override;
   void RemoteMixerRowMuteChanged(int index, bool value) override;

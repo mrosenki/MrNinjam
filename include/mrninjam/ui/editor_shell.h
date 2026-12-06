@@ -20,6 +20,7 @@ struct EditorShellConfig {
 };
 
 struct RemoteMixerRowViewState {
+  bool participant_solo = false;
   std::string title;
   std::string detail;
   std::string group_key;
@@ -259,6 +260,7 @@ class ConnectionEditorDelegate {
   virtual void RemoteChannelOutputPairChanged(int output_pair_index) = 0;
   virtual void RemoteMixerRowPressed(int row_index) = 0;
   virtual void RemoteParticipantMuteChanged(int user_index, bool value) = 0;
+  virtual void RemoteParticipantSoloChanged(int, bool) {}
   virtual void RemoteParticipantLevelChanged(int user_index, double value) = 0;
   virtual void RemoteMixerRowSubscriptionChanged(int index, bool value) = 0;
   virtual void RemoteMixerRowMuteChanged(int index, bool value) = 0;

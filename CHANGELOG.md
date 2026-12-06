@@ -6,6 +6,11 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.2.18 - DAW test build
+
+- Add participant Solo to Receive monitoring, independent of recording.
+- Display MrNinjam in the plug-in header.
+
 ## 0.2.17 - DAW test build
 
 - Publish explicit Session Mix WAV starting, recording, finalizing, completed,

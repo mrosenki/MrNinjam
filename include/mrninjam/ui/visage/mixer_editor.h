@@ -77,6 +77,7 @@ struct RemoteChannelState {
   int choice_index = -1;
   int participant_user_index = -1;
   bool participant_muted = false;
+  bool participant_solo = false;
   float participant_level = 1.0f;
   bool controls_enabled = true;
 
@@ -248,6 +249,7 @@ struct MixerUiCallbacks {
   std::function<void(double)> on_local_monitor_master_changed;
   std::function<void(int, bool)> on_remote_channel_subscribed_changed;
   std::function<void(int, bool)> on_remote_participant_muted_changed;
+  std::function<void(int, bool)> on_remote_participant_solo_changed;
   std::function<void(int, double)> on_remote_participant_level_changed;
   std::function<void(int, bool)> on_remote_channel_muted_changed;
   std::function<void(int, bool)> on_remote_channel_solo_changed;

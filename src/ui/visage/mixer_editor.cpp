@@ -1486,7 +1486,7 @@ public:
     const float button_width = buttonWidth();
     const float io_width = 76.0f;
     const float io_x = width() - button_width - io_width - 10.0f;
-    DrawText(canvas, "NINJAM  " + state_.version_text, 8.0f, kTextMuted,
+    DrawText(canvas, "MrNinjam  " + state_.version_text, 8.0f, kTextMuted,
              0.0f, 0.0f, button_width + 30.0f, 14.0f);
     const std::string connection_label = connectionButtonLabel();
     const bool connection_error =
@@ -1737,7 +1737,10 @@ public:
     inline_editor_coordinator_ = coordinator;
   }
 
-  void setUserState(int user_index, bool muted, double level) {
+  std::function<void(int, bool)> onSoloChanged;
+
+  void setUserState(int user_index, bool muted, bool solo, double level) {
+    participant_solo_ = solo;
     user_index_ = user_index;
     muted_ = muted;
     if (!level_editor_.isVisible())
@@ -1796,6 +1799,12 @@ public:
     }
     DrawButton(canvas, "M", monitor_controls_.mute_x, 10.0f,
                monitor_controls_.mute_width, 28.0f, muted_, kRed);
+    DrawButton(canvas, "S", soloX(), 10.0f,
+               monitor_controls_.mute_width, 28.0f, participant_solo_, kAmber);
+  }
+
+  float soloX() const {
+    return monitor_controls_.mute_x + monitor_controls_.mute_width + 6.0f;
   }
 
   void mouseDown(const visage::MouseEvent& event) override {
@@ -1807,6 +1816,14 @@ public:
     }
     if (inline_editor_coordinator_)
       inline_editor_coordinator_->commitActive();
+    if (event.position.x >= soloX() &&
+        event.position.x <= soloX() + monitor_controls_.mute_width &&
+        event.position.y >= 10.0f && event.position.y <= 38.0f) {
+      participant_solo_ = !participant_solo_;
+      if (onSoloChanged && user_index_ >= 0) onSoloChanged(user_index_, participant_solo_);
+      redraw();
+      return;
+    }
     if (event.position.x >= monitor_controls_.mute_x - 5.0f &&
         event.position.x <= monitor_controls_.mute_x +
                                 monitor_controls_.mute_width + 5.0f) {
@@ -1945,6 +1962,7 @@ private:
   InlineEditorCoordinator* inline_editor_coordinator_ = nullptr;
   visage::TextEditor level_editor_{"participant-monitor-level-value"};
   MonitorControlLayout monitor_controls_;
+  bool participant_solo_ = false;
 };
 
 class MixerPanel : public visage::Frame, public visage::EventTimer {
@@ -2469,6 +2487,7 @@ public:
   void setRemoteRows(const std::vector<RemoteChannelState>& states,
                      std::function<void(int, bool)> subscribed_changed,
                      std::function<void(int, bool)> participant_muted_changed,
+                     std::function<void(int, bool)> participant_solo_changed,
                      std::function<void(int, double)> participant_level_changed,
                      std::function<void(int, bool)> muted_changed,
                      std::function<void(int, bool)> solo_changed,
@@ -2540,10 +2559,12 @@ public:
                        state.monitor_activity_right));
           group->header->setUserState(state.participant_user_index,
                                       state.participant_muted,
+                                      state.participant_solo,
                                       static_cast<double>(state.participant_level));
         }
       }
       group->header->onMutedChanged = participant_muted_changed;
+      group->header->onSoloChanged = participant_solo_changed;
       group->header->onLevelChanged = participant_level_changed;
       group->header->setMonitorControlLayout(participantMonitorControlLayout());
       group->header->setActivity(activity);
@@ -3350,8 +3371,10 @@ public:
     DrawText(canvas, "RECORDING", 10.0f, kAmber, 18.0f, 16.0f,
              width() - 36.0f, 18.0f);
     DrawText(canvas, recording_active_ ? "Recording"
-                                       : (record_enabled_ ? "Ready to capture"
-                                                          : "Recording unavailable"),
+                      : status_ == "Exporting" ? "Exporting WAV stems"
+                      : status_ == "Recording error" ? "Recording error"
+                      : record_enabled_ ? "Ready to capture"
+                                        : "Recording unavailable",
              17.0f, recording_active_ ? kRed : kText, 18.0f, 40.0f,
              width() - 36.0f, 26.0f);
     drawOption(canvas, "Session mix WAV", session_mix_, true, 82.0f);
@@ -4899,6 +4922,10 @@ public:
           [this](int user_index, bool value) {
             if (ui_callbacks_.on_remote_participant_muted_changed)
               ui_callbacks_.on_remote_participant_muted_changed(user_index, value);
+          },
+          [this](int user_index, bool value) {
+            if (ui_callbacks_.on_remote_participant_solo_changed)
+              ui_callbacks_.on_remote_participant_solo_changed(user_index, value);
           },
           [this](int user_index, double value) {
             if (ui_callbacks_.on_remote_participant_level_changed)

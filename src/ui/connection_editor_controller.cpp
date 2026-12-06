@@ -199,6 +199,7 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
       user_detail += user.channels.size() == 1 ? " channel hidden" : " channels hidden";
     }
     rows.push_back(RemoteMixerRowViewState{
+        .participant_solo = user.monitor_solo,
         .title = (collapsed ? "[+] " : "[-] ") + user.name,
         .detail = user_detail,
         .group_key = group_key,
@@ -1601,6 +1602,13 @@ void ConnectionEditorController::RemoteParticipantMuteChanged(const int user_ind
     notice_text_ = value ? "Participant muted." : "Participant unmuted.";
   }
   if (host_ != nullptr) host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::RemoteParticipantSoloChanged(int user_index, bool value) {
+  if (host_ == nullptr) return;
+  if (!host_->SetRemoteUserSolo(user_index, value))
+    notice_text_ = "Participant solo update failed.";
+  host_->RequestViewRefresh(false);
 }
 
 void ConnectionEditorController::RemoteParticipantLevelChanged(
