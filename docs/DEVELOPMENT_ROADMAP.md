@@ -23,15 +23,25 @@ official binary release.
 
 ## Current baseline
 
-Version `0.2.13` is the accepted `main` development baseline, not a frozen or
-officially distributed release. Its MrNinjam-only naming and compatibility
+The current merged baseline is `0.2.17`. Recording reliability (#1) and the
+controlled interoperability work (#5) are closed. The Windows x64 Actions
+package is available for later hands-on validation.
+
+The next patch adds participant Solo on the Receive monitor path and updates
+the plug-in header to MrNinjam (#13). Initial development and DAW validation
+take place on macOS, followed by Windows and Linux builds. Windows DAW
+validation is a separate later step.
+
+### Earlier integration milestones
+
+Version `0.2.13` was an earlier `main` development baseline.
+Its MrNinjam-only naming and compatibility
 cleanup passed focused REAPER and Bitwig validation in CLAP and VST3, followed
 by Linux, Windows, and macOS CI on the merged commit.
 
-Version `0.2.16` is the current DAW-validated integration candidate. Its
+Version `0.2.16` was a DAW-validated integration milestone. Its
 collapsed RECEIVE layout and reconnect authentication-order corrections pass
-focused Bitwig CLAP and REAPER VST3 testing; cross-platform CI and merge remain
-the gates before it replaces `0.2.13` as the accepted `main` baseline.
+focused Bitwig CLAP and REAPER VST3 testing.
 
 Implemented, automated, and already DAW validated in the integration line:
 
@@ -83,10 +93,10 @@ Current repository gate:
 8. **Completed:** the architecture audit in #7 documented ownership and
    lifecycle boundaries and created focused follow-up issues #15, #16, and #17
    instead of beginning an unbounded rewrite.
-9. **DAW validated; integration pending:** `0.2.15` resolves #20 by preserving
+9. **Completed:** `0.2.15` resolves #20 by preserving
    collapsed RECEIVE layout through live-state refresh, scrolling, and resize.
    The correction passes focused Bitwig CLAP and REAPER VST3 checks.
-10. **DAW validated; integration pending:** `0.2.16` resolves #19 by preparing
+10. **Completed:** `0.2.16` resolves #19 by preparing
     local channel topology before opening the reconnect socket, keeping the
     authentication reply first in the protocol exchange. First-attempt
     reconnect and active LOGS highlighting pass in Bitwig CLAP and REAPER VST3;
@@ -96,9 +106,6 @@ Still requiring product work or broader hands-on evidence:
 
 - focused architecture follow-ups for the CLAP adapter, editor controller, and
   NINJAM bridge (#15, #16, and #17);
-- representative CLAP/VST3 session and legacy-client interoperability (#5);
-- recording eligibility, failure reporting, finalisation, recovery, and
-  exported-content validation (#1);
 - compact mixer usability with realistic participant and channel counts (#2);
   and
 - reproducible Ogg/Vorbis dependencies and macOS 11 compatibility (#3).
@@ -129,19 +136,11 @@ Open at this boundary:
 - #8, #7, and #5 continue after the integration merge rather than
   enlarging the current branch stack.
 
-### Next `0.2.x` milestone — Controlled sessions and focused decomposition
+### Next `0.2.x` milestone — Participant monitoring and branding
 
-Objective: broaden representative session validation from the stable `0.2.16`
-candidate, then reduce structural risk through the focused ownership boundaries
-identified by the completed architecture audit.
-
-Work, in order:
-
-1. Finish integration of the DAW-validated `0.2.16` RECEIVE-layout and
-   reconnect corrections after cross-platform CI.
-2. Run the controlled matrix in
-   [#5](https://github.com/mrosenki/MrNinjam/issues/5) across both hosts and
-   formats, creating focused issues for reproducible findings.
+1. Validate participant Solo and the header on macOS in a live session.
+2. Run cross-platform builds after macOS validation. Schedule hands-on Windows
+   DAW validation separately.
 3. Schedule the bounded decomposition issues
    [#15](https://github.com/mrosenki/MrNinjam/issues/15),
    [#16](https://github.com/mrosenki/MrNinjam/issues/16), and

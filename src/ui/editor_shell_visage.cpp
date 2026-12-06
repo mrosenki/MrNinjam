@@ -204,6 +204,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   std::string participant;
   int participant_user_index = -1;
   bool participant_muted = false;
+  bool participant_solo = false;
   float participant_level = 1.0f;
   for (const auto& row : state.remote_mixer_rows) {
     if (row.is_user_header) {
@@ -212,6 +213,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
         participant.erase(0, 4);
       participant_user_index = row.runtime_user_index;
       participant_muted = row.muted;
+      participant_solo = row.participant_solo;
       participant_level = static_cast<float>(row.level);
       continue;
     }
@@ -242,6 +244,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
         .choice_index = row.remote_channel_choice_index,
         .participant_user_index = participant_user_index,
         .participant_muted = participant_muted,
+        .participant_solo = participant_solo,
         .participant_level = participant_level,
         .controls_enabled = row.controls_enabled,
     });
@@ -387,6 +390,9 @@ public:
         },
         .on_remote_participant_muted_changed = [this](int user_index, bool value) {
           if (delegate_ != nullptr) delegate_->RemoteParticipantMuteChanged(user_index, value);
+        },
+        .on_remote_participant_solo_changed = [this](int user_index, bool value) {
+          if (delegate_ != nullptr) delegate_->RemoteParticipantSoloChanged(user_index, value);
         },
         .on_remote_participant_level_changed = [this](int user_index, double value) {
           if (delegate_ != nullptr)

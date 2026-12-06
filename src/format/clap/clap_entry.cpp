@@ -82,6 +82,10 @@ std::string BuildEditorRecordingStatusText(const bool session_mix_selected,
   if (wav_stem_export_active) {
     return "Exporting";
   }
+  if (wav_stems_selected &&
+      wav_stem_status_text.rfind("WAV stem export failed", 0) == 0) {
+    return "Recording error";
+  }
   if (session_mix_selected) {
     if (session_capture_state ==
         mrninjam::core::SessionCaptureState::kStarting) {
@@ -113,10 +117,8 @@ std::string BuildEditorRecordingStatusText(const bool session_mix_selected,
        remix_status_text == "Multitrack unavailable")) {
     return "Recorder unavailable";
   }
-  if ((session_mix_selected &&
-       session_status_text.rfind("Recording error", 0) == 0) ||
-      (wav_stems_selected &&
-       wav_stem_status_text.rfind("WAV stem export failed", 0) == 0)) {
+  if (session_mix_selected &&
+      session_status_text.rfind("Recording error", 0) == 0) {
     return "Recording error";
   }
   if (wav_stems_selected && wav_stem_status_text.rfind("Saved WAV stems", 0) == 0) {
@@ -1194,6 +1196,10 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
     return instance_ != nullptr &&
            instance_->runtime.SetRemoteUserChannelSubscribed(user_index, channel_index, value);
   }
+  bool SetRemoteUserSolo(int user_index, bool value) override {
+    return instance_ != nullptr && instance_->runtime.SetRemoteUserSolo(user_index, value);
+  }
+
   bool SetRemoteUserMuted(const int user_index, const bool value) override {
     return instance_ != nullptr && instance_->runtime.SetRemoteUserMuted(user_index, value);
   }

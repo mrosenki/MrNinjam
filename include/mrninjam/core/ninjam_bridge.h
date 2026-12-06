@@ -41,6 +41,7 @@ struct RemoteUserChannelInfo {
 };
 
 struct RemoteUserInfo {
+  bool monitor_solo = false;
   int runtime_user_index = -1;
   std::string name;
   double volume = 1.0;
@@ -278,6 +279,7 @@ class NinjamBridge {
   static double ClampRemoteChannelLevel(double value);
   bool SetRemoteUserChannelSubscribed(int user_index, int channel_index, bool value);
   bool SetRemoteUserMuted(int user_index, bool value);
+  bool SetRemoteUserSolo(int user_index, bool value);
   bool SetRemoteUserVolume(int user_index, double value);
   bool SetRemoteUserChannelMuted(int user_index, int channel_index, bool value);
   bool SetRemoteUserChannelSolo(int user_index, int channel_index, bool value);
@@ -581,6 +583,8 @@ class NinjamBridge {
   std::array<RemoteRouteSlot, kMaxRemoteRouteSlots> remote_route_slots_{};
   std::array<std::atomic<double>, kMaxRemoteUsers> remote_user_monitor_levels_{};
   std::array<std::atomic_bool, kMaxRemoteUsers> remote_user_monitor_muted_{};
+  mutable std::atomic<std::uint32_t> remote_user_solo_mask_{0};
+  mutable std::array<std::string, kMaxRemoteUsers> remote_solo_roster_{};
   mutable std::array<std::atomic<int>, kMaxRemoteRouteSlots>
       remote_observed_channel_counts_{};
   mutable std::array<std::atomic<std::uint32_t>, kMaxRemoteRouteSlots>
