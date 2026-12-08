@@ -28,7 +28,7 @@ static_assert(std::string_view(mrninjam::format::clap::kPluginVendor) ==
 static_assert(std::string_view(mrninjam::format::clap::kPluginUrl) ==
               "https://github.com/mrosenki/MrNinjam");
 static_assert(std::string_view(mrninjam::format::clap::kPluginVersion) ==
-              "0.2.18");
+              "0.2.19");
 
 const void* CLAP_ABI HostGetExtension(const clap_host_t* /*host*/,
                                       const char* /*extension_id*/) {

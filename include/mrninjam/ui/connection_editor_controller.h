@@ -19,6 +19,7 @@ EditorActionCapabilities BuildEditorActionCapabilities(int connection_state,
                                                         bool connect_requested);
 
 struct ConnectionEditorRuntimeSnapshot {
+  mrninjam::core::MixerGroupSettings send_group;
   mrninjam::core::SessionOverview overview;
   std::string config_path;
   std::string connection_state_text;
@@ -208,6 +209,7 @@ class ConnectionEditorControllerHost {
 
   virtual bool SetRemoteUserChannelSubscribed(int user_index, int channel_index, bool value) = 0;
   virtual bool SetRemoteUserMuted(int user_index, bool value) = 0;
+  virtual void SetMixerGroup(int, const mrninjam::core::MixerGroupSettings&) {}
   virtual bool SetRemoteUserSolo(int, bool) { return false; }
   virtual bool SetRemoteUserVolume(int user_index, double value) = 0;
   virtual bool SetRemoteUserChannelMuted(int user_index, int channel_index, bool value) = 0;
@@ -306,6 +308,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void RemoteChannelOutputPairChanged(int output_pair_index) override;
   void RemoteMixerRowPressed(int row_index) override;
   void RemoteParticipantMuteChanged(int user_index, bool value) override;
+  void MixerGroupChanged(int index, const mrninjam::core::MixerGroupSettings& settings) override;
   void RemoteParticipantSoloChanged(int user_index, bool value) override;
   void RemoteParticipantLevelChanged(int user_index, double value) override;
   void RemoteMixerRowSubscriptionChanged(int index, bool value) override;

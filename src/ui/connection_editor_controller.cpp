@@ -199,6 +199,7 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
       user_detail += user.channels.size() == 1 ? " channel hidden" : " channels hidden";
     }
     rows.push_back(RemoteMixerRowViewState{
+        .participant_group = user.group,
         .participant_solo = user.monitor_solo,
         .title = (collapsed ? "[+] " : "[-] ") + user.name,
         .detail = user_detail,
@@ -443,6 +444,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.project_sample_rate = snapshot.project_sample_rate;
   state.metronome_level_value = snapshot.metronome_level_value;
   state.metronome_enabled = snapshot.metronome_enabled;
+  state.send_group = snapshot.send_group;
   state.local_monitor_master_value = snapshot.local_monitor_master_value;
   state.active_daw_input_channel_count = snapshot.active_daw_input_channel_count;
   state.active_daw_output_channel_count = snapshot.active_daw_output_channel_count;
@@ -610,9 +612,11 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.metronome_level_bar.enabled = true;
   state.metronome_level_bar.accessibility_text = "Metronome Level preview";
   double selected_channel_peak = 0.0;
-  if (host_ != nullptr && selected_remote_channel.controls_enabled) {
-    selected_channel_peak = host_->GetRemoteUserChannelPeakLevel(selected_remote_user_index_,
-                                                                 selected_remote_channel_index_);
+  for (const auto& row : state.remote_mixer_rows) {
+    if (row.is_selected && row.controls_enabled) {
+      selected_channel_peak = std::max(row.activity_left, row.activity_right);
+      break;
+    }
   }
   state.selected_remote_channel_bar.normalized_value =
       ClampAudioLevelBarValue(selected_channel_peak);
@@ -1602,6 +1606,13 @@ void ConnectionEditorController::RemoteParticipantMuteChanged(const int user_ind
     notice_text_ = value ? "Participant muted." : "Participant unmuted.";
   }
   if (host_ != nullptr) host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::MixerGroupChanged(
+    int index, const mrninjam::core::MixerGroupSettings& settings) {
+  if (host_ == nullptr) return;
+  host_->SetMixerGroup(index, settings);
+  host_->RequestViewRefresh(false);
 }
 
 void ConnectionEditorController::RemoteParticipantSoloChanged(int user_index, bool value) {

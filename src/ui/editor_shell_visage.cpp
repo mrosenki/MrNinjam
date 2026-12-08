@@ -83,6 +83,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.audio_processing_paused = state.audio_processing_paused;
   session.remote_return_level = state.remote_return_value;
   session.remote_return_activity = state.remote_return_bar.normalized_value;
+  session.send_group = state.send_group;
   session.local_monitor_master = state.local_monitor_master_value;
   session.recording_requested = state.recording_requested;
   session.recording_active = state.recording_active;
@@ -204,6 +205,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   std::string participant;
   int participant_user_index = -1;
   bool participant_muted = false;
+  mrninjam::core::MixerGroupSettings participant_group;
   bool participant_solo = false;
   float participant_level = 1.0f;
   for (const auto& row : state.remote_mixer_rows) {
@@ -213,6 +215,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
         participant.erase(0, 4);
       participant_user_index = row.runtime_user_index;
       participant_muted = row.muted;
+      participant_group = row.participant_group;
       participant_solo = row.participant_solo;
       participant_level = static_cast<float>(row.level);
       continue;
@@ -220,6 +223,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
     if (!row.controls_enabled)
       continue;
     session.remote_channels.push_back({
+        .participant_group = participant_group,
         .participant = participant.empty() ? "Remote participant" : participant,
         .channel = row.title,
         .receive_enabled = row.subscribed,
@@ -261,6 +265,9 @@ public:
     editor_.onCloseRequested() += [] { return true; };
     editor_.setReaperKeyboardHint(config_.show_reaper_keyboard_hint);
     editor_.setUiCallbacks({
+        .on_group_changed = [this](int index, const auto& settings) {
+          if (delegate_ != nullptr) delegate_->MixerGroupChanged(index, settings);
+        },
         .on_connect_requested = [this](const mrninjam::ui::mixer::ConnectionUiDraft& draft) {
           if (delegate_ != nullptr)
             delegate_->ConnectRequested(SettingsFromDraft(draft));
