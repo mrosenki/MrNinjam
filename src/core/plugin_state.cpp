@@ -122,6 +122,9 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << "metronome_level=" << state.metronome_level << '\n';
   output << "metronome_enabled=" << (state.metronome_enabled ? 1 : 0) << '\n';
   output << "local_monitor_master=" << state.local_monitor_master << '\n';
+  output << "send_group_gain=" << state.send_group_gain << '\n';
+  output << "send_group_pan=" << state.send_group_pan << '\n';
+  output << "local_monitor_pan=" << state.local_monitor_pan << '\n';
   output << "transmit_mode=" << state.transmit_mode << '\n';
   output << "transmit_bitrate=" << state.transmit_bitrate << '\n';
   output << "active_daw_input_channels=" << state.active_daw_input_channel_count << '\n';
@@ -310,6 +313,18 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
         return false;
       }
       metronome_enabled_seen = true;
+      continue;
+    }
+    if (key == "send_group_gain") {
+      if (!ParseDoubleStrict(value, &parsed.send_group_gain)) return false;
+      continue;
+    }
+    if (key == "send_group_pan") {
+      if (!ParseDoubleStrict(value, &parsed.send_group_pan)) return false;
+      continue;
+    }
+    if (key == "local_monitor_pan") {
+      if (!ParseDoubleStrict(value, &parsed.local_monitor_pan)) return false;
       continue;
     }
     if (key == "local_monitor_master") {

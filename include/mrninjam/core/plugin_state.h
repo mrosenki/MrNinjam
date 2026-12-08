@@ -42,6 +42,9 @@ struct PersistedPluginState {
   double metronome_level = 0.0;
   bool metronome_enabled = true;
   double local_monitor_master = 1.0;
+  double send_group_gain = 1.0;
+  double send_group_pan = 0.0;
+  double local_monitor_pan = 0.0;
   int transmit_mode = 1;
   int transmit_bitrate = 128;
   int active_daw_input_channel_count = 16;

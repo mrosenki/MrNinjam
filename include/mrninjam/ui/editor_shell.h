@@ -20,6 +20,7 @@ struct EditorShellConfig {
 };
 
 struct RemoteMixerRowViewState {
+  mrninjam::core::MixerGroupSettings participant_group;
   bool participant_solo = false;
   std::string title;
   std::string detail;
@@ -114,6 +115,7 @@ struct EditorActionCapabilities {
 };
 
 struct ConnectionEditorViewState {
+  mrninjam::core::MixerGroupSettings send_group;
   mrninjam::core::ConnectionSettings settings;
   std::string config_path;
   std::string connection_state_text;
@@ -260,6 +262,7 @@ class ConnectionEditorDelegate {
   virtual void RemoteChannelOutputPairChanged(int output_pair_index) = 0;
   virtual void RemoteMixerRowPressed(int row_index) = 0;
   virtual void RemoteParticipantMuteChanged(int user_index, bool value) = 0;
+  virtual void MixerGroupChanged(int, const mrninjam::core::MixerGroupSettings&) {}
   virtual void RemoteParticipantSoloChanged(int, bool) {}
   virtual void RemoteParticipantLevelChanged(int user_index, double value) = 0;
   virtual void RemoteMixerRowSubscriptionChanged(int index, bool value) = 0;

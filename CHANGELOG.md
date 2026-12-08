@@ -6,6 +6,14 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.2.19 - DAW test build
+
+- Add SEND group gain, balance, and peak displays, plus local monitor balance.
+- Add per-participant RECORD gain, balance, mute, solo, and peak displays,
+  plus monitor balance.
+- Add participant-wide Receive and Audition Record controls that preserve
+  individual track settings.
+
 ## 0.2.18 - DAW test build
 
 - Add participant Solo to Receive monitoring, independent of recording.

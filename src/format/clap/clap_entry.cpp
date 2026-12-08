@@ -732,6 +732,7 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
       instance->pending_metronome_enabled_dirty.load(std::memory_order_acquire)
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
+  snapshot.send_group = instance->runtime.GetMixerGroup(-1);
   snapshot.local_monitor_master_value = instance->runtime.GetLocalMonitorMaster();
   snapshot.transmit_mode_value =
       instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
@@ -1196,6 +1197,10 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
     return instance_ != nullptr &&
            instance_->runtime.SetRemoteUserChannelSubscribed(user_index, channel_index, value);
   }
+  void SetMixerGroup(int index, const mrninjam::core::MixerGroupSettings& settings) override {
+    if (instance_ != nullptr) instance_->runtime.SetMixerGroup(index, settings);
+  }
+
   bool SetRemoteUserSolo(int user_index, bool value) override {
     return instance_ != nullptr && instance_->runtime.SetRemoteUserSolo(user_index, value);
   }
@@ -2231,6 +2236,10 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
   state.local_monitor_master = instance->runtime.GetLocalMonitorMaster();
+  const auto send_group = instance->runtime.GetMixerGroup(-1);
+  state.send_group_gain = send_group.gain;
+  state.send_group_pan = send_group.pan;
+  state.local_monitor_pan = send_group.monitor_pan;
   state.transmit_mode = instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
                             ? instance->pending_transmit_mode.load(std::memory_order_acquire)
                             : instance->runtime.GetTransmitMode();
@@ -2364,6 +2373,9 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
   instance->runtime.SetMetronomeLevel(state.metronome_level);
   instance->runtime.SetMetronomeEnabled(state.metronome_enabled);
   instance->runtime.SetLocalMonitorMaster(state.local_monitor_master);
+  instance->runtime.SetMixerGroup(-1, {.gain = state.send_group_gain,
+                                      .pan = state.send_group_pan,
+                                      .monitor_pan = state.local_monitor_pan});
   instance->runtime.SetTransmitMode(
       mrninjam::core::NinjamBridge::ClampTransmitMode(state.transmit_mode));
   instance->runtime.SetTransmitBitrate(

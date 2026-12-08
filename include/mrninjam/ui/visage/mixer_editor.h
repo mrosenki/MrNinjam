@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mrninjam/core/ninjam_bridge.h"
 #include "mrninjam/core/server_license_consent.h"
 
 #include <visage/app.h>
@@ -55,6 +56,7 @@ struct LocalInputState {
 };
 
 struct RemoteChannelState {
+  mrninjam::core::MixerGroupSettings participant_group;
   std::string participant;
   std::string channel;
   bool receive_enabled = true;
@@ -133,6 +135,7 @@ struct RawSessionImportUiState {
 };
 
 struct SessionUiState {
+  mrninjam::core::MixerGroupSettings send_group;
   bool uses_live_backend = false;
   std::string version_text = "prototype";
   std::string connection_state_text = "Connected";
@@ -212,6 +215,7 @@ struct RawExportUiOptions {
 };
 
 struct MixerUiCallbacks {
+  std::function<void(int, const mrninjam::core::MixerGroupSettings&)> on_group_changed;
   std::function<void(const ConnectionUiDraft&)> on_connect_requested;
   std::function<void()> on_disconnect_requested;
   std::function<void()> on_server_license_accepted;

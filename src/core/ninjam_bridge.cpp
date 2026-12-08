@@ -718,6 +718,20 @@ bool NinjamBridge::Initialize(const double sample_rate) {
   if (client_ == nullptr) {
     client_ = new MrNinjamNJClient();
   }
+  client_->RemoteReceive_User = this;
+  client_->RemoteReceiveCallback = [](void* context, int index, const char* name) {
+    const auto& bridge = *static_cast<NinjamBridge*>(context);
+    if (name == nullptr) return true;
+    if (index >= 0 && index < kMaxRemoteUsers &&
+        bridge.remote_solo_roster_[index] == name)
+      return bridge.remote_groups_[index].receive.load();
+    // The upstream roster can compact inside Run before the next main tick.
+    for (std::size_t slot = 0; slot < bridge.remote_solo_roster_.size(); ++slot) {
+      if (bridge.remote_solo_roster_[slot] == name)
+        return bridge.remote_groups_[slot].receive.load();
+    }
+    return true;
+  };
   client_->RemoteChannelAudio_User = this;
   client_->RemoteChannelAudioCallback = &NinjamBridge::RemoteChannelAudioCallback;
   client_->LicenseAgreement_User = this;
@@ -938,18 +952,59 @@ void NinjamBridge::MainThreadTick() {
       status = client_->GetStatus();
       const int user_count =
           status == NJClient::NJC_STATUS_OK ? client_->GetNumUsers() : 0;
-      for (int index = 0; index < kMaxRemoteUsers; ++index) {
-        const char* name = index < user_count
-                               ? client_->GetUserState(index, nullptr, nullptr, nullptr)
-                               : nullptr;
-        auto& previous = remote_solo_roster_[static_cast<std::size_t>(index)];
-        if (previous != (name ? name : "")) {
-          remote_user_solo_mask_.fetch_and(~(std::uint32_t{1} << index),
-                                          std::memory_order_relaxed);
-          previous = name ? name : "";
+      std::array<std::string_view, kMaxRemoteUsers> roster{};
+      for (int index = 0; index < std::min(user_count, kMaxRemoteUsers); ++index) {
+        const char* name = client_->GetUserState(index, nullptr, nullptr, nullptr);
+        if (name != nullptr) roster[index] = name;
+      }
+      if (!std::equal(roster.begin(), roster.end(), remote_solo_roster_.begin())) {
+        std::array<MixerGroupSettings, kMaxRemoteUsers> previous_groups{};
+        std::array<std::uint32_t, kMaxRemoteUsers> previous_disabled{};
+        for (int index = 0; index < kMaxRemoteUsers; ++index) {
+          previous_groups[index] = GetMixerGroup(index);
+          previous_disabled[index] = remote_groups_[index].disabled_tracks;
         }
+        const auto previous_monitor_solos = remote_user_solo_mask_.load();
+        std::uint32_t monitor_solos = 0;
+        std::uint32_t record_solos = 0;
+        for (int index = 0; index < kMaxRemoteUsers; ++index) {
+          const auto previous = std::find(remote_solo_roster_.begin(),
+                                          remote_solo_roster_.end(), roster[index]);
+          MixerGroupSettings settings;
+          std::uint32_t disabled = 0;
+          const auto bit = std::uint32_t{1} << index;
+          if (!roster[index].empty() && previous != remote_solo_roster_.end()) {
+            const auto old_index = previous - remote_solo_roster_.begin();
+            settings = previous_groups[old_index];
+            disabled = previous_disabled[old_index];
+            if (previous_monitor_solos & (std::uint32_t{1} << old_index))
+              monitor_solos |= bit;
+          }
+          auto& group = remote_groups_[index];
+          group.receive.store(settings.receive);
+          group.audition.store(settings.audition);
+          group.muted.store(settings.muted);
+          group.gain.store(settings.gain);
+          group.pan.store(settings.pan);
+          group.monitor_pan.store(settings.monitor_pan);
+          group.disabled_tracks = disabled;
+          if (settings.solo) record_solos |= bit;
+        }
+        remote_user_solo_mask_.store(monitor_solos);
+        record_group_solo_mask_.store(record_solos);
+        for (int index = 0; index < kMaxRemoteUsers; ++index)
+          remote_solo_roster_[index] = roster[index];
       }
       if (status == NJClient::NJC_STATUS_OK) {
+        for (int index = 0; index < std::min(user_count, kMaxRemoteUsers); ++index) {
+          if (remote_groups_[index].receive.load()) continue;
+          for (int ordinal = 0; ; ++ordinal) {
+            const int channel = client_->EnumUserChannels(index, ordinal);
+            if (channel < 0) break;
+            client_->SetUserChannelState(index, channel, true, false,
+                                        false, 0, false, 0, false, false, false, false);
+          }
+        }
         negotiated_local_channel_limit =
             std::clamp(client_->GetMaxLocalChannels(), 0, kMaxSupportedLocalInputPairs);
       }
@@ -1843,6 +1898,7 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
     }
 
     RemoteUserInfo user_info;
+    user_info.group = GetMixerGroup(user_index);
     user_info.monitor_solo = user_index < kMaxRemoteUsers &&
         (remote_user_solo_mask_.load(std::memory_order_relaxed) &
          (std::uint32_t{1} << user_index)) != 0;
@@ -1893,6 +1949,12 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
       channel_info.key =
           std::to_string(user_index) + "\x1f" + std::to_string(channel_id);
       channel_info.subscribed = subscribed;
+      if (user_index < kMaxRemoteUsers && channel_id < 32 &&
+          !user_info.group.receive) {
+        channel_info.subscribed =
+            (remote_groups_[user_index].disabled_tracks &
+             (std::uint32_t{1} << channel_id)) == 0;
+      }
       const int route_slot = RemoteRouteSlotIndex(user_index, channel_id);
       if (route_slot >= 0) {
         const auto& route =
@@ -1929,15 +1991,15 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
                                                                  : kChannelModeNormal);
       const int decoder_channel_count =
           client_->GetUserChannelCount(user_index, channel_id);
-      const int observed_channel_count =
-          route_slot >= 0
-              ? remote_observed_channel_counts_[static_cast<std::size_t>(
-                    route_slot)]
-                    .load(std::memory_order_acquire)
-              : 0;
-      channel_info.channel_count =
-          observed_channel_count > 0 ? observed_channel_count
-                                     : decoder_channel_count;
+      channel_info.channel_count = decoder_channel_count;
+      if (route_slot >= 0) {
+        auto& observed = remote_observed_channel_counts_[static_cast<std::size_t>(route_slot)];
+        if (decoder_channel_count > 0) {
+          int unknown = 0;
+          observed.compare_exchange_strong(unknown, decoder_channel_count);
+        }
+        channel_info.channel_count = observed.load(std::memory_order_acquire);
+      }
       user_info.channels.push_back(std::move(channel_info));
     }
 
@@ -2207,7 +2269,11 @@ void NinjamBridge::MixRemoteChannelAudio(
       [](const RemoteRouteSlot& candidate) {
         return candidate.monitor_solo.load(std::memory_order_relaxed);
       });
+  const auto group = GetMixerGroup(user_index);
+  if (!group.receive) return;
+  const auto record_group_mask = record_group_solo_mask_.load();
   const bool record_audible =
+      !group.muted && (record_group_mask == 0 || group.solo) &&
       !slot.record_muted.load(std::memory_order_relaxed) &&
       (!record_solo_active || slot.record_solo.load(std::memory_order_relaxed));
   const bool participant_muted =
@@ -2224,7 +2290,7 @@ void NinjamBridge::MixRemoteChannelAudio(
       !slot.monitor_muted.load(std::memory_order_relaxed) &&
       (!monitor_solo_active || slot.monitor_solo.load(std::memory_order_relaxed));
   const bool audition =
-      slot.audition_record.load(std::memory_order_relaxed);
+      group.audition || slot.audition_record.load(std::memory_order_relaxed);
   const float participant_level =
       user_index >= 0 && user_index < kMaxRemoteUsers
           ? static_cast<float>(
@@ -2236,7 +2302,7 @@ void NinjamBridge::MixRemoteChannelAudio(
   const float record_level =
       record_audible
           ? static_cast<float>(ClampRemoteChannelLevel(
-                slot.record_level.load(std::memory_order_relaxed)))
+                slot.record_level.load(std::memory_order_relaxed)) * group.gain)
           : 0.0f;
   const float record_pan = static_cast<float>(
       std::clamp(slot.record_pan.load(std::memory_order_relaxed), -1.0, 1.0));
@@ -2261,16 +2327,16 @@ void NinjamBridge::MixRemoteChannelAudio(
     const float source_right = stereo ? right[frame] : source_left;
     const float record_left =
         source_left * record_level *
-        (record_pan > 0.0f ? 1.0f - record_pan : 1.0f);
+        (record_pan > 0.0f ? 1.0f - record_pan : 1.0f) * (1.0 - std::max(0.0, group.pan));
     const float record_right =
         source_right * record_level *
-        (record_pan < 0.0f ? 1.0f + record_pan : 1.0f);
+        (record_pan < 0.0f ? 1.0f + record_pan : 1.0f) * (1.0 + std::min(0.0, group.pan));
     const float monitor_left =
         source_left * monitor_level *
-        (monitor_pan > 0.0f ? 1.0f - monitor_pan : 1.0f);
+        (monitor_pan > 0.0f ? 1.0f - monitor_pan : 1.0f) * (1.0 - std::max(0.0, group.monitor_pan));
     const float monitor_right =
         source_right * monitor_level *
-        (monitor_pan < 0.0f ? 1.0f + monitor_pan : 1.0f);
+        (monitor_pan < 0.0f ? 1.0f + monitor_pan : 1.0f) * (1.0 + std::min(0.0, group.monitor_pan));
     record_peak_left = std::max(record_peak_left, std::fabs(record_left));
     record_peak_right = std::max(record_peak_right, std::fabs(record_right));
     monitor_peak_left = std::max(monitor_peak_left, std::fabs(monitor_left));
@@ -2605,6 +2671,15 @@ bool NinjamBridge::SetRemoteUserChannelSubscribed(const int user_index,
   std::lock_guard<std::mutex> lock(client_mutex_);
   if (client_ == nullptr) {
     return false;
+  }
+  if (user_index >= 0 && user_index < kMaxRemoteUsers &&
+      channel_index >= 0 && channel_index < 32 &&
+      !remote_groups_[user_index].receive.load()) {
+    auto& disabled = remote_groups_[user_index].disabled_tracks;
+    const auto bit = std::uint32_t{1} << channel_index;
+    if (value) disabled &= ~bit;
+    else disabled |= bit;
+    return true;
   }
   client_->SetUserChannelState(user_index,
                                channel_index,
@@ -2963,6 +3038,54 @@ void NinjamBridge::ReplaceLocalInputRoutes(
   }
   local_input_routes_ = normalized;
   PublishLocalInputRoutingSnapshotLocked();
+}
+
+MixerGroupSettings NinjamBridge::GetMixerGroup(int user_index) const {
+  if (user_index < -1 || user_index >= kMaxRemoteUsers) return {};
+  const auto& group = user_index < 0 ? send_group_ : remote_groups_[user_index];
+  return {group.gain.load(), group.pan.load(), group.monitor_pan.load(),
+          group.muted.load(),
+          user_index >= 0 && (record_group_solo_mask_.load() &
+                              (std::uint32_t{1} << user_index)) != 0,
+          group.receive.load(), group.audition.load()};
+}
+
+void NinjamBridge::SetMixerGroup(int user_index, const MixerGroupSettings& settings) {
+  if (user_index < -1 || user_index >= kMaxRemoteUsers) return;
+  std::lock_guard<std::mutex> lock(client_mutex_);
+  auto& group = user_index < 0 ? send_group_ : remote_groups_[user_index];
+  group.gain.store(ClampRemoteChannelLevel(settings.gain));
+  group.pan.store(std::clamp(settings.pan, -1.0, 1.0));
+  group.monitor_pan.store(std::clamp(settings.monitor_pan, -1.0, 1.0));
+  if (user_index < 0) return;
+  const auto bit = std::uint32_t{1} << user_index;
+  if (settings.solo) record_group_solo_mask_.fetch_or(bit);
+  else record_group_solo_mask_.fetch_and(~bit);
+  group.muted.store(settings.muted);
+  group.audition.store(settings.audition);
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  if (client_ != nullptr && client_->GetStatus() == NJClient::NJC_STATUS_OK &&
+      group.receive.load() != settings.receive) {
+    if (!settings.receive) group.disabled_tracks = 0;
+    group.receive.store(settings.receive);
+    for (int ordinal = 0; ; ++ordinal) {
+      const int channel = client_->EnumUserChannels(user_index, ordinal);
+      if (channel < 0) break;
+      if (channel >= 32) continue;
+      const auto track_bit = std::uint32_t{1} << channel;
+      if (!settings.receive) {
+        bool subscribed = false;
+        client_->GetUserChannelState(user_index, channel, &subscribed,
+                                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+        if (!subscribed) group.disabled_tracks |= track_bit;
+      }
+      client_->SetUserChannelState(
+          user_index, channel, true,
+          settings.receive && !(group.disabled_tracks & track_bit),
+          false, 0, false, 0, false, false, false, false);
+    }
+  }
+#endif
 }
 
 void NinjamBridge::SetLocalMonitorMaster(const double value) {
@@ -3453,6 +3576,9 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
   const LocalInputRoutingSnapshot& routing_snapshot =
       *routing_snapshot_read.snapshot;
   const auto& local_input_routes = routing_snapshot.routes;
+  const auto send_group = GetMixerGroup(-1);
+  const float send_left = static_cast<float>(send_group.gain * (1.0 - std::max(0.0, send_group.pan)));
+  const float send_right = static_cast<float>(send_group.gain * (1.0 + std::min(0.0, send_group.pan)));
   const bool capture_session_mix =
       !apply_gain && session_capture_recorder_.IsActive();
   const bool capture_local_stems =
@@ -3514,7 +3640,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
       for (std::size_t frame = 0; frame < frame_count; ++frame) {
         if (input_channels[left_index] != nullptr) {
           const float raw = std::fabs(input_channels[left_index][frame]);
-          const float processed = raw * left_gain;
+          const float processed = raw * left_gain * send_left;
           left_peak = std::max(left_peak, processed);
           monitor_left_peak =
               std::max(monitor_left_peak, raw * monitor_left_gain);
@@ -3523,7 +3649,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
         if (source_count == 2 && right_index < input_channel_count &&
             input_channels[right_index] != nullptr) {
           const float raw = std::fabs(input_channels[right_index][frame]);
-          const float processed = raw * right_gain;
+          const float processed = raw * right_gain * send_right;
           right_peak = std::max(right_peak, processed);
           monitor_right_peak =
               std::max(monitor_right_peak, raw * monitor_right_gain);
@@ -3587,8 +3713,8 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
                   ? input_channels[static_cast<std::size_t>(source_start + 1)]
                                   [frame]
                   : left;
-          const float routed_left = left * left_gain;
-          const float routed_right = right * right_gain;
+          const float routed_left = left * left_gain * send_left;
+          const float routed_right = right * right_gain * send_right;
           if (capture_session_mix) {
             session_capture_left_buffer_[frame] += routed_left;
             session_capture_right_buffer_[frame] += routed_right;
@@ -3640,7 +3766,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
     }
     std::array<float*, kMaxSupportedAudioChannels> runtime_in{};
     const bool send_solo_active = routing_snapshot.send_solo_active;
-    bool needs_send_scaling = send_solo_active;
+    bool needs_send_scaling = send_solo_active || send_group.gain != 1.0 || send_group.pan != 0.0;
     for (const auto& route : local_input_routes) {
       const int source_start = route.source_channel_index;
       if (!route.configured || source_start < 0 ||
@@ -3679,8 +3805,9 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
                               ? static_cast<float>(std::clamp(route.send_pan, -1.0, 1.0))
                               : 0.0f;
         const float channel_gains[2] = {
-            send_gain * (pan > 0.0f ? 1.0f - pan : 1.0f),
-            send_gain * (pan < 0.0f ? 1.0f + pan : 1.0f)};
+            send_gain * (pan > 0.0f ? 1.0f - pan : 1.0f) *
+                (source_count == 1 ? static_cast<float>(send_group.gain) : send_left),
+            send_gain * (pan < 0.0f ? 1.0f + pan : 1.0f) * send_right};
         const std::size_t left_index = static_cast<std::size_t>(source_start);
         const std::size_t right_index = left_index + 1;
         for (const std::size_t channel_index : {left_index, right_index}) {
@@ -3768,7 +3895,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
                                              ClampLocalInputSendLevel(route.send_level))
                                        : static_cast<float>(
                                              ClampLocalInputMonitorLevel(route.monitor_level));
-        const float effective_monitor_gain = monitor_gain * monitor_master;
+        const float effective_monitor_gain = monitor_gain * (audition_send ? 1.0f : monitor_master);
         if (effective_monitor_gain <= 0.0f) {
           continue;
         }
@@ -3791,6 +3918,8 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
                               : 0.0f;
         route_left *= pan > 0.0f ? 1.0f - pan : 1.0f;
         route_right *= pan < 0.0f ? 1.0f + pan : 1.0f;
+        route_left *= audition_send ? send_left : static_cast<float>(1.0 - std::max(0.0, send_group.monitor_pan));
+        route_right *= audition_send ? send_right : static_cast<float>(1.0 + std::min(0.0, send_group.monitor_pan));
         if (route.output_pair_index < kStereoOutputRouteCount) {
           const int first_channel = route.output_pair_index * 2;
           if (first_channel + 1 >= active_output_channel_count) continue;
@@ -3980,10 +4109,30 @@ bool NinjamBridge::ProtocolSelfTest() const {
   slot.audition_record.store(true, std::memory_order_relaxed);
   probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
                               static_cast<int>(kFrames));
-  return close(probe.session_capture_left_buffer_[0], 0.25f) &&
-         close(probe.session_capture_right_buffer_[0], 0.125f) &&
-         close(probe.routed_output_buffers_[0][0], 0.25f) &&
-         close(probe.routed_output_buffers_[1][0], 0.125f);
+  if (!close(probe.session_capture_left_buffer_[0], 0.25f) ||
+      !close(probe.session_capture_right_buffer_[0], 0.125f) ||
+      !close(probe.routed_output_buffers_[0][0], 0.25f) ||
+      !close(probe.routed_output_buffers_[1][0], 0.125f)) return false;
+
+  slot.audition_record.store(false);
+  probe.SetMixerGroup(0, {.gain = 0.5, .pan = 1.0, .audition = true});
+  for (auto* buffer : {&probe.session_capture_left_buffer_,
+                       &probe.session_capture_right_buffer_,
+                       &probe.routed_output_buffers_[0],
+                       &probe.routed_output_buffers_[1]}) {
+    std::fill(buffer->begin(), buffer->end(), 0.0f);
+  }
+  probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
+                              static_cast<int>(kFrames));
+  if (!close(probe.session_capture_left_buffer_[0], 0.0f) ||
+      !close(probe.session_capture_right_buffer_[0], 0.0625f) ||
+      !close(probe.routed_output_buffers_[1][0], 0.0625f) ||
+      slot.audition_record.load()) return false;
+  probe.SetMixerGroup(0, {.gain = 0.5, .pan = 1.0, .muted = true});
+  probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
+                              static_cast<int>(kFrames));
+  return close(probe.session_capture_right_buffer_[0], 0.0625f) &&
+         close(probe.routed_output_buffers_[0][0], 0.0625f);
 }
 
 RealtimePipelineDiagnostics NinjamBridge::GetRealtimePipelineDiagnostics() const {

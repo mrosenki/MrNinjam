@@ -1696,6 +1696,106 @@ public:
   }
 };
 
+class GroupControlStrip {
+public:
+  using Settings = mrninjam::core::MixerGroupSettings;
+  Settings settings;
+  std::function<void(const Settings&)> changed;
+  void pushPeaks(float left, float right) {
+    peak_left_.Push(left);
+    peak_right_.Push(right);
+  }
+
+  void advanceMeters(float seconds) {
+    peak_left_.Advance(seconds);
+    peak_right_.Advance(seconds);
+  }
+
+  void draw(visage::Canvas& canvas, float width, float top, bool remote) const {
+    const float cell = (width - 20.0f) / 5.0f;
+    DrawText(canvas, remote ? "RECORD" : "SEND", 10.0f, kAmber,
+             10, top, cell, 15);
+    DrawText(canvas, FormatLevelCompact(static_cast<float>(settings.gain)),
+             10.0f, kText, 10, top, cell, 15, visage::Font::kRight);
+    DrawSlider(canvas, 10, top + 23, cell,
+               SliderPositionForGain(static_cast<float>(settings.gain), kMaximumFaderDb),
+               kAmber, SliderPositionForGain(1.0f, kMaximumFaderDb));
+    DrawStereoMeter(canvas, 18 + cell, top + 11, std::max(1.0f, cell - 16),
+                    16, peak_left_.level(), peak_right_.level(),
+                    std::max(peak_left_.level(), peak_right_.level()) >= 1.0f);
+    drawPan(canvas, 10 + 2 * cell, cell - 8, top, "PAN", settings.pan, kAmber);
+    drawPan(canvas, 10 + 3 * cell, cell - 8, top, "MON PAN", settings.monitor_pan, kCyan);
+    if (remote) {
+      DrawButton(canvas, "M", 10 + 4 * cell, top + 4, cell * 0.46f, 25,
+                 settings.muted, kRed);
+      DrawButton(canvas, "S", 10 + 4.5f * cell, top + 4, cell * 0.46f, 25,
+                 settings.solo, kAmber);
+      DrawButton(canvas, settings.receive ? "Receive ON" : "Receive OFF",
+                 10, top + 37, 2 * cell - 6, 24, settings.receive, kCyan);
+      DrawButton(canvas, "Audition Record", 10 + 2 * cell, top + 37,
+                 3 * cell - 6, 24, settings.receive && settings.audition, kAmber);
+    }
+  }
+
+  bool mouseDown(const visage::MouseEvent& event, float width, float top, bool remote) {
+    drag_cell_ = -1;
+    if (event.position.y < top || !event.isLeftButton()) return false;
+    const float cell = (width - 20.0f) / 5.0f;
+    if (cell <= 0.0f) return true;
+    const float column = (event.position.x - 10) / cell;
+    if (column < 0 || column >= 5) return true;
+    if (remote && event.position.y >= top + 37) {
+      if (column < 2) settings.receive = !settings.receive;
+      else if (settings.receive) settings.audition = !settings.audition;
+      else return true;
+    } else if (remote && column >= 4) {
+      if (column < 4.5f) settings.muted = !settings.muted;
+      else settings.solo = !settings.solo;
+    } else {
+      drag_cell_ = static_cast<int>(column);
+      if (drag_cell_ == 1 || drag_cell_ == 4) {
+        drag_cell_ = -1;
+        return true;
+      }
+      update(event.position.x, width, event.repeatClickCount() == 2);
+      return true;
+    }
+    if (changed) changed(settings);
+    return true;
+  }
+
+  bool mouseDrag(float x, float width) {
+    if (drag_cell_ < 0) return false;
+    update(x, width, false);
+    return true;
+  }
+
+  void mouseUp() { drag_cell_ = -1; }
+
+private:
+  static void drawPan(visage::Canvas& canvas, float x, float width, float top,
+                      const char* label, double pan, unsigned int accent) {
+    DrawText(canvas, label, 9, kTextMuted, x, top, width, 15);
+    DrawPanSlider(canvas, x, top + 23, width, static_cast<float>(pan), accent);
+  }
+
+  void update(float x, float width, bool reset) {
+    const float cell = (width - 20.0f) / 5.0f;
+    const float position = std::clamp((x - 10) / cell - drag_cell_, 0.0f, 1.0f);
+    if (drag_cell_ == 0)
+      settings.gain = reset ? 1.0 : GainForSliderPosition(position, kMaximumFaderDb);
+    else if (drag_cell_ == 2)
+      settings.pan = reset ? 0.0 : 2.0 * position - 1.0;
+    else
+      settings.monitor_pan = reset ? 0.0 : 2.0 * position - 1.0;
+    if (changed) changed(settings);
+  }
+
+  PeakMeterBallistics peak_left_;
+  PeakMeterBallistics peak_right_;
+  int drag_cell_ = -1;
+};
+
 class ParticipantHeader : public visage::Frame {
 public:
   struct MonitorControlLayout {
@@ -1710,7 +1810,7 @@ public:
 
   explicit ParticipantHeader(std::string participant)
       : Frame("participant-" + participant), participant_(std::move(participant)) {
-    layout().setHeight(48_px);
+    layout().setHeight(116_px);
     layout().setFlexShrink(0.0f);
     layout().setMarginBottom(6_px);
     level_editor_.setFont(Font(9.0f));
@@ -1737,6 +1837,7 @@ public:
     inline_editor_coordinator_ = coordinator;
   }
 
+  GroupControlStrip group_controls;
   std::function<void(int, bool)> onSoloChanged;
 
   void setUserState(int user_index, bool muted, bool solo, double level) {
@@ -1801,6 +1902,7 @@ public:
                monitor_controls_.mute_width, 28.0f, muted_, kRed);
     DrawButton(canvas, "S", soloX(), 10.0f,
                monitor_controls_.mute_width, 28.0f, participant_solo_, kAmber);
+    group_controls.draw(canvas, width(), 48.0f, true);
   }
 
   float soloX() const {
@@ -1810,6 +1912,7 @@ public:
   void mouseDown(const visage::MouseEvent& event) override {
     if (!event.isLeftButton())
       return;
+    if (group_controls.mouseDown(event, width(), 48.0f, true)) { redraw(); return; }
     if (event.repeatClickCount() == 2 && isLevelValuePosition(event.position)) {
       openLevelEditor();
       return;
@@ -1856,11 +1959,13 @@ public:
   }
 
   void mouseDrag(const visage::MouseEvent& event) override {
+    if (group_controls.mouseDrag(event.position.x, width())) { redraw(); return; }
     if (level_drag_active_)
       updateLevel(event.position.x);
   }
 
   void mouseUp(const visage::MouseEvent&) override {
+    group_controls.mouseUp();
     level_drag_active_ = false;
   }
 
@@ -1990,7 +2095,7 @@ public:
 
     title_bar_.setName("title-" + title_);
     title_bar_.addChild(header_level_editor_);
-    title_bar_.layout().setHeight(34_px);
+    title_bar_.layout().setHeight(title_ == "SEND" ? 70_px : 34_px);
     title_bar_.layout().setFlexShrink(0.0f);
     configureHeaderLevelEditor();
     title_bar_.onDraw() = [this](visage::Canvas& canvas) {
@@ -2002,7 +2107,7 @@ public:
       DrawDisclosureTriangle(canvas, 11.0f, 17.0f, !collapsed_, 5.0f);
       DrawText(canvas, title_, 19.0f, kText, 22.0f, 0.0f,
                std::max(70.0f, title_width - 20.0f),
-               title_bar_.height());
+               34.0f);
       const std::size_t channel_count = rows_.size();
       const std::size_t published_count =
           std::min(channel_count, static_cast<std::size_t>(std::max(0, server_max_local_channels_)));
@@ -2053,12 +2158,17 @@ public:
       DrawButton(canvas, "M", controls.mute_x, 3.0f, controls.mute_width,
                  28.0f, header_muted_, kRed);
       DrawText(canvas, count, 10.0f, kTextMuted, title_bar_.width() - 120.0f, 0.0f,
-               118.0f, title_bar_.height(), visage::Font::kRight);
+               118.0f, 34.0f, visage::Font::kRight);
+      if (title_ == "SEND" && !collapsed_) send_controls.draw(canvas, title_bar_.width(), 35, false);
     };
     title_bar_.onMouseDown() += [this](const visage::MouseEvent& event) {
       header_slider_drag_active_ = false;
       if (!event.isLeftButton())
         return;
+      if (title_ == "SEND" && !collapsed_ && send_controls.mouseDown(event, title_bar_.width(), 35, false)) {
+        title_bar_.redraw();
+        return;
+      }
       const HeaderControlLayout controls = headerControlLayout();
       if (event.repeatClickCount() == 2 &&
           isHeaderValuePosition(event.position)) {
@@ -2098,10 +2208,12 @@ public:
       }
     };
     title_bar_.onMouseDrag() += [this](const visage::MouseEvent& event) {
+      if (send_controls.mouseDrag(event.position.x, title_bar_.width())) { title_bar_.redraw(); return; }
       if (header_slider_drag_active_)
         updateHeaderSlider(event.position.x);
     };
     title_bar_.onMouseUp() += [this](const visage::MouseEvent&) {
+      send_controls.mouseUp();
       header_slider_drag_active_ = false;
     };
     title_bar_.onMouseMove() += [this](const visage::MouseEvent& event) {
@@ -2332,6 +2444,8 @@ public:
 
   std::function<void(double)> onMasterReturnChanged;
   std::function<void()> onAddRequested;
+  GroupControlStrip send_controls;
+  std::function<void(int, const GroupControlStrip::Settings&)> onGroupChanged;
   std::function<void(double)> onInputMasterChanged;
   std::function<void(bool)> onMonitorMuteChanged;
   std::function<void(bool)> onCollapsedChanged;
@@ -2339,6 +2453,7 @@ public:
   void setCollapsed(bool value) {
     collapsed_ = value;
     scroll_.setVisible(!collapsed_);
+    title_bar_.layout().setHeight(title_ == "SEND" && !collapsed_ ? 70_px : 34_px);
     layout().setHeight(collapsed_ ? 56_px : visage::Dimension{});
     layout().setFlexGrow(collapsed_ ? 0.0f : 1.0f);
     if (parent()) parent()->computeLayout();
@@ -2528,7 +2643,7 @@ public:
       }
       if (!states.empty()) {
         const float content_height = static_cast<float>(states.size()) * 188.0f +
-                                     static_cast<float>(participants.size()) * 54.0f;
+                                     static_cast<float>(participants.size()) * 122.0f;
         scroll_.setScrollableHeight(content_height, scroll_.height());
       }
       for (std::size_t index = 0; index < states.size(); ++index)
@@ -2551,18 +2666,28 @@ public:
     }
     for (const auto& group : remote_groups_) {
       float activity = 0.0f;
+      auto& controls = group->header->group_controls;
+      float peak_left = 0.0f;
+      float peak_right = 0.0f;
       for (const auto& state : states) {
         if (state.participant == group->name) {
           activity = std::max(
               activity,
               std::max(state.monitor_activity_left,
                        state.monitor_activity_right));
+          controls.settings = state.participant_group;
+          peak_left = std::max(peak_left, state.activity_left);
+          peak_right = std::max(peak_right, state.activity_right);
+          controls.changed = [this, index = state.participant_user_index](const auto& settings) {
+            if (onGroupChanged) onGroupChanged(index, settings);
+          };
           group->header->setUserState(state.participant_user_index,
                                       state.participant_muted,
                                       state.participant_solo,
                                       static_cast<double>(state.participant_level));
         }
       }
+      controls.pushPeaks(peak_left, peak_right);
       group->header->onMutedChanged = participant_muted_changed;
       group->header->onSoloChanged = participant_solo_changed;
       group->header->onLevelChanged = participant_level_changed;
@@ -2657,8 +2782,10 @@ public:
     const auto participant_controls = participantMonitorControlLayout();
     for (auto& group : remote_groups_) {
       group->header->setMonitorControlLayout(participant_controls);
+      group->header->group_controls.advanceMeters(elapsed_seconds);
       group->header->advanceMeterAnimation(elapsed_seconds);
     }
+    send_controls.advanceMeters(elapsed_seconds);
     master_activity_.Advance(elapsed_seconds);
     input_activity_left_.Advance(elapsed_seconds);
     input_activity_right_.Advance(elapsed_seconds);
@@ -2667,7 +2794,7 @@ public:
 
 private:
   void updateRemoteScrollableHeight() {
-    float content_height = static_cast<float>(remote_groups_.size()) * 54.0f;
+    float content_height = static_cast<float>(remote_groups_.size()) * 122.0f;
     for (const auto& group : remote_groups_) {
       if (!group->header->collapsed())
         content_height += static_cast<float>(group->rows.size()) * 188.0f;
@@ -4639,6 +4766,12 @@ public:
       if (ui_callbacks_.on_remote_return_changed)
         ui_callbacks_.on_remote_return_changed(value);
     };
+    input_panel_.send_controls.changed = [this](const auto& settings) {
+      if (ui_callbacks_.on_group_changed) ui_callbacks_.on_group_changed(-1, settings);
+    };
+    remote_panel_.onGroupChanged = [this](int index, const auto& settings) {
+      if (ui_callbacks_.on_group_changed) ui_callbacks_.on_group_changed(index, settings);
+    };
     input_panel_.onAddRequested = [this]() {
       showAddSessionSendMenu();
     };
@@ -4777,6 +4910,14 @@ public:
     }
     chat_panel_.setState(state);
     remote_panel_.setMasterReturn(state.remote_return_level, state.remote_return_activity);
+    input_panel_.send_controls.settings = state.send_group;
+    float send_peak_left = 0.0f;
+    float send_peak_right = 0.0f;
+    for (const auto& input : state.local_inputs) {
+      send_peak_left = std::max(send_peak_left, input.activity_left);
+      send_peak_right = std::max(send_peak_right, input.activity_right);
+    }
+    input_panel_.send_controls.pushPeaks(send_peak_left, send_peak_right);
     input_panel_.setInputMaster(state.local_monitor_master,
                                 state.local_input_activity_left,
                                 state.local_input_activity_right);

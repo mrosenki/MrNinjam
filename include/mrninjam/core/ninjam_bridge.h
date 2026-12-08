@@ -40,7 +40,19 @@ struct RemoteUserChannelInfo {
   int channel_count = 0;
 };
 
+struct MixerGroupSettings {
+  double gain = 1.0;
+  double pan = 0.0;
+  double monitor_pan = 0.0;
+  bool muted = false;
+  bool solo = false;
+  bool receive = true;
+  bool audition = false;
+  bool operator==(const MixerGroupSettings&) const = default;
+};
+
 struct RemoteUserInfo {
+  MixerGroupSettings group;
   bool monitor_solo = false;
   int runtime_user_index = -1;
   std::string name;
@@ -333,6 +345,8 @@ class NinjamBridge {
   void SetLocalInputRouteChannelMode(int route_index, int channel_mode);
   void SetLocalInputRouteBitrate(int route_index, int bitrate);
   static int ClampChannelMode(int value);
+  MixerGroupSettings GetMixerGroup(int user_index) const;
+  void SetMixerGroup(int user_index, const MixerGroupSettings& settings);
   void SetLocalMonitorMaster(double value);
   double GetLocalMonitorMaster() const;
   void SetLocalInputChannelEnabled(int index, bool value);
@@ -583,6 +597,14 @@ class NinjamBridge {
   std::array<RemoteRouteSlot, kMaxRemoteRouteSlots> remote_route_slots_{};
   std::array<std::atomic<double>, kMaxRemoteUsers> remote_user_monitor_levels_{};
   std::array<std::atomic_bool, kMaxRemoteUsers> remote_user_monitor_muted_{};
+  struct GroupControls {
+    std::atomic<double> gain{1.0}, pan{0.0}, monitor_pan{0.0};
+    std::atomic_bool muted{false}, receive{true}, audition{false};
+    std::uint32_t disabled_tracks = 0;  // Protected by client_mutex_.
+  };
+  GroupControls send_group_;
+  std::array<GroupControls, kMaxRemoteUsers> remote_groups_{};
+  std::atomic<std::uint32_t> record_group_solo_mask_{0};
   mutable std::atomic<std::uint32_t> remote_user_solo_mask_{0};
   mutable std::array<std::string, kMaxRemoteUsers> remote_solo_roster_{};
   mutable std::array<std::atomic<int>, kMaxRemoteRouteSlots>
