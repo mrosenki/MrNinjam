@@ -363,6 +363,8 @@ void DrawToggle(visage::Canvas& canvas, bool enabled, float x, float y,
   canvas.circle(x + (enabled ? 19.0f : 3.0f), y + 2.0f, 14.0f);
 }
 
+unsigned int ActiveButtonBorder(unsigned int accent) { return BlendColor(kBorder, accent, 0.68f); }
+
 void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float y,
                 float width, float height, bool active = false,
                 unsigned int accent = kCyan, bool enabled = true,
@@ -373,8 +375,7 @@ void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float
   const bool pressed = kNativeRack && enabled && canvas.pointerPressedIn({x, y, width, height});
   canvas.setColor(pressed ? BlendColor(fill, accent, 0.32f) : enabled ? fill : kTrack);
   canvas.roundedRectangle(x, y, width, height, radius);
-  canvas.setColor(enabled ? ((active || accent_outline || pressed) ? BlendColor(kBorder, accent, 0.68f)
-                                                       : kBorder)
+  canvas.setColor(enabled ? ((active || accent_outline || pressed) ? ActiveButtonBorder(accent) : kBorder)
                           : kPanelRaised);
   canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f,
                                 radius, 1.0f);
@@ -2806,11 +2807,7 @@ private:
              b.size, visage::Font::kCenter);
     DrawZoomButton(canvas, zoomButton(b, true), true, zoom_percent_ < 150);
     DrawButton(canvas, state_.metronome_enabled ? "MET ON" : "MET OFF", b.metronome, b.y,
-               b.metronome_width, b.size, false, kCyan);
-    if (state_.metronome_enabled) {
-      canvas.setColor(0xff68d6aa);
-      canvas.roundedRectangleBorder(b.metronome, b.y, b.metronome_width, b.size, 7, 1);
-    }
+               b.metronome_width, b.size, state_.metronome_enabled, 0xff68d6aa);
     const auto red = 0xfff66e79;
     canvas.setColor(BlendColor(kPage, red, state_.recording_active ? 0.30f : 0.08f));
     canvas.roundedRectangle(b.record, b.y, b.record_width, b.size, 7);
@@ -2835,10 +2832,11 @@ private:
     }
     canvas.fill(fx - 0.8f, mid - 5, 1.6f, 10);
     const float vx = b.visibility + b.size * 0.5f;
+    canvas.setColor(visibility_open_ ? ActiveButtonBorder(kCyan) : kText);
     for (float dx : {-5.0f, 0.0f, 5.0f})
       canvas.fill(vx + dx - 1.4f, mid - 6, 2.8f, 12);
     const float cx = b.compact + b.size * 0.5f;
-    canvas.setColor(compact_ ? kPage : kText);
+    canvas.setColor(compact_ ? ActiveButtonBorder(kCyan) : kText);
     canvas.segment(cx - 6, mid + 2, cx + 4, mid + 2, 1.6f, true);
     canvas.segment(cx + 4, mid + 2, cx + 6, mid - 2, 1.6f, true);
     canvas.segment(cx + 6, mid - 2, cx - 4, mid - 2, 1.6f, true);
@@ -4430,7 +4428,7 @@ public:
         const float cy = y + 15;
         const bool active = pin_side == side;
         DrawButton(canvas, "", 10, y, 30, 30, active, accent_);
-        canvas.setColor(active ? kPage : kText);
+        canvas.setColor(active ? ActiveButtonBorder(accent_) : kText);
         canvas.fill(24 + direction * 6, cy - 5, 1.5f, 10);
         canvas.segment(24 - direction * 3, cy - 4, 24 + direction, cy, 1.6f, true);
         canvas.segment(24 + direction, cy, 24 - direction * 3, cy + 4, 1.6f, true);
@@ -4461,7 +4459,7 @@ public:
     if (bodyOpen() && settings_) {
       const float y = button_y - 36.0f;
       DrawButton(canvas, "", 10, y, 30, 30, settings_active_, kCyan);
-      canvas.setColor(settings_active_ ? kPage : kTextMuted);
+      canvas.setColor(settings_active_ ? ActiveButtonBorder(kCyan) : kTextMuted);
       const float cx = kRailWidth / 2;
       const float cy = y + 15.0f;
       canvas.roundedRectangleBorder(cx - 4.5f, cy - 4.5f, 9, 9, 4.5f, 2.7f);
@@ -7513,13 +7511,14 @@ public:
   std::string_view helpAt(visage::Point point) const override {
     if (!inline_raw_) return {};
     const float export_y = raw_.active || raw_.succeeded ? 466.0f : 386.0f;
+    const float content_width = width() - 52;
     return HelpAt(point, {
         {guideBrowseBounds(), "Choose a RAW NINJAM session folder to export."},
         {{23, 12, width() - 46, 92}, "Drop a RAW NINJAM session folder here."},
         {{14, 162, width() - 28, 38}, "Include tracks recorded from your local sends."},
         {{14, 200, width() - 28, 36}, "Include tracks recorded from remote participants."},
-        {{14, 262, width() - 28, 48}, "Choose the bit depth of the exported WAV tracks."},
-        {{width() - 106, 328, 92, 52}, "Choose a destination folder for the exported tracks."},
+        {rawFormatBounds(26, -12, content_width), "Choose the bit depth of the exported WAV tracks."},
+        {rawFolderBounds(26, -12, content_width), "Choose a destination folder for the exported tracks."},
         {{14, export_y, width() - 28, 38}, "Export the selected tracks as WAV files."},
     });
   }
@@ -7751,22 +7750,30 @@ private:
              left, y + 262.0f, 100.0f, 16.0f);
     const auto format = std::to_string(raw_options_.bits_per_sample) +
         (raw_options_.bits_per_sample == 32 ? "-bit float" : "-bit PCM");
+    const auto format_bounds = rawFormatBounds(left, y, content_w);
     if (inline_raw_)
-      DrawDropdown(canvas, format, left, y + 282, 160, 32);
+      DrawDropdown(canvas, format, format_bounds.x(), format_bounds.y(),
+                   format_bounds.width(), format_bounds.height());
     else
-      DrawButton(canvas, format, left, y + 282, 160, 32);
-    DrawText(canvas, "OUTPUT", 9.0f, kTextMuted,
-             left, y + 328.0f, 100.0f, 16.0f);
+      DrawButton(canvas, format, format_bounds.x(), format_bounds.y(),
+                 format_bounds.width(), format_bounds.height());
+    DrawText(canvas, "OUTPUT FOLDER", 9, kTextMuted, left, y + 328, 100, 16);
+    const auto folder = rawFolderBounds(left, y, content_w);
+    const float path_width = folder.x() - left - 8;
     canvas.setColor(kTrack);
-    canvas.roundedRectangle(left, y + 348.0f, content_w - 88.0f, 34.0f, 7.0f);
+    canvas.roundedRectangle(left, folder.y(), path_width, folder.height(), 6);
+    if (inline_raw_) {
+      canvas.setColor(kBorder);
+      canvas.roundedRectangleBorder(left + .5f, folder.y() + .5f, path_width - 1,
+                                    folder.height() - 1, 6, 1);
+    }
     DrawText(canvas,
-             raw_options_.output_directory.empty()
-                 ? "Default recordings folder"
-                 : raw_options_.output_directory,
-             10.0f, kTextMuted, left + 10.0f, y + 354.0f,
-             content_w - 108.0f, 20.0f);
-    DrawButton(canvas, "FOLDER", left + content_w - 80.0f, y + 348.0f,
-               80.0f, 34.0f);
+             raw_options_.output_directory.empty() ? "Default recordings folder" : raw_options_.output_directory,
+             10, kTextMuted, left + 8, folder.y(), path_width - 16, folder.height());
+    if (inline_raw_)
+      DrawFolderButton(canvas, folder.x(), folder.y(), folder.width(), folder.height(), true);
+    else
+      DrawButton(canvas, "FOLDER", folder.x(), folder.y(), folder.width(), folder.height());
     if (raw_.active) {
       const std::string progress =
           "Track " + std::to_string(raw_.tracks_completed) + " / " +
@@ -7847,6 +7854,15 @@ private:
     }
   }
 
+  visage::Bounds rawFormatBounds(float left, float y, float width) const {
+    return {left, y + 282, inline_raw_ ? width : 160.0f, 32};
+  }
+
+  visage::Bounds rawFolderBounds(float left, float y, float width) const {
+    const float button_width = inline_raw_ ? 36.0f : 80.0f;
+    return {left + width - button_width, y + 348, button_width, 34};
+  }
+
   void handleRawClick(float px, float py, float x, float y,
                       float w, float /*h*/) {
     const float left = x + 28.0f;
@@ -7856,7 +7872,7 @@ private:
         raw_options_.include_local_tracks = !raw_options_.include_local_tracks;
       else if (py >= y + 212.0f && py < y + 248.0f)
         raw_options_.include_remote_tracks = !raw_options_.include_remote_tracks;
-      else if (py >= y + 274.0f && py < y + 322.0f) {
+      else if (rawFormatBounds(left, y, content_w).contains({px, py})) {
         visage::PopupMenu menu;
         for (int bits : {16, 24, 32})
           menu.addOption(bits, std::to_string(bits) +
@@ -7871,8 +7887,7 @@ private:
       }
       redraw();
     }
-    if (py >= y + 340.0f && py <= y + 392.0f &&
-        px >= left + content_w - 92.0f) {
+    if (rawFolderBounds(left, y, content_w).contains({px, py})) {
       if (onBrowseOutput) {
         const std::string selected =
             onBrowseOutput(raw_options_.output_directory);
@@ -8642,6 +8657,20 @@ public:
       passed = opened_inputs && chapter_ == static_cast<std::size_t>(tutorial::ChapterId::GettingStarted) &&
                std::abs(scroll_.yPosition() - starting_scroll) < 1.0f;
     }
+    const auto followsConceptLink = [this](tutorial::ChapterId source, tutorial::ChapterId concept_id) {
+      const auto destination = static_cast<std::size_t>(concept_id);
+      showChapter(static_cast<std::size_t>(source));
+      const auto link = std::find_if(links_.begin(), links_.end(), [&](const auto& item) {
+        return item.text_link && item.color == kGuideLink &&
+               item.label == tutorial::kChapters[destination].title;
+      });
+      if (link == links_.end()) return false;
+      activateLink({link->bounds.x() + 1, link->bounds.y() + 1});
+      return chapter_ == destination;
+    };
+    passed = followsConceptLink(tutorial::ChapterId::Inputs, tutorial::ChapterId::FaderColours) &&
+             followsConceptLink(tutorial::ChapterId::Record, tutorial::ChapterId::CaptureOutputs) &&
+             passed;
     history_ = history;
     showChapter(chapter);
     scrollTo(previous_scroll);
@@ -8670,7 +8699,7 @@ public:
     const auto topics = topicsBounds();
     DrawButton(canvas, "", topics.x(), topics.y(), topics.width(), topics.height(),
                topics_, kGuideAccent);
-    canvas.setColor(topics_ ? kPage : kText);
+    canvas.setColor(topics_ ? ActiveButtonBorder(kGuideAccent) : kText);
     for (float y : {15, 20, 25})
       canvas.roundedRectangle(width() - 30, y, 12, 1.5f, 0.75f);
   }
@@ -8814,6 +8843,7 @@ private:
     float y = 12;
     if (topics_) {
       const auto query = lower(search_.text().toUtf8());
+      bool introduced_concepts = false;
       for (std::size_t i = 0; i < tutorial::kChapters.size(); ++i) {
         const auto& chapter = tutorial::kChapters[i];
         const bool matches_chapter = query.empty() || lower(chapter.title).find(query) != std::string::npos;
@@ -8823,6 +8853,12 @@ private:
         };
         if (!std::any_of(chapter.steps.begin(), chapter.steps.end(), matches_step))
           continue;
+        if (i >= tutorial::kConceptsBegin && !introduced_concepts) {
+          if (!links_.empty()) y += 9;
+          addText("Concepts", 12, kGuideAccent, y, TextWeight::Bold);
+          y += 5;
+          introduced_concepts = true;
+        }
         const bool expanded = expanded_ == i;
         addLink(std::string(expanded ? "−  " : "+  ") + std::string(chapter.title),
                 12, y, i == chapter_ ? kGuideAccent : kText,
@@ -8843,8 +8879,9 @@ private:
       const auto& chapter = tutorial::kChapters[chapter_];
       for (const auto& step : chapter.steps) {
         step_positions_.push_back(y - 8);
-        addText(std::to_string(step_positions_.size()) + ". " + std::string(step.title),
-                13, kText, y, TextWeight::Bold);
+        const std::string prefix = chapter_ < tutorial::kConceptsBegin
+            ? std::to_string(step_positions_.size()) + ". " : "";
+        addText(prefix + std::string(step.title), 13, kText, y, TextWeight::Bold);
         auto end = addText(step.body, 12, kTextMuted, y);
         if (step.target != tutorial::Target::None)
           addTextLink(step.link, end, y, kGuideJump,
@@ -8859,7 +8896,7 @@ private:
         }
         y += 19;
       }
-      if (chapter_ + 1 < tutorial::kChapters.size())
+      if (chapter_ + 1 < tutorial::kConceptsBegin)
         addLink("Next · " + std::string(tutorial::kChapters[chapter_ + 1].title), 12, y, kGuideLink,
                 [this] { selectChapter(chapter_ + 1); });
     }

@@ -10,7 +10,11 @@ enum class Target {
   None, Connect, Browser, Beat, Vote, Chat, Masters, SendSettings, Receive, Record, RawExport, Io
 };
 
-enum class ChapterId { GettingStarted, Inputs, Monitors, Connection, Chat, Remote, Record, Workspace, Count };
+enum class ChapterId {
+  GettingStarted, Inputs, Monitors, Connection, Chat, Remote, Record, Workspace,
+  FaderColours, CaptureOutputs, Count
+};
+inline constexpr auto kConceptsBegin = static_cast<std::size_t>(ChapterId::FaderColours);
 
 struct Step {
   std::string_view title;
@@ -34,10 +38,10 @@ inline constexpr Step kGettingStarted[] = {
 inline constexpr Step kInputs[] = {
     {"Choose DAW inputs and outputs", "Use DAW I/O in the header to choose how many channels MrNinjam exposes. Route your instrument or microphone to a plugin input in the DAW.", Target::Io, "Show DAW I/O"},
     {"Add and route a send", "In the Local Sends panel, choose Add Send. Open the settings overlays with the gear button. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings"},
-    {"Set the outgoing level", "Raise the orange SEND fader while playing and check the meter. ON includes the channel in your send. MONITOR and MON PAN set what you hear locally.", Target::None, {}, ChapterId::Monitors},
+    {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally.", Target::None, {}, ChapterId::FaderColours},
 };
 inline constexpr Step kMonitors[] = {
-    {"Balance the room and your instrument", "In the Monitor Masters panel, adjust Local Monitor and Remote Return independently. These controls change your listening mix.", Target::Masters, "Show Monitor Masters"},
+    {"Balance the room and your instrument", "In the Monitor Masters panel, adjust Local Monitor and Remote Return independently. These controls change your listening mix.", Target::Masters, "Show Monitor Masters", ChapterId::FaderColours},
     {"Set the click level and output", "Turn the metronome on in the header. Use the Metronome strip for click level, pan and DAW Out."},
     {"Audition another signal path", "Use AUD on a local or remote channel to listen to its send or record path. Use MON to return to the monitor path.", Target::None, {}, ChapterId::Connection},
 };
@@ -53,18 +57,28 @@ inline constexpr Step kChat[] = {
 };
 inline constexpr Step kRemote[] = {
     {"Find the participant and channel", "The Remote Receive panel groups tracks by participant. Collapse a group to see only its group strip, or open it to work on individual tracks.", Target::Receive, "Show Remote Receive"},
-    {"Set monitoring and recording separately", "Use the cyan MONITOR controls for your listening mix. The orange RECORD controls set the track's contribution to your recording. AUD lets you listen to the record path."},
+    {"Set monitoring and recording separately", "Use the cyan MONITOR controls for your listening mix. The yellow RECORD controls set the track's contribution to your recording. AUD lets you listen to the record path.", Target::None, {}, ChapterId::FaderColours},
     {"Choose an output", "Use the gear button in the Remote Receive panel to open channel settings, then choose Mon Out for the track.", Target::None, {}, ChapterId::Record},
 };
 inline constexpr Step kRecording[] = {
-    {"Choose capture outputs and start a take", "In the Record panel, select Session mix WAV, WAV stems or Keep RAW session. Choose a recording folder and WAV format, then start recording.", Target::Record, "Show Record"},
+    {"Choose capture outputs and start a take", "In the Record panel, select Session mix WAV, WAV stems or Keep RAW session. Choose a recording folder and WAV format, then start recording.", Target::Record, "Show Record", ChapterId::CaptureOutputs},
     {"Stop and recover a take", "Stop recording before leaving the session. If a capture was interrupted, use Recover Incomplete Recordings to review and finalize the partial take."},
-    {"Export a RAW session", "Scroll down to the RAW NINJAM Session Exporter. Browse for or drop a .ninjam session folder, choose local or remote tracks, and set the output folder and WAV format before exporting.", Target::RawExport, "Show the RAW exporter"},
+    {"Export a RAW session", "Scroll down to the RAW NINJAM Session Exporter. Browse for or drop a .ninjam session folder, choose local or remote tracks, and set the output folder and WAV format before exporting.", Target::RawExport, "Show the RAW exporter", ChapterId::CaptureOutputs, 2},
 };
 inline constexpr Step kWorkspace[] = {
     {"Arrange the rack", "Use Show / Hide Sections to choose which panels appear. The rail chevrons open or collapse individual panels. Drag the grip beside Local Sends or Remote Receive to change its width. Double-click it to fit the channels."},
     {"Zoom and use compact mode", "Use − and + beside the metronome to scale the interface. Compact mode hides the header and idle footer. Move the pointer to the top edge to reveal the header."},
     {"Check the header", "The header shows connection state and session timing. DAW I/O manages the plugin channel count. The metronome and recording controls are also available here.", Target::Io, "Show DAW I/O", ChapterId::GettingStarted},
+};
+
+inline constexpr Step kFaderColours[] = {
+    {"Yellow controls the send or recording", "In the Local Sends panel, SEND sets the level you transmit to the room. In the Remote Receive panel, RECORD sets how much of that incoming channel goes into your recording.", Target::None, {}, ChapterId::Remote, 1},
+    {"Cyan controls what you hear", "MONITOR changes the sound routed to your DAW for listening. Adjust it without changing the outgoing send or the remote recording level. Use AUD to listen to a channel's send or record path, then return to MON for your listening mix.", Target::Masters, "Show Monitor Masters", ChapterId::Monitors},
+};
+inline constexpr Step kCaptureOutputs[] = {
+    {"Session mix WAV", "Save the session as a single WAV. Choose this when you want one file to listen back to or share.", Target::Record, "Show capture outputs"},
+    {"WAV stems", "Save separate WAV tracks that you can import into your DAW and mix independently. You can select stems and a session mix for the same take."},
+    {"Keep RAW session", "Keep the original NINJAM session files so you can export WAV stems later. In the RAW exporter, open the saved session folder and choose which local or remote tracks to export.", Target::RawExport, "Show the RAW exporter", ChapterId::Record, 2},
 };
 
 inline constexpr std::array kChapters = {
@@ -76,6 +90,8 @@ inline constexpr std::array kChapters = {
     Chapter{"Remote Receive", kRemote},
     Chapter{"Record", kRecording},
     Chapter{"Header & Workspace", kWorkspace},
+    Chapter{"Fader colours", kFaderColours},
+    Chapter{"Capture output formats", kCaptureOutputs},
 };
 
 static_assert(kChapters.size() == static_cast<std::size_t>(ChapterId::Count));
