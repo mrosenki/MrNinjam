@@ -718,7 +718,12 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
       instance->pending_monitor_mix_dirty.load(std::memory_order_acquire)
           ? instance->pending_monitor_mix.load(std::memory_order_acquire)
           : instance->runtime.GetMonitorMix();
-  snapshot.session_return_peak_value = instance->runtime.GetSessionReturnPeakLevel();
+  snapshot.remote_monitor_peaks = instance->runtime.ConsumeRemoteMonitorPeaks();
+  snapshot.session_return_peak_value =
+      std::max(snapshot.remote_monitor_peaks[0], snapshot.remote_monitor_peaks[1]);
+  snapshot.click_peaks = instance->runtime.ConsumeMetronomePeaks();
+  snapshot.local_monitor_peaks = instance->runtime.ConsumeLocalMonitorPeaks();
+  snapshot.monitor_buses = instance->runtime.GetMonitorBusSettings();
   snapshot.project_sample_rate = instance->runtime.GetSampleRate();
   snapshot.session_interval_progress = instance->runtime.GetSessionIntervalProgress();
   snapshot.session_interval_progress_valid = instance->runtime.HasSessionIntervalPosition();
@@ -807,6 +812,9 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
     snapshot.local_input_bitrate[static_cast<std::size_t>(pair_index)] = route.bitrate;
   }
   snapshot.multitrack_status_text = instance->runtime.GetMultitrackCaptureStatusText();
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
+  snapshot.saved_recording_path = instance->runtime.GetSavedRecordingPath();
+#endif
   snapshot.recording_status_text =
       BuildEditorRecordingStatusText(snapshot.session_capture_enabled,
                                      snapshot.wav_stem_export_enabled,
@@ -1154,6 +1162,16 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
   }
   void SetLocalMonitorMaster(const double value) override {
     if (instance_ != nullptr) instance_->runtime.SetLocalMonitorMaster(value);
+  }
+
+  void SetMonitorBusSettings(const mrninjam::core::MonitorBusSettings& settings) override {
+    if (instance_ == nullptr) return;
+    instance_->runtime.SetMonitorBusSettings(settings);
+    const auto* host = instance_->host;
+    if (host != nullptr && host->get_extension != nullptr) {
+      const auto* state = static_cast<const clap_host_state_t*>(host->get_extension(host, CLAP_EXT_STATE));
+      if (state != nullptr && state->mark_dirty != nullptr) state->mark_dirty(host);
+    }
   }
 
   void QueueConnectRequested(const bool value) override {
@@ -2236,10 +2254,13 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
   state.local_monitor_master = instance->runtime.GetLocalMonitorMaster();
+  state.monitor_buses = instance->runtime.GetMonitorBusSettings();
   const auto send_group = instance->runtime.GetMixerGroup(-1);
   state.send_group_gain = send_group.gain;
   state.send_group_pan = send_group.pan;
   state.local_monitor_pan = send_group.monitor_pan;
+  state.send_group_enabled = send_group.receive;
+  state.send_group_audition = send_group.audition;
   state.transmit_mode = instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
                             ? instance->pending_transmit_mode.load(std::memory_order_acquire)
                             : instance->runtime.GetTransmitMode();
@@ -2373,9 +2394,12 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
   instance->runtime.SetMetronomeLevel(state.metronome_level);
   instance->runtime.SetMetronomeEnabled(state.metronome_enabled);
   instance->runtime.SetLocalMonitorMaster(state.local_monitor_master);
+  instance->runtime.SetMonitorBusSettings(state.monitor_buses);
   instance->runtime.SetMixerGroup(-1, {.gain = state.send_group_gain,
                                       .pan = state.send_group_pan,
-                                      .monitor_pan = state.local_monitor_pan});
+                                      .monitor_pan = state.local_monitor_pan,
+                                      .receive = state.send_group_enabled,
+                                      .audition = state.send_group_audition});
   instance->runtime.SetTransmitMode(
       mrninjam::core::NinjamBridge::ClampTransmitMode(state.transmit_mode));
   instance->runtime.SetTransmitBitrate(

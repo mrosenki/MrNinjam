@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/core/monitor_bus_settings.h"
+
 #include <atomic>
 #include <array>
 #include <bit>
@@ -247,6 +249,11 @@ class NinjamBridge {
   void SetMonitorMix(double value);
   double GetMonitorMix() const;
   static double ClampMonitorMix(double value);
+  MonitorBusSettings GetMonitorBusSettings() const;
+  void SetMonitorBusSettings(const MonitorBusSettings& settings);
+  std::array<float, 2> ConsumeMetronomePeaks() const;
+  std::array<float, 2> ConsumeLocalMonitorPeaks() const;
+  std::array<float, 2> ConsumeRemoteMonitorPeaks() const;
   void SetMetronomeLevel(double value);
   double GetMetronomeLevel() const;
   void SetMetronomeEnabled(bool value);
@@ -265,6 +272,7 @@ class NinjamBridge {
   SessionCaptureState GetSessionCaptureState() const;
   std::string GetSessionCaptureStatusText() const;
   std::string GetSessionCaptureDirectory() const;
+  std::string GetSavedRecordingPath() const;
   void SetRecordingRequested(bool value);
   bool IsRecordingRequested() const;
   void SetMultitrackCaptureEnabled(bool value);
@@ -565,6 +573,11 @@ class NinjamBridge {
   mutable std::atomic<std::uint32_t> local_input_routing_readers_acquiring_{0};
   std::atomic<std::uint32_t> published_local_input_routing_snapshot_{0};
   std::atomic<double> local_monitor_master_{1.0};
+  std::array<std::atomic<double>, MonitorBusSettings::Count> monitor_bus_pan_{};
+  std::atomic<std::uint32_t> monitor_bus_mute_mask_{0};
+  std::atomic<std::uint32_t> monitor_bus_solo_mask_{0};
+  std::atomic<int> click_output_route_{0};
+  mutable std::array<std::atomic<std::uint32_t>, 2> local_monitor_bus_peaks_{};
   mutable std::array<std::vector<float>, kMaxSupportedAudioChannels> routed_output_buffers_{};
   mutable std::vector<float> session_capture_left_buffer_;
   mutable std::vector<float> session_capture_right_buffer_;
@@ -636,6 +649,10 @@ class NinjamBridge {
   std::atomic_bool local_stem_capture_active_{false};
   bool local_stem_capture_start_attempted_ = false;
   std::string local_stem_capture_directory_;
+  std::string saved_local_stems_directory_;
+  std::string saved_raw_directory_;
+  bool take_started_mix_ = false;
+  bool take_started_stem_export_ = false;
   bool multitrack_capture_active_ = false;
   std::string multitrack_capture_directory_;
   std::string multitrack_capture_status_text_ = "Idle";

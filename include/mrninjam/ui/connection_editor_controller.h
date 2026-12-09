@@ -20,6 +20,10 @@ EditorActionCapabilities BuildEditorActionCapabilities(int connection_state,
 
 struct ConnectionEditorRuntimeSnapshot {
   mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   mrninjam::core::SessionOverview overview;
   std::string config_path;
   std::string connection_state_text;
@@ -35,6 +39,7 @@ struct ConnectionEditorRuntimeSnapshot {
   std::string transmit_mode_text;
   std::string transmit_bitrate_text;
   std::string recording_status_text;
+  std::string saved_recording_path;
   std::string wav_stem_export_status_text;
   std::string multitrack_status_text;
   mrninjam::core::ServerLicenseAgreement server_license_agreement;
@@ -196,6 +201,7 @@ class ConnectionEditorControllerHost {
   virtual bool RemoveLocalInputRoute(int index) = 0;
   virtual double GetLocalMonitorMaster() const = 0;
   virtual void SetLocalMonitorMaster(double value) = 0;
+  virtual void SetMonitorBusSettings(const mrninjam::core::MonitorBusSettings&) {}
 
   virtual void QueueConnectRequested(bool value) = 0;
   virtual void QueueTargetSessionBpm(double value) = 0;
@@ -286,6 +292,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
                                    int source_channel_count) override;
   void LocalInputRouteRemoveRequested(int pair_index) override;
   void LocalMonitorMasterChanged(double value) override;
+  void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings& settings) override;
   bool ChatMessageSendRequested(const std::string& text) override;
   void RecordingsPathChanged(const std::string& value) override;
   void RecordingRecoveryRefreshRequested() override;

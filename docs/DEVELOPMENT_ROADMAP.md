@@ -185,6 +185,116 @@ Acceptance criteria:
 - audio, networking, routing, IDs, parameters, and the current saved-state
   schema are unchanged.
 
+### Native rack parity with prototype v60
+
+Baseline is the native 0.3.12 development build.
+
+- [ ] Animate Expand / Collapse All through the same width transitions as
+  individual rails. Keep hidden panels out of the operation. Match the
+  Tutorials rail's behavior and keep a pinned overlay from covering the
+  target or leaving stale scroll space.
+- [ ] Support drag reordering of panels, local sends, remote participants,
+  and channels within a participant. Use visible drop positions, edge
+  auto-scroll, and cancellation. Keep audio route IDs and routing intact.
+- [ ] Match automatic fit and manual widths for the mixer panels. Keep the
+  panel and its handle together during reordering. Check that width and
+  scroll limits update after adding, removing, and collapsing channels.
+- [ ] Restore panel and strip order, section visibility and folds, manual
+  widths, zoom, compact mode, and settings visibility. Keep per-window
+  interactions independent when several plugin instances are open.
+- [ ] Scale the workspace independently of header and footer. Match the
+  compact header reveal and check that footer notifications and hover help
+  remain legible and clear of controls at the minimum window size.
+- [ ] Finish matching type sizing and weight, rail titles, surfaces, outlines,
+  spacing, and control states. The header and visibility menu have been
+  refined, and native text fields and dropdowns use shared styling. Native
+  headings use embedded Lato Bold while body copy retains Lato Regular. Check
+  panel, group, and tutorial controls against the prototype in each host.
+- [ ] Finish matching strip proportions. Channel settings use shared field
+  bounds for drawing, input, hover help, and tutorial links. Verify the
+  overlay and its scrolling at short window heights in both hosts.
+  Remote Receive frames each participant and moves the frame with the group
+  during reordering. Channel strips and Monitor Masters share meter drawing
+  and peak-reset geometry. Check grouping, meter legibility, and monitor
+  slider, rotary, and fader transitions at each size threshold in a host.
+- [ ] Replace the legacy server licence dialog with a compact rack-styled
+  dialog. Preserve scrollable licence text and explicit accept and decline
+  actions. Verify those actions through the connection flow.
+- [ ] Verify Connect Session, server selection and licence, Chat / Vote
+  layouts, monitoring and audition, and the entire recording workflow
+  against v60. Include the post-recording reveal action, recovery and RAW
+  exporter controls, with real native data and host-backed actions.
+- [ ] Match Tutorials search, subsections, link styling, and back history.
+  Verify pin, unpin, resize, and control jumps at both edges. Verify that
+  status messages take precedence over hover help.
+- [ ] Validate the rack and recording workflows in REAPER and Bitwig at
+  minimum and typical window sizes. Recheck focus recovery at 95% zoom
+  after the embedded macOS visibility and pointer-capture changes.
+  Profile REAPER and compare mouse and trackpad scrolling under the same
+  mixer load. The rack now translates without relayout, and wheel input
+  updates the destination without resetting the animation timer. Check
+  nested vertical scrolling while testing.
+- [ ] Capture tutorial screenshots from the approved native UI using
+  synthetic data. Audit and remove replaced legacy UI paths after the
+  native workflows are verified, then rerun build and host checks.
+
+Incomplete ports identified in the follow-up audit:
+
+- ALL SENDS now has a broadcast switch and a group SEND audition.
+  Its monitor Mute and Solo share the Local Monitor bus controls.
+  Verify broadcast off and on with a connected listener and check that
+  per-channel enable and audition settings are preserved.
+- Tutorials has inline green control links, purple chapter links and Back
+  navigation. Footer help follows the hovered control and yields to status
+  messages. Verify navigation and highlighting at both edges in a DAW.
+- Workspace zoom uses a shared Visage subtree scale so the header and footer
+  stay fixed. Verify zoomed faders, dropdowns, and drag interactions in both
+  DAWs, including on a display with a different backing scale.
+- Record has recovery, RAW export and a saved-take reveal action on macOS,
+  Windows and Linux. Verify file manager integration in Linux and folder
+  reveal after connected RAW capture and remote WAV export in a DAW.
+
+Browser layout parity can be verified with the current controls. Public-room
+authentication, a draggable Public / Recent split, and room selection feedback
+stay in the separate browser follow-up.
+
+### Rack follow-ups
+
+- [x] Add shared pressed feedback for momentary buttons, including the rail
+  Help buttons. Keep pressed feedback distinct from the selected toggle state.
+- [x] Extend the compact header reveal zone across the unused top margin
+  without intercepting the rack. Check slow and fast pointer movement near the
+  native window title bar.
+- [x] Keep the rack geometry fixed when a transient status appears in compact
+  mode. Try a dismissible overlay, keep the horizontal scrollbar usable,
+  and keep the audio-paused warning visible until processing resumes.
+- [ ] Verify Local Sends, Remote Receive, and Tutorials disclosure in REAPER
+  and Bitwig. They use the shared width transition. Check rapid reversals,
+  scroll limits, reordering, and closing Tutorials from either pinned edge.
+- [ ] Port the approved v61 Monitor Masters M (Monitor) and A (Audition)
+  views and draggable split. Check gesture routing over the audition list.
+- [ ] Review the v61 resizable Public Rooms / Recent Servers split before
+  porting it. Keep the independent scrolling and 50/50 default.
+- [ ] Audit rollover feedback against v61, including Add Send, Browse
+  Servers, rail surfaces, and other interactive controls.
+- [ ] Match the compact-mode header slide-in.
+- [ ] Match the prototype’s upper limit on strip height at low zoom and
+  verify settings remain reachable while open.
+- [ ] Match the settings gear silhouette and square lower corners on
+  channel headers.
+- [ ] Verify Tutorials reveal at the right edge after expand animation,
+  including low zoom and a rack full of open panels.
+
+### Native rack follow-up — Add Send
+
+- [ ] Review the Add Send workflow. Replace the upfront Mono / Stereo choice
+  with a default that uses the next free stereo pair when available.
+- [ ] Decide how to pick the next mapping when the previous send was mono or
+  when only individual mono inputs remain. Keep explicit mono selection in
+  Send Settings.
+- [ ] Decide how Add Send communicates that no inputs remain, including whether
+  to disable an exhausted action or offer a deliberate remap workflow.
+
 ### `0.4.x` onward — Session-driven reliability and interoperability
 
 Use [#5](https://github.com/mrosenki/MrNinjam/issues/5) to run representative

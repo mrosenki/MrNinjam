@@ -1,4 +1,5 @@
 #include "mrninjam/ui/visage/mixer_editor.h"
+#include "server_directory.h"
 #include "mrninjam/ui/visage/layout_preferences.h"
 
 #include <filesystem>
@@ -19,6 +20,7 @@ struct VerificationCase {
   bool show_session;
   bool show_recording;
   bool rows_collapsed;
+  bool remote_focus = false;
 };
 
 constexpr VerificationCase kVerificationCases[] = {
@@ -33,11 +35,24 @@ constexpr VerificationCase kVerificationCases[] = {
     {"short-wide", 1280, 560, 3, 2, 2, true, true, false},
     {"working", 1280, 800, 4, 3, 2, true, true, false},
     {"large", 1440, 900, 8, 6, 3, true, true, false},
+    {"receive-compact", 760, 550, 2, 2, 2, false, false, false, true},
+    {"receive-wide", 1440, 900, 2, 3, 2, false, false, false, true},
 };
 
 int VerifyLayouts(const std::filesystem::path& output_directory) {
   std::filesystem::create_directories(output_directory);
   int failures = 0;
+
+  const auto rooms = mrninjam::ui::mixer::ParseServerDirectory(
+      "SERVER \"room.example:2049\" \"120 BPM/8\" \"2/8:ignored username\"\n"
+      "SERVER \"room.example:2049\" \"120 BPM/8\" \"4/8\"\n"
+      "SERVER \"user@room.example:2049\" \"120 BPM/8\" \"4/8\"\n"
+      "SERVER \"room.example:65536\" \"120 BPM/8\" \"4/8\"\n");
+  if (rooms.size() != 1 || rooms.front().address != "room.example:2049" ||
+      rooms.front().occupancy != "2/8") {
+    std::cerr << "Public room parsing did not validate addresses or strip participant names\n";
+    ++failures;
+  }
 
   const auto preferences_path = output_directory / "layout-preferences-test.conf";
   const mrninjam::ui::mixer::LayoutPreferences expected_preferences{
@@ -211,6 +226,8 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
     editor.setPanelVisibility(test.show_session, test.show_recording);
     if (test.rows_collapsed)
       editor.setRowsCollapsed(true, true, true);
+    if (test.remote_focus)
+      editor.setRowsCollapsed(true, false, true);
     if (test.width == 720 || test.width == 835) {
       mrninjam::ui::mixer::SessionUiState warning_state;
       warning_state.connection_state_text = "Connected";
@@ -234,6 +251,7 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
       ++failures;
     }
 
+    editor.drawWindow();
     editor.takeScreenshot();
     const auto& screenshot = editor.takeScreenshot();
     if (screenshot.width() != test.width || screenshot.height() != test.height) {
@@ -246,13 +264,113 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
     screenshot.save(path.string());
     std::cout << "Rendered " << path << '\n';
 
-    if (!test.rows_collapsed && test.height >= 460) {
+    if (!test.rows_collapsed && !test.remote_focus && test.height >= 460) {
       const auto interaction_errors = editor.validateInteractions();
       for (const auto& error : interaction_errors) {
         std::cerr << test.name << ": " << error << '\n';
         ++failures;
       }
     }
+  }
+
+  {
+    mrninjam::ui::mixer::MixerEditor editor(
+        mrninjam::ui::mixer::MakeMixerScenario("channel-settings", 1, 1, 1), false);
+    editor.setWindowless(1440, 760);
+    editor.setPanelVisibility(false, false);
+    editor.setRowsCollapsed(false, false, true);
+    editor.showChannelSettingsForPreview();
+    editor.drawWindow();
+    editor.takeScreenshot();
+    editor.takeScreenshot().save((output_directory / "channel-settings.png").string());
+  }
+
+  {
+    auto scenario = mrninjam::ui::mixer::MakeMixerScenario("monitor-masters", 2, 2, 2);
+    auto locals = scenario.local_inputs;
+    auto remotes = scenario.remote_channels;
+    for (std::size_t i = 0; i < locals.size(); ++i) locals[i].route_index = static_cast<int>(i);
+    for (std::size_t i = 0; i < remotes.size(); ++i) remotes[i].choice_index = static_cast<int>(i);
+    mrninjam::ui::mixer::MixerEditor editor(std::move(scenario), false);
+    editor.setWindowless(880, 740);
+    editor.setPanelVisibility(false, false);
+    editor.setRowsCollapsed(true, true, true);
+    editor.showMonitorMastersForPreview();
+    mrninjam::ui::mixer::SessionUiState state;
+    state.local_inputs = std::move(locals);
+    state.remote_channels = std::move(remotes);
+    state.local_monitor_peaks = {0.26f, 0.24f};
+    state.remote_monitor_peaks = {0.32f, 0.28f};
+    state.click_peaks = {0.18f, 0.18f};
+    editor.updateSessionUiState(state);
+    editor.drawWindow();
+    editor.takeScreenshot();
+    editor.takeScreenshot().save((output_directory / "monitor-masters.png").string());
+  }
+
+  for (const auto& [width, height] : {std::pair{1120, 690}, std::pair{560, 270}}) {
+    mrninjam::ui::mixer::MixerEditor editor(
+        mrninjam::ui::mixer::MakeMixerScenario("connect-and-chat", 1, 1, 1), false);
+    editor.setWindowless(width, height);
+    editor.setPanelVisibility(true, false);
+    editor.setRowsCollapsed(true, true, false);
+    editor.showConnectionAndChatForPreview();
+    if (width < 600) editor.setPanelVisibility(false, false);
+    for (const auto& error : editor.validateLayout()) {
+      std::cerr << "Connect and Chat preview: " << error << '\n';
+      ++failures;
+    }
+    editor.drawWindow();
+    editor.takeScreenshot();
+    editor.takeScreenshot().save((output_directory /
+        (width > 600 ? "connect-and-chat.png" : "connect-and-chat-minimum.png")).string());
+  }
+
+  {
+    mrninjam::ui::mixer::MixerEditor editor(
+        mrninjam::ui::mixer::MakeMixerScenario("record-workspace", 1, 1, 1), false);
+    editor.setWindowless(1000, 880);
+    editor.setPanelVisibility(false, true);
+    editor.setRowsCollapsed(true, true, true);
+    for (float scale : {1.0f, 0.95f, 0.75f, 1.25f, 0.95f}) {
+      editor.setUiScale(scale);
+      for (const auto& error : editor.validateLayout()) {
+        std::cerr << "Record workspace at " << scale << ": " << error << '\n';
+        ++failures;
+      }
+      if (editor.nativeWidth() != 1000 || editor.nativeHeight() != 880 ||
+          std::abs(editor.width() * scale - 1000.0f) > 1.0f) {
+        std::cerr << "Workspace zoom changed the host's native window dimensions\n";
+        ++failures;
+      }
+      if (scale == 0.95f) {
+        editor.drawWindow();
+        editor.takeScreenshot();
+        const auto& frame = editor.takeScreenshot();
+        if (frame.width() != 1000 || frame.height() != 880 ||
+            frame.sample(996, 440) != frame.sample(900, 440)) {
+          std::cerr << "The rack background does not cover the drawable at 95% zoom\n";
+          ++failures;
+        }
+      }
+      if (scale == 1.0f) {
+        editor.drawWindow();
+        editor.takeScreenshot();
+        editor.takeScreenshot().save((output_directory / "record-workspace.png").string());
+      }
+    }
+  }
+
+  {
+    mrninjam::ui::mixer::MixerEditor editor(
+        mrninjam::ui::mixer::MakeMixerScenario("tutorial", 1, 1, 1), false);
+    editor.setWindowless(1120, 640);
+    editor.setPanelVisibility(false, false);
+    editor.setRowsCollapsed(true, true, true);
+    editor.showTutorialForPreview();
+    editor.drawWindow();
+    editor.takeScreenshot();
+    editor.takeScreenshot().save((output_directory / "getting-started.png").string());
   }
 
   if (failures == 0)

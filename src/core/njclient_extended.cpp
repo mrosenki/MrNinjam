@@ -228,6 +228,7 @@ struct MrNinjamNJClient::RealtimeState {
 
   std::array<LocalSnapshot, MAX_LOCAL_CHANNELS> local_snapshot{};
   std::atomic<int> sample_rate{48000};
+  std::array<std::atomic<std::uint32_t>, 2> metronome_peaks{};
   std::atomic<int> pending_bpm{120};
   std::atomic<int> pending_bpi{32};
   std::atomic_bool audio_enabled{false};
@@ -932,12 +933,31 @@ void MrNinjamNJClient::AudioProc(
   double metro_right_gain = metro_left_gain;
   if (config_metronome_pan > 0.0F) metro_left_gain *= 1.0F - config_metronome_pan;
   else if (config_metronome_pan < 0.0F) metro_right_gain *= 1.0F + config_metronome_pan;
-  if (config_metronome > 0.0001F)
+  std::array<float, 2> click_peaks{};
+  if (!config_metronome_mute && config_metronome > 0.0001F) {
+    const bool mono = (m_metro_chidx & 1024) != 0;
     for (int frame = 0; frame < frames; ++frame) {
       const float value = state.metronome_scratch[static_cast<std::size_t>(frame)];
-      if (metro_left) metro_left[frame] += static_cast<float>(value * metro_left_gain);
-      if (metro_right) metro_right[frame] += static_cast<float>(value * metro_right_gain);
+      const float click_left = static_cast<float>(value *
+          (mono ? (metro_left_gain + metro_right_gain) * 0.5 : metro_left_gain));
+      const float click_right = static_cast<float>(value * metro_right_gain);
+      if (metro_left) {
+        metro_left[frame] += click_left;
+        click_peaks[0] = std::max(click_peaks[0], std::fabs(click_left));
+      }
+      if (metro_right) {
+        metro_right[frame] += click_right;
+        click_peaks[1] = std::max(click_peaks[1], std::fabs(click_right));
+      }
     }
+  }
+  for (std::size_t i = 0; i < click_peaks.size(); ++i) {
+    auto& peak = state.metronome_peaks[i];
+    const auto bits = FloatBits(click_peaks[i]);
+    auto previous = peak.load(std::memory_order_relaxed);
+    while (bits > previous &&
+           !peak.compare_exchange_weak(previous, bits, std::memory_order_relaxed)) {}
+  }
   state.audio_timeline += static_cast<std::uint64_t>(frames);
   if (input != nullptr) {
     state.published_local_connection_generation.store(
@@ -945,6 +965,11 @@ void MrNinjamNJClient::AudioProc(
     state.published_local_timeline_end.store(
         state.audio_timeline, std::memory_order_release);
   }
+}
+
+std::array<float, 2> MrNinjamNJClient::ConsumeMetronomePeaks() const {
+  return {BitsFloat(realtime_->metronome_peaks[0].exchange(0, std::memory_order_relaxed)),
+          BitsFloat(realtime_->metronome_peaks[1].exchange(0, std::memory_order_relaxed))};
 }
 
 void MrNinjamNJClient::BeginWorkerInterval(const std::uint64_t generation,

@@ -56,5 +56,24 @@ int main() {
     return 5;
   }
 
+  bursty.Advance(0.080f);
+  const float decayed_level = bursty.level();
+  if (!NearlyEqual(bursty.held(), 0.8f)) {
+    std::cerr << "Peak hold decayed with the live meter\n";
+    return 6;
+  }
+
+  bursty.ResetHold();
+  if (!NearlyEqual(bursty.held(), 0.0f) || !NearlyEqual(bursty.level(), decayed_level)) {
+    std::cerr << "Resetting peak hold changed the live meter\n";
+    return 7;
+  }
+
+  bursty.Push(0.4f);
+  if (!NearlyEqual(bursty.held(), 0.4f)) {
+    std::cerr << "Peak hold did not resume after reset\n";
+    return 8;
+  }
+
   return 0;
 }

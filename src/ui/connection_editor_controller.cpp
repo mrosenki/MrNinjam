@@ -435,6 +435,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.transmit_mode_text = snapshot.transmit_mode_text;
   state.transmit_bitrate_text = snapshot.transmit_bitrate_text;
   state.recording_status_text = snapshot.recording_status_text;
+  state.saved_recording_path = snapshot.saved_recording_path;
   state.multitrack_status_text = snapshot.multitrack_status_text;
   state.server_license_agreement = snapshot.server_license_agreement;
   state.audio_processing_paused = snapshot.audio_processing_paused;
@@ -445,6 +446,10 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.metronome_level_value = snapshot.metronome_level_value;
   state.metronome_enabled = snapshot.metronome_enabled;
   state.send_group = snapshot.send_group;
+  state.monitor_buses = snapshot.monitor_buses;
+  state.click_peaks = snapshot.click_peaks;
+  state.local_monitor_peaks = snapshot.local_monitor_peaks;
+  state.remote_monitor_peaks = snapshot.remote_monitor_peaks;
   state.local_monitor_master_value = snapshot.local_monitor_master_value;
   state.active_daw_input_channel_count = snapshot.active_daw_input_channel_count;
   state.active_daw_output_channel_count = snapshot.active_daw_output_channel_count;
@@ -1195,6 +1200,13 @@ void ConnectionEditorController::LocalMonitorMasterChanged(const double value) {
       value, mrninjam::core::NinjamBridge::kLocalInputMonitorLevelMin,
       mrninjam::core::NinjamBridge::kLocalInputMonitorLevelMax));
   notice_text_ = "Input monitor master set to " + FormatGainAsDbText(value) + ".";
+  host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::MonitorBusSettingsChanged(
+    const mrninjam::core::MonitorBusSettings& settings) {
+  if (host_ == nullptr) return;
+  host_->SetMonitorBusSettings(settings);
   host_->RequestViewRefresh(false);
 }
 

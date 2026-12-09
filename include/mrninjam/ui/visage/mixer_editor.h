@@ -136,6 +136,10 @@ struct RawSessionImportUiState {
 
 struct SessionUiState {
   mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   bool uses_live_backend = false;
   std::string version_text = "prototype";
   std::string connection_state_text = "Connected";
@@ -149,6 +153,7 @@ struct SessionUiState {
   std::string actual_bpm_text = "120.0";
   std::string actual_bpi_text = "8";
   std::string recording_status_text = "Record ready";
+  std::string saved_recording_path;
   double actual_bpm = 120.0;
   int actual_bpi = 8;
   double target_bpm = 120.0;
@@ -251,6 +256,7 @@ struct MixerUiCallbacks {
   std::function<void(int)> on_active_daw_output_channel_count_changed;
   std::function<void(int)> on_local_input_remove_requested;
   std::function<void(double)> on_local_monitor_master_changed;
+  std::function<void(const mrninjam::core::MonitorBusSettings&)> on_monitor_bus_settings_changed;
   std::function<void(int, bool)> on_remote_channel_subscribed_changed;
   std::function<void(int, bool)> on_remote_participant_muted_changed;
   std::function<void(int, bool)> on_remote_participant_solo_changed;
@@ -298,6 +304,10 @@ public:
   std::vector<std::string> validateInteractions();
   void setPanelVisibility(bool show_session, bool show_recording);
   void setRowsCollapsed(bool send, bool receive, bool chat);
+  void showChannelSettingsForPreview();
+  void showMonitorMastersForPreview();
+  void showConnectionAndChatForPreview();
+  void showTutorialForPreview();
   bool panelVisibilityMatches(bool show_session, bool show_recording) const;
   void updateSessionUiState(const SessionUiState& state);
   void setUiCallbacks(MixerUiCallbacks callbacks);

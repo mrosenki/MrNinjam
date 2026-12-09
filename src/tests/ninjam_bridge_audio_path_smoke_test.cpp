@@ -132,6 +132,29 @@ int main() {
     return EXIT_FAILURE;
   }
 
+  using Buses = mrninjam::core::MonitorBusSettings;
+  Buses buses;
+  buses.pan[Buses::Local] = 1.0;
+  bridge.SetMonitorBusSettings(buses);
+  bridge.ConsumeLocalMonitorPeaks();
+  const auto process_monitor = [&] {
+    return bridge.ProcessAudio(multi_input_channels, std::size(multi_input_channels),
+                               out_left.data(), out_right.data(), in_left.size(), 1.0F, false);
+  };
+  const std::vector<float> silence(in_left.size(), 0.0F);
+  if (!process_monitor() || !BufferEquals(out_left, silence) || !BufferEquals(out_right, in_right) ||
+      bridge.ConsumeLocalMonitorPeaks()[0] != 0.0F) {
+    std::cerr << "Local monitor bus pan did not isolate the right channel\n";
+    return EXIT_FAILURE;
+  }
+  buses.solo_mask = 1U << Buses::Remote;
+  bridge.SetMonitorBusSettings(buses);
+  if (!process_monitor() || !BufferEquals(out_left, silence) || !BufferEquals(out_right, silence)) {
+    std::cerr << "Remote bus solo did not suppress local monitoring\n";
+    return EXIT_FAILURE;
+  }
+  bridge.SetMonitorBusSettings({});
+
   // Send meters represent configured, post-Send routes rather than raw DAW
   // input pairs. Configure two routes and process once more before reading the
   // route-indexed peak snapshots.
@@ -239,6 +262,38 @@ int main() {
   }
   routing_bridge.SetLocalInputRouteAuditionSend(aux_route, false);
   routing_bridge.SetLocalInputRouteSendMuted(aux_route, false);
+  auto group = routing_bridge.GetMixerGroup(-1);
+  group.audition = true;
+  routing_bridge.SetMixerGroup(-1, group);
+  const auto process_aux = [&] {
+    routing_bridge.ProcessAudio(multi_input_channels, std::size(multi_input_channels),
+                                out_left.data(), out_right.data(), in_left.size(), 1.0F, false);
+    routing_bridge.CopyLastSessionReturn(aux_output_left.data(), aux_output_right.data(),
+                                         in_left.size());
+  };
+  process_aux();
+  if (!NearlyEqual(aux_output_left.front(), in_left.front() * 0.5F)) {
+    std::cerr << "ALL SENDS audition did not select the post-SEND tap\n";
+    return EXIT_FAILURE;
+  }
+  group.receive = false;
+  routing_bridge.SetMixerGroup(-1, group);
+  process_aux();
+  if (!BufferEquals(std::vector<float>(in_left.size(), 0.0F), aux_output_left) ||
+      !BufferEquals(std::vector<float>(in_right.size(), 0.0F), aux_output_right)) {
+    std::cerr << "ALL SENDS off left the SEND tap audible\n";
+    return EXIT_FAILURE;
+  }
+  group.receive = true;
+  routing_bridge.SetMixerGroup(-1, group);
+  process_aux();
+  const auto restored_route = routing_bridge.GetLocalInputRouteConfig(aux_route);
+  if (!NearlyEqual(aux_output_left.front(), in_left.front() * 0.5F) ||
+      !restored_route.enabled || !restored_route.monitor_muted || restored_route.audition_send) {
+    std::cerr << "ALL SENDS changed individual channel settings\n";
+    return EXIT_FAILURE;
+  }
+  routing_bridge.SetMixerGroup(-1, {});
   if (!NearlyEqual(bridge.GetLocalInputPairPeakLevel(0, 0), 0.4F) ||
       !NearlyEqual(bridge.GetLocalInputPairPeakLevel(0, 1), 0.8F) ||
       !NearlyEqual(bridge.GetLocalInputPairPeakLevel(1, 0), 0.9F) ||

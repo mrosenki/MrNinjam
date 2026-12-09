@@ -116,6 +116,10 @@ struct EditorActionCapabilities {
 
 struct ConnectionEditorViewState {
   mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   mrninjam::core::ConnectionSettings settings;
   std::string config_path;
   std::string connection_state_text;
@@ -135,6 +139,7 @@ struct ConnectionEditorViewState {
   std::string selected_remote_channel_text;
   std::string selected_remote_channel_level_text;
   std::string recording_status_text;
+  std::string saved_recording_path;
   std::string multitrack_status_text;
   std::string detail_text;
   std::string notice_text;
@@ -240,6 +245,7 @@ class ConnectionEditorDelegate {
                                            int source_channel_count) = 0;
   virtual void LocalInputRouteRemoveRequested(int pair_index) = 0;
   virtual void LocalMonitorMasterChanged(double value) = 0;
+  virtual void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings&) {}
   virtual bool ChatMessageSendRequested(const std::string& text) = 0;
   virtual void RecordingsPathChanged(const std::string& value) = 0;
   virtual void RecordingRecoveryRefreshRequested() = 0;

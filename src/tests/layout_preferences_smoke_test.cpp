@@ -59,6 +59,19 @@ int main() {
       .show_session_panel = false,
       .show_recording_panel = false,
       .chat_font_size = 2,
+      .rack_order = {0, 6, 1, 3, 2, 5, 4},
+      .local_send_order = {2, 0, 1},
+      .remote_participant_order = {18446744073709551615ULL, 21},
+      .remote_track_order = {456, 123},
+      .hidden_rack_sections = 18,
+      .rack_zoom_percent = 95,
+      .sends_width = 450,
+      .receive_width = 520,
+      .tutorial_width = 390,
+      .tutorial_side = 1,
+      .rack_compact = true,
+      .tutorial_open = false,
+      .send_settings_open = true,
   };
   if (!SaveLayoutPreferences(standard_path, standard_preferences) ||
       LoadLayoutPreferences(standard_path) != standard_preferences) {
@@ -84,6 +97,17 @@ int main() {
     std::cerr << "Missing override incorrectly loaded former preferences\n";
     fs::remove_all(root, error);
     return 4;
+  }
+
+  const auto native = mrninjam::ui::mixer::LoadNativeRackLayoutPreferences(missing_override);
+  const auto restored = mrninjam::ui::mixer::LoadNativeRackLayoutPreferences(standard_path);
+  if (!native.tutorial_open || native.tutorial_side != -1 || native.rack_order.front() != 6 ||
+      native.rack_zoom_percent != 100 || native.show_session_panel || native.show_recording_panel ||
+      !native.input_collapsed || !native.remote_collapsed || !native.chat_collapsed ||
+      !native.masters_collapsed || restored != standard_preferences) {
+    std::cerr << "Native rack defaults or saved preferences did not load correctly\n";
+    fs::remove_all(root, error);
+    return 5;
   }
 
   fs::remove_all(root, error);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -34,6 +35,43 @@ int ParseChatFontSize(const std::string& value, int fallback) {
   catch (...) {
     return fallback;
   }
+}
+
+int ParseInteger(std::string_view value, int fallback, int low, int high) {
+  int number = fallback;
+  const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
+  if (result.ec != std::errc{} || result.ptr != value.data() + value.size())
+    return fallback;
+  return std::clamp(number, low, high);
+}
+
+std::vector<int> ParseOrder(std::string_view value, int max_id, std::size_t maximum_size) {
+  std::vector<int> order;
+  while (!value.empty() && order.size() < maximum_size) {
+    const auto comma = value.find(',');
+    const int id = ParseInteger(value.substr(0, comma), -1, -1, max_id + 1);
+    if (id < 0 || id > max_id || std::find(order.begin(), order.end(), id) != order.end())
+      return {};
+    order.push_back(id);
+    if (comma == std::string_view::npos) break;
+    value.remove_prefix(comma + 1);
+  }
+  return order;
+}
+
+std::vector<std::uint64_t> ParseRemoteOrder(std::string_view value) {
+  std::vector<std::uint64_t> order;
+  while (!value.empty() && order.size() < 1024) {
+    const auto entry = value.substr(0, value.find(','));
+    std::uint64_t id = 0;
+    const auto result = std::from_chars(entry.data(), entry.data() + entry.size(), id);
+    if (result.ec != std::errc{} || result.ptr != entry.data() + entry.size())
+      return {};
+    order.push_back(id);
+    if (entry.size() == value.size()) break;
+    value.remove_prefix(entry.size() + 1);
+  }
+  return order;
 }
 
 const char* LayoutPreferencesOverridePath() {
@@ -75,6 +113,20 @@ std::filesystem::path DefaultLayoutPreferencesPath() {
   return StandardLayoutPreferencesPath();
 }
 
+LayoutPreferences LoadNativeRackLayoutPreferences(const std::filesystem::path& path) {
+  std::error_code error;
+  if (!path.empty() && (std::filesystem::exists(path, error) || error))
+    return LoadLayoutPreferences(path);
+
+  LayoutPreferences preferences;
+  preferences.show_session_panel = false;
+  preferences.show_recording_panel = false;
+  preferences.input_collapsed = true;
+  preferences.remote_collapsed = true;
+  preferences.chat_collapsed = true;
+  return preferences;
+}
+
 LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
   LayoutPreferences preferences;
   if (path.empty())
@@ -98,15 +150,52 @@ LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
       preferences.remote_collapsed = ParseBoolean(value, preferences.remote_collapsed);
     else if (key == "chat_collapsed")
       preferences.chat_collapsed = ParseBoolean(value, preferences.chat_collapsed);
+    else if (key == "masters_collapsed")
+      preferences.masters_collapsed = ParseBoolean(value, preferences.masters_collapsed);
     else if (key == "chat_font_size")
       preferences.chat_font_size =
           ParseChatFontSize(value, preferences.chat_font_size);
+    else if (key == "chat_views") {
+      if (value.size() == 1 && value[0] >= '1' && value[0] <= '7')
+        preferences.chat_views = value[0] - '0';
+    } else if (key == "beat_chat_split")
+      preferences.beat_chat_split = std::clamp(ParseWeight(value, preferences.beat_chat_split), 0.15f, 0.80f);
     else if (key == "input_row_weight")
       preferences.input_row_weight = ParseWeight(value, preferences.input_row_weight);
     else if (key == "remote_row_weight")
       preferences.remote_row_weight = ParseWeight(value, preferences.remote_row_weight);
     else if (key == "chat_row_weight")
       preferences.chat_row_weight = ParseWeight(value, preferences.chat_row_weight);
+    else if (key == "rack_order") {
+      const auto order = ParseOrder(value, 6, 8);
+      if (order.size() == preferences.rack_order.size())
+        std::copy(order.begin(), order.end(), preferences.rack_order.begin());
+    } else if (key == "local_send_order")
+      preferences.local_send_order = ParseOrder(value, 255, 256);
+    else if (key == "remote_participant_order")
+      preferences.remote_participant_order = ParseRemoteOrder(value);
+    else if (key == "remote_track_order")
+      preferences.remote_track_order = ParseRemoteOrder(value);
+    else if (key == "hidden_rack_sections")
+      preferences.hidden_rack_sections = ParseInteger(value, 0, 0, 127);
+    else if (key == "rack_zoom_percent")
+      preferences.rack_zoom_percent = ParseInteger(value, 100, 50, 150);
+    else if (key == "sends_width")
+      preferences.sends_width = ParseInteger(value, 0, 0, 2250);
+    else if (key == "receive_width")
+      preferences.receive_width = ParseInteger(value, 0, 0, 2250);
+    else if (key == "tutorial_width")
+      preferences.tutorial_width = ParseInteger(value, 390, 240, 810);
+    else if (key == "tutorial_side")
+      preferences.tutorial_side = value == "1" ? 1 : -1;
+    else if (key == "rack_compact")
+      preferences.rack_compact = ParseBoolean(value, false);
+    else if (key == "tutorial_open")
+      preferences.tutorial_open = ParseBoolean(value, true);
+    else if (key == "send_settings_open")
+      preferences.send_settings_open = ParseBoolean(value, false);
+    else if (key == "receive_settings_open")
+      preferences.receive_settings_open = ParseBoolean(value, false);
   }
   const float total = preferences.input_row_weight + preferences.remote_row_weight +
                       preferences.chat_row_weight;
@@ -133,11 +222,38 @@ bool SaveLayoutPreferences(const std::filesystem::path& path,
   output << "show_recording_panel=" << (preferences.show_recording_panel ? 1 : 0) << '\n';
   output << "input_collapsed=" << (preferences.input_collapsed ? 1 : 0) << '\n';
   output << "remote_collapsed=" << (preferences.remote_collapsed ? 1 : 0) << '\n';
+  output << "masters_collapsed=" << (preferences.masters_collapsed ? 1 : 0) << '\n';
   output << "chat_collapsed=" << (preferences.chat_collapsed ? 1 : 0) << '\n';
   output << "chat_font_size=" << preferences.chat_font_size << '\n';
+  output << "chat_views=" << preferences.chat_views << '\n';
+  output << "beat_chat_split=" << preferences.beat_chat_split << '\n';
   output << "input_row_weight=" << preferences.input_row_weight << '\n';
   output << "remote_row_weight=" << preferences.remote_row_weight << '\n';
   output << "chat_row_weight=" << preferences.chat_row_weight << '\n';
+  const auto write_order = [&](const char* key, const auto& order) {
+    output << key << '=';
+    bool first = true;
+    for (const auto id : order) {
+      if (!first) output << ',';
+      output << id;
+      first = false;
+    }
+    output << '\n';
+  };
+  write_order("rack_order", preferences.rack_order);
+  write_order("local_send_order", preferences.local_send_order);
+  write_order("remote_participant_order", preferences.remote_participant_order);
+  write_order("remote_track_order", preferences.remote_track_order);
+  output << "hidden_rack_sections=" << preferences.hidden_rack_sections << '\n'
+         << "rack_zoom_percent=" << preferences.rack_zoom_percent << '\n'
+         << "sends_width=" << preferences.sends_width << '\n'
+         << "receive_width=" << preferences.receive_width << '\n'
+         << "tutorial_width=" << preferences.tutorial_width << '\n'
+         << "tutorial_side=" << preferences.tutorial_side << '\n'
+         << "rack_compact=" << preferences.rack_compact << '\n'
+         << "tutorial_open=" << preferences.tutorial_open << '\n'
+         << "send_settings_open=" << preferences.send_settings_open << '\n'
+         << "receive_settings_open=" << preferences.receive_settings_open << '\n';
   return output.good();
 }
 

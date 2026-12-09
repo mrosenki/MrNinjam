@@ -73,6 +73,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.actual_bpm_text = state.actual_session_bpm_text;
   session.actual_bpi_text = state.actual_session_bpi_text;
   session.recording_status_text = state.recording_status_text;
+  session.saved_recording_path = state.saved_recording_path;
   session.session_feed_text = state.session_feed_text;
   session.chat_send_enabled = state.chat_send_enabled;
   session.timing_vote_enabled = state.capabilities.timing_vote.available;
@@ -84,6 +85,10 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.remote_return_level = state.remote_return_value;
   session.remote_return_activity = state.remote_return_bar.normalized_value;
   session.send_group = state.send_group;
+  session.monitor_buses = state.monitor_buses;
+  session.click_peaks = state.click_peaks;
+  session.local_monitor_peaks = state.local_monitor_peaks;
+  session.remote_monitor_peaks = state.remote_monitor_peaks;
   session.local_monitor_master = state.local_monitor_master_value;
   session.recording_requested = state.recording_requested;
   session.recording_active = state.recording_active;
@@ -388,6 +393,9 @@ public:
         },
         .on_local_monitor_master_changed = [this](double value) {
           if (delegate_ != nullptr) delegate_->LocalMonitorMasterChanged(value);
+        },
+        .on_monitor_bus_settings_changed = [this](const auto& settings) {
+          if (delegate_ != nullptr) delegate_->MonitorBusSettingsChanged(settings);
         },
         .on_remote_channel_subscribed_changed = [this](int index, bool value) {
           if (delegate_ != nullptr) {

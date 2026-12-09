@@ -72,7 +72,13 @@ identical to the core Droid asset, but Visage example targets are disabled.
 Other fonts found inside ignored bgfx and VSTGUI example trees are not built
 or packaged by MrNinjam.
 
-These fonts, icons, shader sources, and tools are not tracked in this
+The native editor also embeds the unmodified Lato Bold from
+[Google Fonts revision 7085eb8](https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/lato).
+The tracked file is `third_party/fonts/Lato-Bold.ttf` with SHA-256
+`8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1`.
+Its upstream OFL notice is retained in `third_party/licenses/Lato-Bold-OFL-1.1.txt`.
+
+The Visage-provided fonts, icons, shader sources, and tools are not tracked in this
 repository; they are material in the separately fetched pinned Visage
 checkout. Visage embeds `check_circle.svg`, `menu.svg`, and `x_circle.svg`. No
 separate notices were found next to those files, and `menu.svg` says it was

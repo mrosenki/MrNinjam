@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/core/monitor_bus_settings.h"
+
 #include <string>
 #include <string_view>
 #include <array>
@@ -42,8 +44,11 @@ struct PersistedPluginState {
   double metronome_level = 0.0;
   bool metronome_enabled = true;
   double local_monitor_master = 1.0;
+  MonitorBusSettings monitor_buses;
   double send_group_gain = 1.0;
   double send_group_pan = 0.0;
+  bool send_group_enabled = true;
+  bool send_group_audition = false;
   double local_monitor_pan = 0.0;
   int transmit_mode = 1;
   int transmit_bitrate = 128;

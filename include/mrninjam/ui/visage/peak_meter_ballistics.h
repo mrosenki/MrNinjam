@@ -16,7 +16,9 @@ public:
   void Push(float peak) {
     if (!std::isfinite(peak))
       return;
-    level_ = std::max(level_, std::clamp(peak, 0.0f, 1.0f));
+    const float sample = std::clamp(peak, 0.0f, 1.0f);
+    level_ = std::max(level_, sample);
+    held_ = std::max(held_, sample);
   }
 
   void Advance(float seconds) {
@@ -27,11 +29,14 @@ public:
   }
 
   [[nodiscard]] float level() const { return level_; }
+  [[nodiscard]] float held() const { return held_; }
+  void ResetHold() { held_ = 0.0f; }
 
 private:
   static constexpr float kDecayPerReferenceInterval = 0.72f;
   static constexpr float kReferenceIntervalSeconds = 0.080f;
   float level_ = 0.0f;
+  float held_ = 0.0f;
 };
 
 }  // namespace mrninjam::ui::mixer
