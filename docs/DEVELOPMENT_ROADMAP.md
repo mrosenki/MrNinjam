@@ -254,9 +254,8 @@ Incomplete ports identified in the follow-up audit:
   Windows and Linux. Verify file manager integration in Linux and folder
   reveal after connected RAW capture and remote WAV export in a DAW.
 
-Browser layout parity can be verified with the current controls. Public-room
-authentication, a draggable Public / Recent split, and room selection feedback
-stay in the separate browser follow-up.
+Verify the browser layout and selection feedback with the native split.
+Public-room authentication still needs live interoperability testing.
 
 ### Rack follow-ups
 
@@ -271,29 +270,21 @@ stay in the separate browser follow-up.
 - [ ] Verify Local Sends, Remote Receive, and Tutorials disclosure in REAPER
   and Bitwig. They use the shared width transition. Check rapid reversals,
   scroll limits, reordering, and closing Tutorials from either pinned edge.
-- [ ] Port the approved v61 Monitor Masters M (Monitor) and A (Audition)
-  views and draggable split. Check gesture routing over the audition list.
-- [ ] Review the v61 resizable Public Rooms / Recent Servers split before
-  porting it. Keep the independent scrolling and 50/50 default.
-- [ ] Audit rollover feedback against v61, including Add Send, Browse
-  Servers, rail surfaces, and other interactive controls.
-- [ ] Match the compact-mode header slide-in.
-- [ ] Match the prototype’s upper limit on strip height at low zoom and
-  verify settings remain reachable while open.
-- [ ] Match the settings gear silhouette and square lower corners on
-  channel headers.
-- [ ] Verify Tutorials reveal at the right edge after expand animation,
-  including low zoom and a rack full of open panels.
+- [ ] Verify the native Monitor Masters M and A views and the v61 browser split.
+  Both use the shared draggable divider. Confirm independent scrolling and
+  that selected servers are highlighted.
+- [ ] Check the compact-mode header slide-in over the full rack.
+- [ ] Verify the 0.3.38 rollover surfaces, capped mixer faders, gear icon and
+  channel headers against the prototype at different zoom levels.
+- [ ] Verify reveal at the right edge while an adjacent rail is visible.
+- [ ] Check the compact server licence dialog with long server text, Accept,
+  Decline and Close.
 
 ### Native rack follow-up — Add Send
 
-- [ ] Review the Add Send workflow. Replace the upfront Mono / Stereo choice
-  with a default that uses the next free stereo pair when available.
-- [ ] Decide how to pick the next mapping when the previous send was mono or
-  when only individual mono inputs remain. Keep explicit mono selection in
-  Send Settings.
-- [ ] Decide how Add Send communicates that no inputs remain, including whether
-  to disable an exhausted action or offer a deliberate remap workflow.
+- [ ] Verify that Add Send picks the next free stereo pair, falls back to the
+  first free mono input, and shows when the server or DAW input limit is
+  reached. Explicit mono selection stays in Send Settings.
 
 ### `0.4.x` onward — Session-driven reliability and interoperability
 

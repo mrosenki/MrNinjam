@@ -160,6 +160,13 @@ LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
         preferences.chat_views = value[0] - '0';
     } else if (key == "beat_chat_split")
       preferences.beat_chat_split = std::clamp(ParseWeight(value, preferences.beat_chat_split), 0.15f, 0.80f);
+    else if (key == "monitor_views") {
+      if (value.size() == 1 && value[0] >= '1' && value[0] <= '3')
+        preferences.monitor_views = value[0] - '0';
+    } else if (key == "monitor_split")
+      preferences.monitor_split = std::clamp(ParseWeight(value, preferences.monitor_split), 0.25f, 0.75f);
+    else if (key == "server_split")
+      preferences.server_split = std::clamp(ParseWeight(value, preferences.server_split), 0.25f, 0.75f);
     else if (key == "input_row_weight")
       preferences.input_row_weight = ParseWeight(value, preferences.input_row_weight);
     else if (key == "remote_row_weight")
@@ -227,6 +234,9 @@ bool SaveLayoutPreferences(const std::filesystem::path& path,
   output << "chat_font_size=" << preferences.chat_font_size << '\n';
   output << "chat_views=" << preferences.chat_views << '\n';
   output << "beat_chat_split=" << preferences.beat_chat_split << '\n';
+  output << "monitor_views=" << preferences.monitor_views << '\n';
+  output << "monitor_split=" << preferences.monitor_split << '\n';
+  output << "server_split=" << preferences.server_split << '\n';
   output << "input_row_weight=" << preferences.input_row_weight << '\n';
   output << "remote_row_weight=" << preferences.remote_row_weight << '\n';
   output << "chat_row_weight=" << preferences.chat_row_weight << '\n';

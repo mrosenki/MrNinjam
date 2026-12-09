@@ -17,6 +17,9 @@ struct LayoutPreferences {
   int chat_font_size = 1;
   int chat_views = 6;
   float beat_chat_split = 0.55f;
+  int monitor_views = 1;
+  float monitor_split = 0.50f;
+  float server_split = 0.50f;
   float input_row_weight = 0.34f;
   float remote_row_weight = 0.46f;
   float chat_row_weight = 0.20f;
