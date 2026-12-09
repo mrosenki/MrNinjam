@@ -330,3 +330,9 @@ testing unless it exposes a direct safety or compatibility problem.
   the full proposed commit for public-repository suitability.
 - Do not merge without independent approval and do not wait for CI; report a
   pending run URL when checks have not completed.
+
+
+### Optional host-specific follow-up
+
+- [ ] If REAPER continues to route Paste to its FX window while the server
+  host field has focus, consider a Paste from Clipboard button for that field.

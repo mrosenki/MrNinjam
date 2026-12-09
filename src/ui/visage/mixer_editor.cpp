@@ -562,6 +562,7 @@ void DrawMonoMeter(visage::Canvas& canvas, float x, float y, float width, float 
 
 constexpr float kRackStripWidth = 135.0f;
 constexpr float kRackStripMinHeight = 380.0f;
+constexpr float kRackFaderMaxLength = 323.0f;
 enum class RackMonitorMode { Slider, Rotary, Fader };
 
 struct RackMonitorPresentation {
@@ -1675,7 +1676,7 @@ private:
     float top;
     float bottom;
     float faderTop() const { return top + 43.0f; }
-    float faderBottom() const { return std::min(bottom - 77.0f, faderTop() + 323.0f); }
+    float faderBottom() const { return std::min(bottom - 77.0f, faderTop() + kRackFaderMaxLength); }
   };
 
   static RackMeterGeometry rackMeter(const RackLane& lane) {
@@ -1698,7 +1699,7 @@ private:
   RackLane monitorLaneFor(RackMonitorPresentation presentation) const {
     constexpr float start = 55.0f;
     // Leave the extra vertical space available to the settings overlay.
-    constexpr float band_height = 43.0f + 323.0f + 77.0f;
+    constexpr float band_height = 43.0f + kRackFaderMaxLength + 77.0f;
     const float end = std::clamp(height() - 12, kRackStripMinHeight - 12,
                                  start + 2 * band_height);
     if (presentation.mode == RackMonitorMode::Fader)
@@ -4071,8 +4072,13 @@ public:
 
 private:
   enum class Drag { None, Gain, Pan };
+public:
   static constexpr float kFaderTop = 98;
-  float panY() const { return height() - 91.0f; }
+  static constexpr float kSpaceBelowFader = 124;
+  static constexpr float kMaxHeight = kFaderTop + kRackFaderMaxLength + kSpaceBelowFader;
+
+private:
+  float panY() const { return height() - (kSpaceBelowFader - 33.0f); }
   float buttonY() const { return panY() + 13; }
   float faderBottom() const { return std::max(kFaderTop + 1, panY() - 33); }
 
@@ -4214,6 +4220,12 @@ public:
   }
 
   void resized() override { layoutBody(); }
+  bool splitKeepsControlsVisible() const {
+    if (views_ != 3 || height() < 348) return true;
+    return faders_.height() >= fader_body_.height() &&
+           audition_.y() >= faders_.bottom();
+  }
+
   void onSplitCommit(std::function<void(float)> callback) {
     divider_.onCommit = std::move(callback);
   }
@@ -4236,16 +4248,26 @@ private:
     const bool split = views_ == 3;
     const float gap = split ? VerticalSplitGrip::kHeight : 0;
     const float room = std::max(0.0f, height() - gap);
-    const float fader_height = active(0) ? (split ? std::round(room * share_) : room) : 0;
+    constexpr float min_strip_height = 270;
+    constexpr float strip_padding = 10;
+    constexpr float min_audition_height = 58;
+    // Preserve space for the complete shortest strip before allocating extra
+    // height to audition. In very short views the fader pane can still scroll.
+    const float min_fader_pane = std::min(min_strip_height + strip_padding,
+                                         std::max(0.0f, room - min_audition_height));
+    const float fader_height = active(0)
+        ? (split ? std::max(min_fader_pane, std::round(room * share_)) : room)
+        : 0;
     faders_.setVisible(active(0));
     faders_.setBounds(0, 0, width(), fader_height);
     divider_.setVisible(split);
     divider_.setBounds(0, fader_height, width(), gap);
     audition_.setVisible(active(1));
     audition_.setBounds(0, fader_height + gap, width(), room - fader_height);
-    const float strip_height = std::clamp(fader_height - 10, 270.0f, 490.0f);
-    fader_body_.setBounds(0, 0, width(), strip_height + 10);
-    faders_.setScrollableHeight(strip_height + 10, fader_height);
+    const float strip_height = std::clamp(fader_height - strip_padding, min_strip_height,
+                                          MonitorMasterStrip::kMaxHeight);
+    fader_body_.setBounds(0, 0, width(), strip_height + strip_padding);
+    faders_.setScrollableHeight(strip_height + strip_padding, fader_height);
     const float needed = 28.0f + 29.0f * static_cast<float>(routes_.size());
     body_.setBounds(0, 0, width(), needed);
     audition_.setScrollableHeight(needed, audition_.height());
@@ -5672,8 +5694,12 @@ private:
       canvas.roundedRectangleBorder(0.5f, 0.5f, width - 1, height - 1, 8, 1);
       DrawText(canvas, "+", 26, enabled ? kAmber : kTextMuted,
                0, height / 2 - 29, width, 28, visage::Font::kCenter);
-      DrawText(canvas, enabled ? "ADD SEND" : add_send_unavailable_, 9, enabled ? kText : kTextMuted,
-               5, height / 2 + 5, width - 10, 38, visage::Font::kCenter);
+      const auto label = enabled ? std::string_view("ADD SEND") : std::string_view(add_send_unavailable_);
+      const auto separator = label.rfind(' ');
+      DrawText(canvas, std::string(label.substr(0, separator)), 9, enabled ? kText : kTextMuted,
+               3, height / 2 + 5, width - 6, 14, visage::Font::kCenter);
+      DrawText(canvas, std::string(label.substr(separator + 1)), 9, enabled ? kText : kTextMuted,
+               3, height / 2 + 19, width - 6, 14, visage::Font::kCenter);
     };
     add_send_strip_.onMouseDown() += [this](const visage::MouseEvent& event) {
       if (event.isLeftButton() && add_send_unavailable_.empty() && onAddRequested)
@@ -9347,7 +9373,7 @@ public:
       workspace_.addChild(recording_column_);
     }
     workspace_.addChild(recovery_export_overlay_);
-    workspace_.addChild(server_license_overlay_);
+    addChild(server_license_overlay_, false);
     if (!kNativeRack) {
       addChild(session_tab_);
       addChild(recording_tab_);
@@ -9670,11 +9696,7 @@ public:
     if (kNativeRack)
       inline_raw_exporter_.setState(state);
     server_license_overlay_.setAgreement(state.server_license_agreement);
-    if (server_license_overlay_.isVisible()) {
-      server_license_overlay_.setOnTop(true);
-      server_license_overlay_.setBounds(
-          0.0f, 0.0f, workspace_.width(), workspace_.height());
-    }
+    layoutServerLicence();
     chat_panel_.setState(state);
     if (kNativeRack) chat_vote_.setState(state);
     remote_panel_.setMasterReturn(state.remote_return_level, state.remote_return_activity);
@@ -10737,6 +10759,12 @@ public:
     SaveLayoutPreferences(layout_preferences_path_, prefs);
   }
 
+  void layoutServerLicence() {
+    if (!server_license_overlay_.isVisible()) return;
+    server_license_overlay_.setOnTop(true);
+    server_license_overlay_.setBounds(localBounds());
+  }
+
   void applyPanelLayout(bool save_preferences) {
     if (kNativeRack) {
       input_panel_.setCollapsed(layout_preferences_.input_collapsed);
@@ -10746,13 +10774,11 @@ public:
       header_.setPanelState(sessionPanelVisible(), recordingPanelVisible());
       header_.setRackState(!anyRackSectionOpen(), rack_compact_,
                            tutorial_open_ && tutorial_visible_);
-      for (auto* overlay : {static_cast<visage::Frame*>(&recovery_export_overlay_),
-                            static_cast<visage::Frame*>(&server_license_overlay_)}) {
-        if (overlay->isVisible()) {
-          overlay->setOnTop(true);
-          overlay->setBounds(0, 0, workspace_.width(), workspace_.height());
-        }
+      if (recovery_export_overlay_.isVisible()) {
+        recovery_export_overlay_.setOnTop(true);
+        recovery_export_overlay_.setBounds(0, 0, workspace_.width(), workspace_.height());
       }
+      layoutServerLicence();
       workspace_.redrawAll();
       if (save_preferences) saveNativeLayout();
       return;
@@ -10833,11 +10859,7 @@ public:
       recovery_export_overlay_.setBounds(
           0.0f, 0.0f, workspace_.width(), workspace_.height());
     }
-    if (server_license_overlay_.isVisible()) {
-      server_license_overlay_.setOnTop(true);
-      server_license_overlay_.setBounds(
-          0.0f, 0.0f, workspace_.width(), workspace_.height());
-    }
+    layoutServerLicence();
     workspace_.redrawAll();
     redraw();
     if (save_preferences && persist_layout_preferences_)
@@ -11120,6 +11142,8 @@ public:
             header_.nativeLocalBounds() != header_bounds ||
             footer_.nativeLocalBounds() != footer_bounds ||
             workspace_.nativeLocalBounds() != workspace_bounds ||
+            server_license_overlay_.parent() != this ||
+            std::abs(server_license_overlay_.windowScale() - 1.0f) > 0.001f ||
             frameAtPoint(fromWindow(probe)) != &panel_rack_track_ ||
             std::abs(panel_rack_track_.fromWindow(probe).x * panel_rack_.windowScale() - 4) > 0.01f)
           errors.emplace_back("workspace zoom changed the chrome or lost the scrollbar hit target");
@@ -11281,6 +11305,9 @@ public:
       applyPanelLayout(false);
       panel_rack_.setOffset(initial_offset);
 
+      monitor_masters_.setLayout(3, 0.25f);
+      if (!monitor_masters_.splitKeepsControlsVisible())
+        errors.emplace_back("the minimum Monitor Masters split clipped the fader controls");
       monitor_masters_.setLayout(1, 0.5f);
       if (monitor_masters_.toggle(0) || !monitor_masters_.toggle(1) ||
           monitor_masters_.viewMask() != 3 || !monitor_masters_.toggle(0) ||
