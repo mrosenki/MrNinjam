@@ -60,7 +60,7 @@ int main() {
       .show_recording_panel = false,
       .chat_font_size = 2,
       .monitor_views = 3,
-      .monitor_split = 0.61f,
+      .monitor_split = 0.86f,
       .server_split = 0.37f,
       .rack_order = {0, 6, 1, 3, 2, 5, 4},
       .local_send_order = {2, 0, 1},

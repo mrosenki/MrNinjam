@@ -18,10 +18,11 @@ bool ParseBoolean(const std::string& value, bool fallback) {
   return fallback;
 }
 
-float ParseWeight(const std::string& value, float fallback) {
+float ParseWeight(const std::string& value, float fallback, float minimum = 0.10f,
+                  float maximum = 0.80f) {
   try {
     const float parsed = std::stof(value);
-    return std::isfinite(parsed) ? std::clamp(parsed, 0.10f, 0.80f) : fallback;
+    return std::isfinite(parsed) ? std::clamp(parsed, minimum, maximum) : fallback;
   }
   catch (...) {
     return fallback;
@@ -164,7 +165,7 @@ LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
       if (value.size() == 1 && value[0] >= '1' && value[0] <= '3')
         preferences.monitor_views = value[0] - '0';
     } else if (key == "monitor_split")
-      preferences.monitor_split = std::clamp(ParseWeight(value, preferences.monitor_split), 0.25f, 0.75f);
+      preferences.monitor_split = ParseWeight(value, preferences.monitor_split, 0.0f, 1.0f);
     else if (key == "server_split")
       preferences.server_split = std::clamp(ParseWeight(value, preferences.server_split), 0.25f, 0.75f);
     else if (key == "input_row_weight")

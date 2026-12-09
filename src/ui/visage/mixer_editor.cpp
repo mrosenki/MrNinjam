@@ -4139,15 +4139,17 @@ public:
       : Frame(std::move(name)) {
     setCursorStyle(visage::MouseCursor::VerticalResize);
     TrackSurfaceHover(*this, hovered_);
-    onMouseDrag() += [&owner, &share, minimum, maximum](const auto& event) {
-      share = std::clamp(share + event.relativePosition().y / std::max(1.0f, owner.height()),
-                         minimum, maximum);
+    onMouseDrag() += [this, &owner, &share, minimum, maximum](const auto& event) {
+      const float delta = event.relativePosition().y;
+      share = dragShare ? dragShare(delta)
+                        : std::clamp(share + delta / std::max(1.0f, owner.height()), minimum, maximum);
       owner.resized();
     };
     onMouseUp() += [this, &share](const auto&) { if (onCommit) onCommit(share); };
   }
 
   std::function<void(float)> onCommit;
+  std::function<float(float)> dragShare;
 
   void draw(visage::Canvas& canvas) override {
     canvas.setColor(hovered_ ? kCyan : kTextMuted);
@@ -4167,6 +4169,10 @@ public:
     faders_.addScrolledChild(fader_body_);
     for (auto* strip : {&local, &remote, &click}) fader_body_.addChild(*strip);
     addChild(divider_);
+    divider_.dragShare = [this](float delta) {
+      const float room = std::max(0.0f, height() - VerticalSplitGrip::kHeight);
+      return clampFaderPane(divider_.y() + delta, room) / std::max(1.0f, room);
+    };
     addChild(audition_);
     audition_.addScrolledChild(body_);
     body_.onDraw() = [this](visage::Canvas& canvas) { drawRoutes(canvas); };
@@ -4221,9 +4227,10 @@ public:
 
   void resized() override { layoutBody(); }
   bool splitKeepsControlsVisible() const {
-    if (views_ != 3 || height() < 348) return true;
-    return faders_.height() >= fader_body_.height() &&
-           audition_.y() >= faders_.bottom();
+    if (views_ != 3 || height() < kMinStripHeight + kStripPadding +
+                                    kMinAuditionHeight + VerticalSplitGrip::kHeight)
+      return true;
+    return faders_.height() == fader_body_.height() && audition_.y() >= faders_.bottom();
   }
 
   void onSplitCommit(std::function<void(float)> callback) {
@@ -4243,20 +4250,24 @@ private:
     bool operator==(const Route&) const = default;
   };
 
+  static constexpr float kMinStripHeight = 270;
+  static constexpr float kStripPadding = 10;
+  static constexpr float kMinAuditionHeight = 58;
+
+  static float clampFaderPane(float desired, float room) {
+    const float available = std::max(0.0f, room - kMinAuditionHeight);
+    const float minimum = std::min(kMinStripHeight + kStripPadding, available);
+    const float maximum = std::min(MonitorMasterStrip::kMaxHeight + kStripPadding, available);
+    return std::clamp(desired, minimum, maximum);
+  }
+
   void layoutBody() {
     if (height() <= 0) return;
     const bool split = views_ == 3;
     const float gap = split ? VerticalSplitGrip::kHeight : 0;
     const float room = std::max(0.0f, height() - gap);
-    constexpr float min_strip_height = 270;
-    constexpr float strip_padding = 10;
-    constexpr float min_audition_height = 58;
-    // Preserve space for the complete shortest strip before allocating extra
-    // height to audition. In very short views the fader pane can still scroll.
-    const float min_fader_pane = std::min(min_strip_height + strip_padding,
-                                         std::max(0.0f, room - min_audition_height));
     const float fader_height = active(0)
-        ? (split ? std::max(min_fader_pane, std::round(room * share_)) : room)
+        ? (split ? clampFaderPane(std::round(room * share_), room) : room)
         : 0;
     faders_.setVisible(active(0));
     faders_.setBounds(0, 0, width(), fader_height);
@@ -4264,10 +4275,10 @@ private:
     divider_.setBounds(0, fader_height, width(), gap);
     audition_.setVisible(active(1));
     audition_.setBounds(0, fader_height + gap, width(), room - fader_height);
-    const float strip_height = std::clamp(fader_height - strip_padding, min_strip_height,
+    const float strip_height = std::clamp(fader_height - kStripPadding, kMinStripHeight,
                                           MonitorMasterStrip::kMaxHeight);
-    fader_body_.setBounds(0, 0, width(), strip_height + strip_padding);
-    faders_.setScrollableHeight(strip_height + strip_padding, fader_height);
+    fader_body_.setBounds(0, 0, width(), strip_height + kStripPadding);
+    faders_.setScrollableHeight(strip_height + kStripPadding, fader_height);
     const float needed = 28.0f + 29.0f * static_cast<float>(routes_.size());
     body_.setBounds(0, 0, width(), needed);
     audition_.setScrollableHeight(needed, audition_.height());
@@ -11308,6 +11319,9 @@ public:
       monitor_masters_.setLayout(3, 0.25f);
       if (!monitor_masters_.splitKeepsControlsVisible())
         errors.emplace_back("the minimum Monitor Masters split clipped the fader controls");
+      monitor_masters_.setLayout(3, 1.0f);
+      if (!monitor_masters_.splitKeepsControlsVisible())
+        errors.emplace_back("the maximum Monitor Masters split left space below its strips");
       monitor_masters_.setLayout(1, 0.5f);
       if (monitor_masters_.toggle(0) || !monitor_masters_.toggle(1) ||
           monitor_masters_.viewMask() != 3 || !monitor_masters_.toggle(0) ||
