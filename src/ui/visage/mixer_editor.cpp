@@ -75,9 +75,9 @@ unsigned int BlendColor(unsigned int from, unsigned int to, float amount);
 
 constexpr unsigned int kPage = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff0b1319 : 0xff111820;
 constexpr unsigned int kPageGlow = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff14232c : 0xff182731;
-constexpr unsigned int kPanel = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff13242d : 0xff1d2832;
+constexpr unsigned int kPanel = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff14232c : 0xff1d2832;
 constexpr unsigned int kPanelRaised = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff1c303b : 0xff24333e;
-constexpr unsigned int kBorder = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff3d5964 : 0xff3b4b56;
+constexpr unsigned int kBorder = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff46646e : 0xff3b4b56;
 constexpr unsigned int kText = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xffeaf2f4 : 0xfff2f0e9;
 constexpr unsigned int kTextMuted = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xffa5bbc3 : 0xffaab5bb;
 constexpr unsigned int kCyan = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff56c7d0 : 0xff45c2d3;
@@ -4329,7 +4329,7 @@ public:
   }
 
   bool bodyOpen() const { return open_; }
-  float expandedWidth() const { return kRailWidth + body_->width(); }
+  float expandedWidth() const { return kRailWidth + body_->width() * body_->dpiScale() / dpiScale(); }
 
   std::function<void()> onHelp;
   std::function<void(int)> onPin;
@@ -4375,22 +4375,29 @@ public:
       body_->setVisible(paint_body);
       redraw();
     }
-    body_->setBounds(kRailWidth, 0, paint_body ? body_width : 0.0f, height);
+    // Frame bounds use the child's scale. Convert from the rack's logical
+    // coordinates so an independently scaled body still meets its rail.
+    const float body_units = dpiScale() / body_->dpiScale();
+    body_->setBounds(kRailWidth * body_units, 0,
+                     paint_body ? body_width * body_units : 0.0f, height * body_units);
   }
 
   void draw(visage::Canvas& canvas) override {
     constexpr float radius = 11;
-    canvas.setColor(kPanel);
+    const bool tutorial = icon_ == Icon::Tutorial;
+    canvas.setColor(tutorial ? 0xff17291f : kPanel);
     canvas.roundedRectangle(0, 0, width(), height(), radius);
     canvas.saveState();
     canvas.trimClampBounds(0, 0, kRailWidth, height());
-    canvas.setColor(BlendColor(kPanel, accent_, rail_hovered_ ? 0.24f : 0.14f));
+    canvas.setColor(BlendColor(0xff172832, accent_, rail_hovered_ ? 0.16f : 0.11f));
     canvas.roundedRectangle(0, 0, width(), height(), radius);
     canvas.restoreState();
-    canvas.setColor(kBorder);
+    canvas.setColor(tutorial ? 0xff4b7250 : kBorder);
     canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1, height() - 1, radius, 1);
-    if (width() > kRailWidth + radius)
+    if (width() > kRailWidth + radius) {
+      canvas.setColor(BlendColor(0xff314953, accent_, 0.23f));
       canvas.fill(kRailWidth - 1, 1, 1, height() - 2);
+    }
     drawIcon(canvas);
     const float title_top = onHelp ? helpButton().bottom() + 5 : 42;
     const float title_height = railTitleBottom() - title_top - 5;
@@ -6853,7 +6860,12 @@ public:
     addChild(path_editor_);
   }
 
-  visage::Bounds guideCaptureBounds() const { return {18, 82, width() - 36, 82}; }
+  visage::Bounds guideCaptureBounds() const {
+    const auto first = optionBounds(0);
+    return {first.x(), first.y(), first.width(), optionBounds(2).bottom() - first.y()};
+  }
+
+  static constexpr float kNativeHeight = 454;
 
   std::function<void(bool)> onRecordingChanged;
   std::function<void(bool)> onSessionMixChanged;
@@ -6872,7 +6884,7 @@ public:
   }
 
   void resized() override {
-    path_editor_.setBounds(18.0f, 174.0f, std::max(80.0f, width() - 78.0f), 28.0f);
+    path_editor_.setBounds(folderBounds());
   }
 
   void setState(const SessionUiState& state) {
@@ -6884,7 +6896,12 @@ public:
     remix_ = state.multitrack_capture_enabled;
     raw_session_capture_available_ = state.raw_session_capture_available;
     status_ = state.recording_status_text;
+    const bool has_reveal = !saved_path_.empty();
     saved_path_ = state.saved_recording_path;
+    if (kNativeRack && has_reveal != !saved_path_.empty()) {
+      layout().setHeight(visage::Dimension(kNativeHeight + revealSpace()));
+      if (parent()) parent()->computeLayout();
+    }
     path_ = state.recordings_path;
     if (!path_editor_.hasKeyboardFocus())
       path_editor_.setText(path_);
@@ -6906,16 +6923,19 @@ public:
     visage::MouseEvent event;
     event.button_id = visage::kMouseButtonLeft;
     event.button_state = visage::kMouseButtonLeft;
-    event.position = { 40.0f, 224.0f };
+    const auto center = [](const visage::Bounds& bounds) {
+      return visage::Point(bounds.xCenter(), bounds.yCenter());
+    };
+    event.position = center(recordBounds());
     mouseDown(event);
     if (recording_ == original_recording)
       errors.emplace_back("record transport does not respond to a click");
-    event.position = { 40.0f, 120.0f };
+    event.position = center(optionBounds(1));
     mouseDown(event);
     if (stems_ == original_stems)
       errors.emplace_back("recording format option does not respond to a click");
     raw_session_capture_available_ = false;
-    event.position = { 40.0f, 152.0f };
+    event.position = center(optionBounds(2));
     mouseDown(event);
     if (remix_ != original_remix)
       errors.emplace_back("unavailable RAW recording option changed while offline");
@@ -6929,6 +6949,10 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
+    if (kNativeRack) {
+      drawNative(canvas);
+      return;
+    }
     if (draw_chrome_) {
       canvas.setColor(kPanel);
       canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
@@ -6936,7 +6960,7 @@ public:
       canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
                                     16.0f, 1.5f);
     }
-    DrawText(canvas, kNativeRack ? "Capture outputs" : "RECORDING", 10.0f, kAmber, 18.0f, 16.0f,
+    DrawText(canvas, "RECORDING", 10.0f, kAmber, 18.0f, 16.0f,
              width() - 36.0f, 18.0f);
     DrawText(canvas, recording_active_ ? "Recording"
                       : status_ == "Exporting" ? "Exporting WAV stems"
@@ -6952,9 +6976,8 @@ public:
                    ? "Keep RAW session"
                    : "Keep RAW session — connect first",
                remix_, raw_session_capture_available_, 142.0f);
-    DrawFolderButton(canvas, width() - 54.0f, 174.0f, 36.0f, 28.0f, kNativeRack);
-    DrawButton(canvas, kNativeRack ? (recording_ ? "STOP RECORDING" : "START RECORDING")
-                                  : (recording_ ? "STOP" : "RECORD"),
+    DrawFolderButton(canvas, width() - 54.0f, 174.0f, 36.0f, 28.0f, false);
+    DrawButton(canvas, recording_ ? "STOP" : "RECORD",
                18.0f, 208.0f,
                width() - 36.0f, 36.0f, recording_, kRed, record_enabled_);
     DrawText(canvas, status_.empty() ? "Record ready" : status_,
@@ -6962,14 +6985,8 @@ public:
              width() - 36.0f, 18.0f);
     canvas.setColor(kBorder);
     canvas.roundedRectangle(18.0f, 286.0f, width() - 36.0f, 1.0f, 0.5f);
-    if (kNativeRack && !saved_path_.empty()) {
-      const auto bounds = revealBounds();
-      DrawButton(canvas, "Reveal Saved Recording", bounds.x(), bounds.y(),
-                 bounds.width(), bounds.height());
-    } else if (!kNativeRack) {
-      DrawText(canvas, "Outputs are selected independently from Record/Stop.", 10.0f,
-               kTextMuted, 18.0f, 304.0f, width() - 36.0f, 34.0f);
-    }
+    DrawText(canvas, "Outputs are selected independently from Record/Stop.", 10.0f,
+             kTextMuted, 18.0f, 304.0f, width() - 36.0f, 34.0f);
     if (height() > 390.0f) {
       DrawText(canvas, "PROJECT SAMPLE RATE", 9.0f, kTextMuted, 18.0f, 340.0f,
                width() - 36.0f, 16.0f);
@@ -6979,10 +6996,7 @@ public:
                width() - 36.0f, 16.0f);
       const auto format = "WAV " + std::to_string(bits_per_sample_) +
                           (bits_per_sample_ == 32 ? "-bit float" : "-bit PCM");
-      if (kNativeRack)
-        DrawDropdown(canvas, format, 18, 400, width() - 36, 34);
-      else
-        DrawButton(canvas, format, 18, 400, width() - 36, 34);
+      DrawButton(canvas, format, 18, 400, width() - 36, 34);
     }
     if (height() > 500.0f) {
       canvas.setColor(kBorder);
@@ -6994,35 +7008,33 @@ public:
               ? "NO INCOMPLETE RECORDINGS"
               : std::to_string(incomplete_count_) +
                     " INCOMPLETE — REVIEW";
-      DrawButton(canvas, kNativeRack ? "Recover Incomplete Recordings" : review,
+      DrawButton(canvas, review,
                  18.0f, 480.0f, width() - 36.0f, 34.0f,
                  incomplete_count_ > 0, incomplete_count_ > 0 ? kAmber : kCyan);
-      if (!kNativeRack)
-        DrawButton(canvas, "RAW SESSION EXPORTER…", 18.0f, 520.0f,
-                   width() - 36.0f, 34.0f);
+      DrawButton(canvas, "RAW SESSION EXPORTER…", 18.0f, 520.0f,
+                 width() - 36.0f, 34.0f);
     }
   }
 
   std::string_view helpAt(visage::Point point) const override {
     if (!saved_path_.empty() && revealBounds().contains(point))
       return "Show the saved recording in your file browser.";
-    const float inner = width() - 36;
     return HelpAt(point, {
-        {{18, 82, inner, 20}, "Save the session mix as one WAV file."},
-        {{18, 112, inner, 20}, "Save separate WAV tracks for the session."},
-        {{18, 142, inner, 20}, "Keep the original NINJAM session files."},
-        {{18, 174, inner, 28}, "Set the destination folder for recordings."},
-        {{18, 208, inner, 36}, "Start or stop recording with the selected outputs."},
-        {{18, 400, inner, 34}, "Choose the bit depth of the session mix WAV."},
-        {{18, 480, inner, 34}, "Review recordings that were interrupted before completion."},
+        {optionBounds(0), "Save the session mix as one WAV file."},
+        {optionBounds(1), "Save separate WAV tracks for the session."},
+        {optionBounds(2), "Keep the original NINJAM session files."},
+        {folderBounds(), "Set the destination folder for recordings."},
+        {browseBounds(), "Choose the destination folder for recordings."},
+        {recordBounds(), "Start or stop recording with the selected outputs."},
+        {formatBounds(), "Choose the bit depth of the session mix WAV."},
+        {recoveryBounds(), "Review recordings that were interrupted before completion."},
     });
   }
 
   void mouseDown(const visage::MouseEvent& event) override {
     if (!event.isLeftButton())
       return;
-    if (event.position.x >= width() - 62.0f &&
-        event.position.y >= 166.0f && event.position.y <= 208.0f) {
+    if (browseBounds().contains(event.position)) {
       if (onBrowsePathRequested) {
         const std::string selected = onBrowsePathRequested(path_editor_.text().toUtf8());
         if (!selected.empty()) {
@@ -7037,7 +7049,7 @@ public:
         onRevealSaved(saved_path_);
       return;
     }
-    if (height() > 390.0f && event.position.y >= 392.0f && event.position.y <= 442.0f) {
+    if (formatBounds().contains(event.position)) {
       visage::PopupMenu menu;
       for (int bits : {16, 24, 32})
         menu.addOption(bits, "WAV " + std::to_string(bits) +
@@ -7048,11 +7060,10 @@ public:
         if (onBitsPerSampleChanged) onBitsPerSampleChanged(bits);
         redraw();
       };
-      menu.show(this, {18.0f, 434.0f});
+      menu.show(this, {formatBounds().x(), formatBounds().bottom()});
       return;
     }
-    if (height() > 500.0f && event.position.y >= 474.0f &&
-        event.position.y <= 518.0f) {
+    if (recoveryBounds().contains(event.position)) {
       if (onReviewRecovery)
         onReviewRecovery();
       return;
@@ -7063,7 +7074,7 @@ public:
         onImportRawSession();
       return;
     }
-    if (event.position.y >= 200.0f && event.position.y <= 252.0f) {
+    if (recordBounds().contains(event.position)) {
       if (!record_enabled_)
         return;
       recording_ = !recording_;
@@ -7071,22 +7082,19 @@ public:
       redraw();
       return;
     }
-    if (event.position.x < width() - 18.0f &&
-        event.position.y >= 78.0f && event.position.y < 172.0f) {
-      if (event.position.y < 112.0f)
-        session_mix_ = !session_mix_;
-      else if (event.position.y < 142.0f)
-        stems_ = !stems_;
-      else if (raw_session_capture_available_)
-        remix_ = !remix_;
-      else
-        return;
-      if (event.position.y < 112.0f && onSessionMixChanged) onSessionMixChanged(session_mix_);
-      else if (event.position.y < 142.0f && onStemsChanged) onStemsChanged(stems_);
-      else if (onRemixChanged) onRemixChanged(remix_);
-      redraw();
+    if (optionBounds(0).contains(event.position)) {
+      session_mix_ = !session_mix_;
+      if (onSessionMixChanged) onSessionMixChanged(session_mix_);
+    } else if (optionBounds(1).contains(event.position)) {
+      stems_ = !stems_;
+      if (onStemsChanged) onStemsChanged(stems_);
+    } else if (raw_session_capture_available_ && optionBounds(2).contains(event.position)) {
+      remix_ = !remix_;
+      if (onRemixChanged) onRemixChanged(remix_);
+    } else {
       return;
     }
+    redraw();
   }
 
   void mouseEnter(const visage::MouseEvent&) override {
@@ -7098,7 +7106,93 @@ public:
   }
 
 private:
-  visage::Bounds revealBounds() const { return {18.0f, 298.0f, width() - 36.0f, 34.0f}; }
+  float revealSpace() const { return saved_path_.empty() ? 0.0f : 40.0f; }
+  visage::Bounds control(float native_y, float legacy_y, float native_h, float legacy_h) const {
+    const float inset = kNativeRack ? 26 : 18;
+    return {inset, kNativeRack ? native_y : legacy_y, width() - 2 * inset,
+            kNativeRack ? native_h : legacy_h};
+  }
+  visage::Bounds optionBounds(int index) const {
+    return control(48 + 27 * index, 82 + 30 * index, 24, 30);
+  }
+  visage::Bounds folderBounds() const {
+    const auto row = control(252, 174, 31, 28);
+    return {row.x(), row.y(), std::max(0.0f, row.width() - 42), row.height()};
+  }
+  visage::Bounds browseBounds() const {
+    const auto row = control(252, 174, 31, 28);
+    return {row.right() - 36, row.y(), 36, row.height()};
+  }
+  visage::Bounds formatBounds() const { return control(195, 400, 33, 34); }
+  visage::Bounds recordBounds() const { return control(296, 208, 44, 36); }
+  visage::Bounds recoveryBounds() const { return control(419 + revealSpace(), 480, 33, 34); }
+  visage::Bounds revealBounds() const { return control(368, 298, 32, 34); }
+
+  void drawNative(visage::Canvas& canvas) {
+    const auto card = [&](float y, float h) {
+      canvas.setColor(0xff192e37);
+      canvas.roundedRectangle(14, y, width() - 28, h, 8);
+      canvas.setColor(0xff354f5b);
+      canvas.roundedRectangleBorder(14.5f, y + 0.5f, width() - 29, h - 1, 8, 1);
+    };
+    card(14, 360 + revealSpace());
+    card(383 + revealSpace(), height() - 383 - revealSpace() + 1);
+    DrawHeading(canvas, "Capture outputs", 13, kText, 26, 24, width() - 52, 18);
+    DrawHeading(canvas, "Recovery & export", 13, kText, 26, 393 + revealSpace(), width() - 52, 19);
+
+    const std::array<std::string_view, 3> labels{"Session mix WAV", "WAV stems", "Keep RAW session"};
+    const std::array values{session_mix_, stems_, remix_};
+    for (int index = 0; index < 3; ++index) {
+      const auto row = optionBounds(index);
+      const bool available = index != 2 || raw_session_capture_available_;
+      const bool checked = values[index] && available;
+      const float x = row.x();
+      const float y = row.y() + 5;
+      canvas.setColor(checked ? kAmber : kTrack);
+      canvas.roundedRectangle(x, y, 14, 14, 2);
+      canvas.setColor(checked ? kPage : kBorder);
+      if (checked) {
+        canvas.segment(x + 3, y + 7, x + 6, y + 10, 1.5f, true);
+        canvas.segment(x + 6, y + 10, x + 11, y + 4, 1.5f, true);
+      } else {
+        canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, 13, 13, 2, 1);
+      }
+      const std::string label = available ? std::string(labels[index]) : "Keep RAW session — connect first";
+      DrawText(canvas, label, 12, available ? 0xffc9dade : kTextMuted,
+               x + 22, row.y(), row.width() - 22, row.height());
+    }
+    DrawHeading(canvas, "SAMPLE RATE", 9, kTextMuted, 26, 134, width() - 52, 14);
+    DrawText(canvas, FormatSampleRate(project_sample_rate_) + " · Set by DAW", 11, kTextMuted,
+             26, 151, width() - 52, 18);
+    DrawHeading(canvas, "SESSION WAV FORMAT", 9, kTextMuted, 26, 178, width() - 52, 14);
+    const auto format = formatBounds();
+    DrawDropdown(canvas, std::to_string(bits_per_sample_) +
+                 (bits_per_sample_ == 32 ? "-bit float" : "-bit PCM"),
+                 format.x(), format.y(), format.width(), format.height());
+    DrawHeading(canvas, "RECORDING FOLDER", 9, kTextMuted, 26, 235, width() - 52, 14);
+    const auto browse = browseBounds();
+    DrawFolderButton(canvas, browse.x(), browse.y(), browse.width(), browse.height(), true);
+
+    const auto record = recordBounds();
+    const bool pressed = record_enabled_ && canvas.pointerPressedIn(record);
+    canvas.setColor(recording_ || pressed ? 0xff4f2c35 : 0xff281e23);
+    canvas.roundedRectangle(record.x(), record.y(), record.width(), record.height(), 7);
+    canvas.setColor(record_enabled_ ? 0xffe5767e : kBorder);
+    canvas.roundedRectangleBorder(record.x() + 0.5f, record.y() + 0.5f,
+                                  record.width() - 1, record.height() - 1, 7, 1);
+    DrawHeading(canvas, recording_ ? "● STOP RECORDING" : "● START RECORDING", 13,
+                record_enabled_ ? 0xffffdadb : kTextMuted, record.x(), record.y(),
+                record.width(), record.height(), visage::Font::kCenter);
+    DrawText(canvas, status_.empty() ? "Ready to capture" : status_, 11,
+             recording_active_ ? kRed : 0xff9db7bf, 26, 346, width() - 52, 18);
+    if (!saved_path_.empty()) {
+      const auto reveal = revealBounds();
+      DrawButton(canvas, "Reveal Saved Recording", reveal.x(), reveal.y(), reveal.width(), reveal.height());
+    }
+    const auto recovery = recoveryBounds();
+    DrawButton(canvas, "Recover Incomplete Recordings", recovery.x(), recovery.y(),
+               recovery.width(), recovery.height(), incomplete_count_ > 0, kAmber);
+  }
 
   void drawOption(visage::Canvas& canvas, const std::string& label, bool enabled,
                   bool available, float y) {
@@ -7324,7 +7418,7 @@ public:
   std::function<void(const RawExportUiOptions&)> onExportRaw;
 
   static constexpr float kInlineHeight = 524.0f;
-  visage::Bounds guideBrowseBounds() const { return {width() - 92, 8, 78, 28}; }
+  visage::Bounds guideBrowseBounds() const { return {width() / 2 - 56, 66, 112, 27}; }
 
   void configureInline() {
     inline_raw_ = true;
@@ -7363,14 +7457,21 @@ public:
 
   void draw(visage::Canvas& canvas) override {
     if (inline_raw_) {
-      canvas.setColor(kPanelRaised);
-      canvas.roundedRectangle(8, 0, width() - 16, height(), 9);
-      DrawText(canvas, "RAW NINJAM SESSION EXPORTER", 11, kText, 14, 8,
-               width() - 112, 28);
-      DrawButton(canvas, "Browse…", width() - 92, 8, 78, 28);
+      canvas.setColor(0xff192e37);
+      canvas.roundedRectangle(14, 0, width() - 28, height(), 8);
+      canvas.setColor(0xff20343e);
+      canvas.roundedRectangle(18, 0, width() - 36, height() - 5, 8);
+      canvas.setColor(kTrack);
+      canvas.roundedRectangle(23, 12, width() - 46, 92, 6);
       canvas.setColor(raw_drag_active_ ? kCyan : kBorder);
-      canvas.roundedRectangleBorder(14, 40, width() - 28, 64, 6, 1);
-      drawRawImport(canvas, -14, -12, width() + 28, kInlineHeight);
+      canvas.roundedRectangleBorder(23, 12, width() - 46, 92, 6, 1);
+      DrawHeading(canvas, "RAW NINJAM SESSION", 11, kCyan, 26, 21, width() - 52, 18,
+                  visage::Font::kCenter);
+      DrawText(canvas, "Drop a .ninjam session folder here or browse", 10, kTextMuted,
+               26, 42, width() - 52, 17, visage::Font::kCenter);
+      const auto browse = guideBrowseBounds();
+      DrawButton(canvas, "Browse session…", browse.x(), browse.y(), browse.width(), browse.height());
+      drawRawImport(canvas, -2, -12, width() + 4, kInlineHeight);
       return;
     }
     canvas.setColor(kOverlay);
@@ -7414,7 +7515,7 @@ public:
     const float export_y = raw_.active || raw_.succeeded ? 466.0f : 386.0f;
     return HelpAt(point, {
         {guideBrowseBounds(), "Choose a RAW NINJAM session folder to export."},
-        {{14, 40, width() - 28, 64}, "Drop a RAW NINJAM session folder here."},
+        {{23, 12, width() - 46, 92}, "Drop a RAW NINJAM session folder here."},
         {{14, 162, width() - 28, 38}, "Include tracks recorded from your local sends."},
         {{14, 200, width() - 28, 36}, "Include tracks recorded from remote participants."},
         {{14, 262, width() - 28, 48}, "Choose the bit depth of the exported WAV tracks."},
@@ -7427,11 +7528,11 @@ public:
     if (!event.isLeftButton())
       return;
     if (inline_raw_) {
-      if (visage::Bounds(width() - 92, 8, 78, 28).contains(event.position))
+      if (guideBrowseBounds().contains(event.position))
         browseRawSession();
       else
         handleRawClick(event.position.x, event.position.y,
-                       -14, -12, width() + 28, kInlineHeight);
+                       -2, -12, width() + 4, kInlineHeight);
       return;
     }
     const float card_x = std::max(12.0f, width() * 0.06f);
@@ -7626,22 +7727,22 @@ private:
                      float w, float /*h*/) {
     const float left = x + 28.0f;
     const float content_w = w - 56.0f;
-    DrawText(canvas, "DROP A .NINJAM SESSION FOLDER HERE, OR USE BROWSE.",
-             10.0f, kCyan, left, y + 58.0f, content_w, 20.0f);
-    DrawText(canvas,
-             raw_.session_directory.empty() ? "No RAW session selected."
-                                            : raw_.session_directory,
-             10.0f, raw_.valid ? kText : kTextMuted,
-             left, y + 82.0f, content_w, 22.0f);
+    if (!inline_raw_)
+      DrawText(canvas, "DROP A .NINJAM SESSION FOLDER HERE, OR USE BROWSE.",
+               10.0f, kCyan, left, y + 58.0f, content_w, 20.0f);
+    const std::string source = raw_.session_directory.empty() ? "No RAW session selected."
+                                                               : raw_.session_directory;
+    DrawText(canvas, source, 10, raw_.valid ? kText : kTextMuted,
+             left, y + (inline_raw_ ? 121.0f : 82.0f), content_w, 18);
     DrawText(canvas, raw_.validation_message, 10.0f,
              raw_.valid ? (raw_.missing_clip_count > 0 ? kAmber : kGreen) : kRed,
-             left, y + 108.0f, content_w, 34.0f);
+             left, y + (inline_raw_ ? 140.0f : 108.0f), content_w, inline_raw_ ? 16 : 34);
     const std::string summary =
         std::to_string(raw_.track_count) + " tracks  •  " +
         std::to_string(raw_.clip_count) + " clips  •  approx " +
         DurationText(raw_.estimated_duration_seconds);
     DrawText(canvas, summary, 11.0f, kText,
-             left, y + 146.0f, content_w, 20.0f);
+             left, y + (inline_raw_ ? 156.0f : 146.0f), content_w, 20.0f);
     drawRawOption(canvas, "LOCAL TRACKS", raw_options_.include_local_tracks,
                   left, y + 182.0f);
     drawRawOption(canvas, "REMOTE TRACKS", raw_options_.include_remote_tracks,
@@ -8427,7 +8528,7 @@ enum class CompactFocus { None, Session, Recording };
 
 }  // namespace
 
-constexpr unsigned int kGuideAccent = 0xff78ad91;
+constexpr unsigned int kGuideAccent = 0xffa0d690;
 constexpr unsigned int kGuideJump = 0xff76f69d;
 constexpr unsigned int kGuideLink = 0xffcea9f4;
 
@@ -8556,7 +8657,7 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
-    canvas.setColor(BlendColor(kPanel, kGuideAccent, 0.06f));
+    canvas.setColor(0xff17291f);
     canvas.fill(0, 0, width(), height());
     canvas.setColor(kBorder);
     canvas.fill(0, 40, width(), 1);
@@ -9316,7 +9417,8 @@ public:
       tutorial_grip_.currentWidth = [this] { return tutorialBodyWidth(); };
       tutorial_grip_.onWidthCommitted = [this] { saveNativeLayout(); };
       tutorial_grip_.onWidth = [this](float value) {
-        tutorial_width_ = value == 0 ? 390.0f : std::clamp(value, 240.0f, 810.0f);
+        tutorial_width_ = value == 0 ? 390.0f :
+            std::clamp(value * workspace_.windowScale(), 240.0f, 810.0f);
         layoutPanelRack();
       };
       sends_section_.setChildrenAction([this] { return input_panel_.rackChildrenCollapsed(); },
@@ -9562,7 +9664,7 @@ public:
     recording_scroll_.scrollableLayout().setFlexRows(true);
     recording_scroll_.scrollableLayout().setPaddingRight(10_px);
     recording_scroll_.setScrollBarRounding(3.0f);
-    notes_panel_.layout().setHeight(kNativeRack ? 526_px :
+    notes_panel_.layout().setHeight(kNativeRack ? visage::Dimension(NotesPanel::kNativeHeight) :
                                         visage::Dimension::max(610_px, 100_vh));
     notes_panel_.layout().setFlexShrink(0.0f);
     notes_panel_.setDrawChrome(false);
@@ -9615,6 +9717,7 @@ public:
     zoom_percent_ = std::clamp(percent, 50, 150);
     header_.setZoomPercent(zoom_percent_);
     workspace_.setSubtreeScale(zoom_percent_ / 100.0f);
+    tutorial_panel_.setSubtreeScale(100.0f / zoom_percent_);
     applyPanelLayout(false);
   }
 
@@ -10014,7 +10117,9 @@ public:
   }
 
   void showTutorialForPreview() {
-    if (kNativeRack) openTutorial();
+    if (!kNativeRack) return;
+    tutorial_open_ = true;
+    openTutorial();
   }
 
   void showConnectionAndChatForPreview() {
@@ -10525,12 +10630,13 @@ public:
   }
 
   float tutorialBodyWidth() const {
+    const float desired = tutorial_width_ / workspace_.windowScale();
     if (tutorial_pin_) {
       const float rack_space = std::min(225.0f, workspace_.width() * 0.43f);
       const float maximum = workspace_.width() - rack_space - RackSection::kRailWidth - 8;
-      return std::min(tutorial_width_, std::max(140.0f, maximum));
+      return std::min(desired, std::max(140.0f, maximum));
     }
-    return std::min(tutorial_width_, std::max(240.0f, workspace_.width() - 225));
+    return std::min(desired, std::max(240.0f, workspace_.width() - 225));
   }
 
   float tutorialClearance() const {
@@ -11155,6 +11261,7 @@ public:
             workspace_.nativeLocalBounds() != workspace_bounds ||
             server_license_overlay_.parent() != this ||
             std::abs(server_license_overlay_.windowScale() - 1.0f) > 0.001f ||
+            std::abs(tutorial_panel_.windowScale() - 1.0f) > 0.001f ||
             frameAtPoint(fromWindow(probe)) != &panel_rack_track_ ||
             std::abs(panel_rack_track_.fromWindow(probe).x * panel_rack_.windowScale() - 4) > 0.01f)
           errors.emplace_back("workspace zoom changed the chrome or lost the scrollbar hit target");
@@ -11614,11 +11721,11 @@ private:
   RackViewport panel_rack_;
   HorizontalRackDrag rack_drag_;
   visage::Frame panel_rack_track_{"panel-rack-scrollbar"};
-  RackSection connect_section_{"CONNECT SESSION", RackSection::Icon::Connect, 0xff71d8ac};
-  RackSection chat_section_{"CHAT / VOTE", RackSection::Icon::Chat, 0xffd99cdb};
+  RackSection connect_section_{"CONNECT SESSION", RackSection::Icon::Connect, 0xff77d7a0};
+  RackSection chat_section_{"CHAT / VOTE", RackSection::Icon::Chat, 0xffe09cd8};
   RackSection masters_section_{"MONITOR MASTERS", RackSection::Icon::Monitor, kCyan};
-  RackSection sends_section_{"LOCAL SENDS", RackSection::Icon::Send, 0xffa8a8f6};
-  RackSection receive_section_{"REMOTE RECEIVE", RackSection::Icon::Receive, 0xff68bcb0};
+  RackSection sends_section_{"LOCAL SENDS", RackSection::Icon::Send, 0xffa8abf5};
+  RackSection receive_section_{"REMOTE RECEIVE", RackSection::Icon::Receive, 0xff63b9ae};
   PanelWidthGrip sends_grip_{"local-sends-width"};
   PanelWidthGrip receive_grip_{"remote-receive-width"};
   float sends_width_ = 0;
