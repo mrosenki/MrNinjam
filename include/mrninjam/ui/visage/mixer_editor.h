@@ -117,6 +117,7 @@ struct RawSessionImportUiState {
   std::string validation_message;
   std::string current_track_name;
   std::string output_directory;
+  std::string export_status;
   std::vector<std::string> local_track_names;
   std::vector<std::string> remote_track_names;
   int track_count = 0;

@@ -378,6 +378,26 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
         editor.takeScreenshot().save((output_directory / "record-workspace.png").string());
       }
     }
+    recording_preview.raw_session_import = {
+        .session_directory = "/Example/Recordings/multitrack-20261210-191820-example-session.ninjam",
+        .validation_message = "One clip reference has no audio file. This can happen in a silent interval.",
+        .output_directory = "/Example/Recordings/wav-stems-20261210-191820-example-session",
+        .track_count = 3,
+        .clip_count = 6,
+        .missing_clip_count = 1,
+        .estimated_duration_seconds = 8,
+        .valid = true,
+        .succeeded = true,
+        .partial = true,
+    };
+    editor.updateSessionUiState(recording_preview);
+    for (const auto& error : editor.validateLayout()) {
+      std::cerr << "Completed RAW export: " << error << '\n';
+      ++failures;
+    }
+    editor.drawWindow();
+    editor.takeScreenshot();
+    editor.takeScreenshot().save((output_directory / "record-export-result.png").string());
   }
 
   {

@@ -43,8 +43,9 @@ void RevealInFileBrowser(const std::string& path) {
   const auto status = fs::status(item, error);
   if (error || !fs::exists(status)) return;
 
+  const bool is_directory = fs::is_directory(status);
   auto items = "['" + LocalFileUri(item.string()) + "']";
-  auto folder = (fs::is_directory(status) ? item : item.parent_path()).string();
+  auto folder = (is_directory ? item : item.parent_path()).string();
   // The launcher exits immediately after handing off the desktop work. The
   // path arguments stay separate from the fixed script, even with shell syntax
   // in a recording name. There is no plugin thread to outlive the editor.
@@ -52,13 +53,15 @@ void RevealInFileBrowser(const std::string& path) {
   char command[] = "-c";
   char script[] = R"sh(
     (
+      if [ "$3" = directory ]; then exec xdg-open "$2"; fi
       gdbus call --session --dest org.freedesktop.FileManager1 \
         --object-path /org/freedesktop/FileManager1 \
         --method org.freedesktop.FileManager1.ShowItems --timeout 2 "$1" "" ||
         exec xdg-open "$2"
     ) </dev/null >/dev/null 2>&1 &
   )sh";
-  char* arguments[] = {shell, command, script, shell, items.data(), folder.data(), nullptr};
+  std::string kind = is_directory ? "directory" : "file";
+  char* arguments[] = {shell, command, script, shell, items.data(), folder.data(), kind.data(), nullptr};
   pid_t launcher{};
   if (posix_spawn(&launcher, "/bin/sh", nullptr, nullptr, arguments, environ) != 0)
     return;

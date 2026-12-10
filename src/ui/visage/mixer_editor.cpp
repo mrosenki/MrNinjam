@@ -5921,7 +5921,6 @@ public:
   std::function<std::string(const std::string&)> onBrowseOutput;
   std::function<void(const RawExportUiOptions&)> onExportRaw;
 
-  static constexpr float kInlineHeight = 524.0f;
   visage::Bounds guideBrowseBounds() const { return {width() / 2 - 72, 72, 144, 27}; }
 
   void configureInline() {
@@ -5929,7 +5928,11 @@ public:
     setVisible(true);
     setOnTop(false);
     layout().setWidth(visage::Dimension{});
-    layout().setHeight(524_px);
+    layout().setHeight(440_px);
+  }
+
+  void resized() override {
+    if (inline_raw_) updateRawLayout();
   }
 
   void showRecovery() {
@@ -5964,7 +5967,10 @@ public:
     recovery_gaps_ = state.recovery_gaps;
     recovery_running_ = state.recovery_running;
     recovery_status_ = state.recovery_status;
-    raw_ = state.raw_session_import;
+    if (raw_ != state.raw_session_import) {
+      raw_ = state.raw_session_import;
+      if (inline_raw_) updateRawLayout();
+    }
     redraw();
   }
 
@@ -5989,8 +5995,7 @@ public:
                26, 48, width() - 52, 17, visage::Font::kCenter);
       const auto browse = guideBrowseBounds();
       DrawButton(canvas, "Open .ninjam folder…", browse.x(), browse.y(), browse.width(), browse.height());
-      const auto raw = inlineRawLayout();
-      drawRawImport(canvas, raw.x(), raw.y(), raw.width(), raw.height());
+      drawRawImport(canvas);
       return;
     }
     canvas.setColor(kOverlay);
@@ -6012,22 +6017,41 @@ public:
     drawRecovery(canvas, card_x, card_y, card_w, card_h);
   }
 
-  visage::Bounds inlineRawLayout() const { return {8, -6, width() - 16, kInlineHeight}; }
+  bool rawLayoutFits() const {
+    return raw_layout_.height <= height() + 1.0f;
+  }
+
+  bool validateRawResultAction() {
+    if (!inline_raw_ || width() < 200.0f) return true;
+    const auto original_state = raw_;
+    const auto original_reveal = onRevealFile;
+    bool opened = false;
+    raw_.active = false;
+    raw_.succeeded = true;
+    raw_.partial = true;
+    raw_.output_directory = "/Example/Recordings/wav-stems-a-long-session-name-for-layout-validation";
+    onRevealFile = [&](const std::string& path) { opened = path == raw_.output_directory; };
+    updateRawLayout();
+    const auto button = raw_layout_.open_folder;
+    const bool inside = button.hasArea() && button.bottom() + 20 <= raw_layout_.height;
+    if (inside) handleRawClick({button.xCenter(), button.yCenter()});
+    raw_ = original_state;
+    onRevealFile = original_reveal;
+    updateRawLayout();
+    return inside && opened;
+  }
 
   std::string_view helpAt(visage::Point point) const override {
     if (!inline_raw_) return {};
-    const auto raw = inlineRawLayout();
-    const float left = raw.x() + 28;
-    const float content_width = raw.width() - 56;
-    const float export_y = raw.y() + (raw_.active || raw_.succeeded ? 478 : 398);
     return HelpAt(point, {
         {guideBrowseBounds(), "Choose a RAW NINJAM session folder to export."},
         {{35, 18, width() - 70, 92}, "Drop a RAW NINJAM session folder here."},
-        {{left, raw.y() + 174, content_width, 38}, "Include tracks recorded from your local sends."},
-        {{left, raw.y() + 212, content_width, 36}, "Include tracks recorded from remote participants."},
-        {rawFormatBounds(left, raw.y(), content_width), "Choose the bit depth of the exported WAV tracks."},
-        {rawFolderBounds(left, raw.y(), content_width), "Choose a destination folder for the exported tracks."},
-        {{left, export_y, content_width, 38}, "Export the selected tracks as WAV files."},
+        {raw_layout_.local, "Include tracks recorded from your local sends."},
+        {raw_layout_.remote, "Include tracks recorded from remote participants."},
+        {raw_layout_.format, "Choose the bit depth of the exported WAV tracks."},
+        {raw_layout_.browse, "Choose a destination folder for the exported tracks."},
+        {raw_layout_.export_button, "Export the selected tracks as WAV files."},
+        {raw_layout_.open_folder, "Open the folder containing the exported WAV stems."},
     });
   }
 
@@ -6037,10 +6061,8 @@ public:
     if (inline_raw_) {
       if (guideBrowseBounds().contains(event.position))
         browseRawSession();
-      else {
-        const auto raw = inlineRawLayout();
-        handleRawClick(event.position.x, event.position.y, raw.x(), raw.y(), raw.width(), raw.height());
-      }
+      else
+        handleRawClick(event.position);
       return;
     }
     const auto card = overlayCardBounds();
@@ -6438,86 +6460,147 @@ private:
     }
   }
 
-  void drawRawImport(visage::Canvas& canvas, float x, float y,
-                     float w, float /*h*/) {
-    const float left = x + 28.0f;
-    const float content_w = w - 56.0f;
-    if (!inline_raw_)
-      DrawText(canvas, "DROP A .NINJAM SESSION FOLDER HERE, OR USE BROWSE.",
-               10.0f, kCyan, left, y + 58.0f, content_w, 20.0f);
-    const std::string source = raw_.session_directory.empty() ? "No RAW session selected."
-                                                               : raw_.session_directory;
-    DrawText(canvas, source, 10, raw_.valid ? kText : kTextMuted,
-             left, y + (inline_raw_ ? 121.0f : 82.0f), content_w, 18);
-    DrawText(canvas, raw_.validation_message, 10.0f,
-             raw_.valid ? (raw_.missing_clip_count > 0 ? kAmber : kGreen) : kRed,
-             left, y + (inline_raw_ ? 140.0f : 108.0f), content_w, inline_raw_ ? 16 : 34);
-    const std::string summary =
-        std::to_string(raw_.track_count) + " tracks  •  " +
-        std::to_string(raw_.clip_count) + " clips  •  approx " +
-        DurationText(raw_.estimated_duration_seconds);
-    DrawText(canvas, summary, 11.0f, kText,
-             left, y + (inline_raw_ ? 156.0f : 146.0f), content_w, 20.0f);
-    drawRawOption(canvas, "LOCAL TRACKS", raw_options_.include_local_tracks,
-                  left, y + 182.0f);
+  struct RawText {
+    std::vector<std::u32string> lines;
+    visage::Bounds bounds;
+    float size;
+    unsigned int color;
+  };
+
+  struct RawLayout {
+    std::vector<RawText> text;
+    visage::Bounds local, remote, format, destination, browse, export_button, result, open_folder;
+    float height = 0.0f;
+  };
+
+  void updateRawLayout() {
+    constexpr float left = 36.0f;
+    const float content_width = width() - 2.0f * left;
+    if (content_width <= 72.0f) return;
+
+    RawLayout next;
+    float y = 120.0f;
+    auto addText = [&](const std::string& value, float size, unsigned int color,
+                       float x, float text_width, float after) {
+      if (value.empty()) return;
+      auto rows = WrapTextRows(Font(size).withDpiScale(dpiScale()),
+                               visage::String(value).toUtf32(), text_width);
+      const auto text_height = static_cast<float>(rows.size()) * 16.0f;
+      next.text.push_back({std::move(rows), {x, y, text_width, text_height}, size, color});
+      y += text_height + after;
+    };
+
+    addText(raw_.session_directory.empty() ? "No RAW session selected." : raw_.session_directory,
+            10, raw_.valid ? kText : kTextMuted, left, content_width, 4);
+    addText(raw_.validation_message, 10,
+            raw_.valid ? (raw_.missing_clip_count > 0 ? kAmber : kGreen) : kRed,
+            left, content_width, 4);
+    if (!raw_.session_directory.empty()) {
+      addText(std::to_string(raw_.track_count) + " tracks  •  " +
+              std::to_string(raw_.clip_count) + " clips  •  approx " +
+              DurationText(raw_.estimated_duration_seconds), 11, kText,
+              left, content_width, 8);
+    }
+    next.local = {left, y + 2, content_width, 26};
+    next.remote = {left, y + 36, content_width, 26};
+    y += 76;
+    addText("WAV FORMAT", 9, kTextMuted, left, content_width, 3);
+    next.format = {left, y, content_width, 32};
+    y += 44;
+    addText("OUTPUT FOLDER", 9, kTextMuted, left, content_width, 3);
+
+    const float folder_y = y;
+    const float destination_width = content_width - 44.0f;
+    y += 8;
+    addText(raw_options_.output_directory.empty() ? "Default recordings folder"
+                                                  : raw_options_.output_directory,
+            10, kTextMuted, left + 8, destination_width - 16, 8);
+    next.destination = {left, folder_y, destination_width, std::max(34.0f, y - folder_y)};
+    next.browse = {left + content_width - 36, folder_y, 36, 34};
+    y = next.destination.bottom() + 12;
+    next.export_button = {left, y, content_width, 38};
+    y += 38;
+
+    if (raw_.active || raw_.succeeded || !raw_.export_status.empty()) {
+      const float result_y = y + 12;
+      constexpr float inset = 10.0f;
+      const float text_x = left + inset;
+      const float text_width = content_width - 2 * inset;
+      y = result_y + inset;
+      if (raw_.active) {
+        addText("Track " + std::to_string(raw_.tracks_completed) + " / " +
+                std::to_string(raw_.tracks_total) + "  •  clips " +
+                std::to_string(raw_.clips_completed) + " / " + std::to_string(raw_.clips_total),
+                11, kCyan, text_x, text_width, 4);
+        const auto elapsed_seconds = raw_.elapsed_milliseconds / 1000;
+        addText(raw_.current_track_name, 10, kTextMuted, text_x, text_width, 4);
+        addText(std::to_string(elapsed_seconds / 60) + "m " +
+                std::to_string(elapsed_seconds % 60) + "s  •  skipped " +
+                std::to_string(raw_.skipped_clip_count), 10, kTextMuted, text_x, text_width, 4);
+      } else if (raw_.succeeded) {
+        addText(raw_.partial ? "Export finished with gaps" : "Export finished",
+                11, raw_.partial ? kAmber : kGreen, text_x, text_width, 4);
+        if (raw_.partial)
+          addText("See Stem gaps.txt for details.", 10, kTextMuted, text_x, text_width, 4);
+      } else {
+        addText(raw_.export_status, 10, kRed, text_x, text_width, 0);
+      }
+      if ((raw_.succeeded || raw_.active) && !raw_.output_directory.empty())
+        addText(raw_.output_directory, 10, kTextMuted, text_x, text_width, 0);
+      if (raw_.succeeded && !raw_.output_directory.empty()) {
+        next.open_folder = {text_x, y + 8, text_width, 32};
+        y = next.open_folder.bottom();
+      }
+      y += inset;
+      next.result = {left, result_y, content_width, y - result_y};
+    }
+    next.height = y + 20;
+    const bool height_changed = std::abs(raw_layout_.height - next.height) > 0.5f;
+    raw_layout_ = std::move(next);
+    if (height_changed) {
+      layout().setHeight(visage::Dimension(raw_layout_.height));
+      if (parent()) parent()->computeLayout();
+    }
+    redraw();
+  }
+
+  void drawRawImport(visage::Canvas& canvas) {
+    const auto& ui = raw_layout_;
+    if (!ui.export_button.hasArea()) return;
+    drawRawOption(canvas, "LOCAL TRACKS", raw_options_.include_local_tracks, ui.local.x(), ui.local.y());
     drawRawOption(canvas, "REMOTE TRACKS", raw_options_.include_remote_tracks,
-                  left, y + 218.0f);
-    DrawText(canvas, "WAV FORMAT", 9.0f, kTextMuted,
-             left, y + 262.0f, 100.0f, 16.0f);
+                  ui.remote.x(), ui.remote.y());
     const auto format = std::to_string(raw_options_.bits_per_sample) +
         (raw_options_.bits_per_sample == 32 ? "-bit float" : "-bit PCM");
-    const auto format_bounds = rawFormatBounds(left, y, content_w);
-    DrawDropdown(canvas, format, format_bounds.x(), format_bounds.y(),
-                 format_bounds.width(), format_bounds.height());
-    DrawText(canvas, "OUTPUT FOLDER", 9, kTextMuted, left, y + 328, 100, 16);
-    const auto folder = rawFolderBounds(left, y, content_w);
-    const float path_width = folder.x() - left - 8;
+    DrawDropdown(canvas, format, ui.format.x(), ui.format.y(), ui.format.width(), ui.format.height());
     canvas.setColor(kTrack);
-    canvas.roundedRectangle(left, folder.y(), path_width, folder.height(), 6);
+    canvas.roundedRectangle(ui.destination.x(), ui.destination.y(),
+                            ui.destination.width(), ui.destination.height(), 6);
     canvas.setColor(kBorder);
-    canvas.roundedRectangleBorder(left + .5f, folder.y() + .5f, path_width - 1,
-                                  folder.height() - 1, 6, 1);
-    DrawText(canvas,
-             raw_options_.output_directory.empty() ? "Default recordings folder" : raw_options_.output_directory,
-             10, kTextMuted, left + 8, folder.y(), path_width - 16, folder.height());
-    DrawFolderButton(canvas, folder.x(), folder.y(), folder.width(), folder.height(), true);
-    if (raw_.active) {
-      const std::string progress =
-          "Track " + std::to_string(raw_.tracks_completed) + " / " +
-          std::to_string(raw_.tracks_total) + "  •  clips " +
-          std::to_string(raw_.clips_completed) + " / " +
-          std::to_string(raw_.clips_total);
-      DrawText(canvas, progress, 11.0f, kCyan,
-               left, y + 404.0f, content_w, 20.0f);
-      const auto elapsed_seconds = raw_.elapsed_milliseconds / 1000;
-      const std::string activity =
-          raw_.current_track_name + "  •  " +
-          std::to_string(elapsed_seconds / 60) + "m " +
-          std::to_string(elapsed_seconds % 60) + "s  •  skipped " +
-          std::to_string(raw_.skipped_clip_count);
-      DrawText(canvas, activity, 10.0f, kTextMuted,
-               left, y + 428.0f, content_w, 20.0f);
-      if (!raw_.output_directory.empty())
-        DrawText(canvas, "Writing to " + raw_.output_directory, 9.0f,
-                 kTextMuted, left, y + 452.0f, content_w, 20.0f);
-    } else if (raw_.succeeded) {
-      DrawText(canvas,
-               raw_.partial ? "Export finished with gaps. See Stem gaps.txt in the export folder."
-                            : "Export finished successfully.",
-               11.0f, raw_.partial ? kAmber : kGreen,
-               left, y + 404.0f, content_w, 24.0f);
-      if (!raw_.output_directory.empty())
-        DrawText(canvas, raw_.output_directory, 9.0f, kTextMuted,
-                 left, y + 430.0f, content_w, 20.0f);
+    canvas.roundedRectangleBorder(ui.destination.x() + 0.5f, ui.destination.y() + 0.5f,
+                                  ui.destination.width() - 1, ui.destination.height() - 1, 6, 1);
+    DrawFolderButton(canvas, ui.browse.x(), ui.browse.y(), ui.browse.width(), ui.browse.height(), true);
+    if (ui.result.hasArea()) {
+      canvas.setColor(kTrack);
+      canvas.roundedRectangle(ui.result.x(), ui.result.y(), ui.result.width(), ui.result.height(), 6);
     }
-    const float export_y =
-        (raw_.active || raw_.succeeded) ? y + 478.0f : y + 398.0f;
+    for (const auto& block : ui.text) {
+      auto y = block.bounds.y();
+      canvas.saveState();
+      canvas.trimClampBounds(block.bounds.x(), y, block.bounds.width(), block.bounds.height());
+      for (const auto& line : block.lines) {
+        DrawText(canvas, visage::String(line).toUtf8(), block.size, block.color,
+                 block.bounds.x(), y, block.bounds.width(), 16.0f);
+        y += 16.0f;
+      }
+      canvas.restoreState();
+    }
     DrawButton(canvas, raw_.active ? "EXPORTING…" : "EXPORT WAV STEMS",
-               left, export_y, content_w, 38.0f,
-               raw_.active, kCyan,
-               raw_.valid && !raw_.active &&
-                   (raw_options_.include_local_tracks ||
-                    raw_options_.include_remote_tracks));
+               ui.export_button.x(), ui.export_button.y(),
+               ui.export_button.width(), ui.export_button.height(), raw_.active, kCyan, canExportRaw());
+    if (ui.open_folder.hasArea())
+      DrawButton(canvas, "OPEN FOLDER", ui.open_folder.x(), ui.open_folder.y(),
+                 ui.open_folder.width(), ui.open_folder.height());
   }
 
   void drawRawOption(visage::Canvas& canvas, const std::string& label,
@@ -6589,61 +6672,43 @@ private:
 
   }
 
-  visage::Bounds rawFormatBounds(float left, float y, float width) const {
-    return {left, y + 282, width, 32};
+  bool canExportRaw() const {
+    return raw_.valid && !raw_.active &&
+           (raw_options_.include_local_tracks || raw_options_.include_remote_tracks);
   }
 
-  visage::Bounds rawFolderBounds(float left, float y, float width) const {
-    const float button_width = 36.0f;
-    return {left + width - button_width, y + 348, button_width, 34};
-  }
-
-  void handleRawClick(float px, float py, float x, float y,
-                      float w, float /*h*/) {
-    const float left = x + 28.0f;
-    const float content_w = w - 56.0f;
-    if (px >= left && px <= left + 300.0f) {
-      if (py >= y + 174.0f && py < y + 212.0f)
-        raw_options_.include_local_tracks = !raw_options_.include_local_tracks;
-      else if (py >= y + 212.0f && py < y + 248.0f)
-        raw_options_.include_remote_tracks = !raw_options_.include_remote_tracks;
-      else if (rawFormatBounds(left, y, content_w).contains({px, py})) {
-        visage::PopupMenu menu;
-        for (int bits : {16, 24, 32})
-          menu.addOption(bits, std::to_string(bits) +
-                                   (bits == 32 ? "-bit float" : "-bit PCM"))
-              .select(bits == raw_options_.bits_per_sample);
-        menu.onSelection() += [this](int bits) {
-          raw_options_.bits_per_sample = bits;
-          redraw();
-        };
-        menu.show(this, {left, y + 314.0f});
-        return;
+  void handleRawClick(visage::Point point) {
+    if (raw_layout_.local.contains(point))
+      raw_options_.include_local_tracks = !raw_options_.include_local_tracks;
+    else if (raw_layout_.remote.contains(point))
+      raw_options_.include_remote_tracks = !raw_options_.include_remote_tracks;
+    else if (raw_layout_.format.contains(point)) {
+      visage::PopupMenu menu;
+      for (int bits : {16, 24, 32})
+        menu.addOption(bits, std::to_string(bits) +
+                                 (bits == 32 ? "-bit float" : "-bit PCM"))
+            .select(bits == raw_options_.bits_per_sample);
+      menu.onSelection() += [this](int bits) {
+        raw_options_.bits_per_sample = bits;
+        redraw();
+      };
+      menu.show(this, {raw_layout_.format.x(), raw_layout_.format.bottom()});
+    } else if (raw_layout_.browse.contains(point) && onBrowseOutput) {
+      const auto selected = onBrowseOutput(raw_options_.output_directory);
+      if (!selected.empty()) {
+        raw_options_.output_directory = selected;
+        updateRawLayout();
       }
-      redraw();
+    } else if (raw_layout_.export_button.contains(point) && canExportRaw() && onExportRaw) {
+      onExportRaw(raw_options_);
+    } else if (raw_layout_.open_folder.hasArea() && raw_layout_.open_folder.contains(point) &&
+               onRevealFile) {
+      onRevealFile(raw_.output_directory);
     }
-    if (rawFolderBounds(left, y, content_w).contains({px, py})) {
-      if (onBrowseOutput) {
-        const std::string selected =
-            onBrowseOutput(raw_options_.output_directory);
-        if (!selected.empty())
-          raw_options_.output_directory = selected;
-      }
-      redraw();
-      return;
-    }
-    const float export_y =
-        (raw_.active || raw_.succeeded) ? y + 478.0f : y + 398.0f;
-    if (py >= export_y - 8.0f && py <= export_y + 46.0f &&
-        px >= left && px <= left + content_w && !raw_.active &&
-        raw_.valid &&
-        (raw_options_.include_local_tracks ||
-         raw_options_.include_remote_tracks)) {
-      if (onExportRaw)
-        onExportRaw(raw_options_);
-    }
+    redraw();
   }
 
+  RawLayout raw_layout_;
   std::vector<IncompleteCaptureUiState> captures_;
   RawSessionImportUiState raw_;
   RawExportUiOptions raw_options_;
@@ -8224,6 +8289,7 @@ public:
         ui_callbacks_.on_reveal_file_requested(path);
     };
     auto& exporter = rawExporter();
+    exporter.onRevealFile = recovery_export_overlay_.onRevealFile;
     exporter.onRawSessionSelected =
         [this](const std::string& path) { openRawSession(path); };
     exporter.onBrowseRawSession = [this]() {
@@ -8438,6 +8504,12 @@ public:
   }
 
   void updateSessionUiState(const SessionUiState& state) {
+    const auto& export_state = state.raw_session_import;
+    const bool raw_export_finished =
+        !export_state.active &&
+        (session_ui_state_.raw_session_import.active ||
+         (export_state.succeeded && export_state.output_directory !=
+                                        session_ui_state_.raw_session_import.output_directory));
     const bool warning_visibility_changed =
         session_ui_state_.audio_processing_paused !=
         state.audio_processing_paused;
@@ -8470,6 +8542,9 @@ public:
     notes_panel_.setState(state);
     recovery_export_overlay_.setState(state);
     inline_raw_exporter_.setState(state);
+    if (raw_export_finished && recording_column_.isDrawing())
+      recording_scroll_.setYPosition(std::max(
+          0.0f, recording_scroll_.scrollableHeight() - recording_scroll_.height()));
     server_license_overlay_.setAgreement(state.server_license_agreement);
     layoutServerLicence();
     chat_panel_.setState(state);
@@ -9512,7 +9587,7 @@ public:
         checkContained(recording_column_, recording_scroll_);
         if (inline_raw_exporter_.y() < notes_panel_.bottom() - 1 ||
             inline_raw_exporter_.width() < 200 ||
-            inline_raw_exporter_.height() < RecoveryExportOverlay::kInlineHeight - 1 ||
+            !inline_raw_exporter_.rawLayoutFits() ||
             inline_raw_exporter_.bottom() > recording_scroll_.scrollableHeight() + 1)
           errors.emplace_back("inline RAW exporter exceeds the Record scroll content");
       }
@@ -9938,6 +10013,8 @@ public:
     auto participant_errors = remote_panel_.validateParticipantInteractions();
     errors.insert(errors.end(), participant_errors.begin(), participant_errors.end());
     if (notes_panel_.width() > 100.0f) {
+      if (!inline_raw_exporter_.validateRawResultAction())
+        errors.emplace_back("RAW export result did not open its output folder");
       auto utility_errors = notes_panel_.validateInteractions();
       errors.insert(errors.end(), utility_errors.begin(), utility_errors.end());
     }

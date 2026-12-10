@@ -6,6 +6,11 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.70 - Native rack preview
+
+- Wrap RAW exporter paths and messages, and keep spacing consistent as
+  export results appear. Open the output folder directly from the result.
+
 ## 0.3.69 - Native rack preview
 
 - Keep the recording recovery dialog at normal size at every rack zoom.

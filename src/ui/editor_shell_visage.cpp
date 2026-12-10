@@ -126,6 +126,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
       .validation_message = state.raw_session_preflight.validation_message,
       .current_track_name = state.raw_export_progress.current_track_name,
       .output_directory = state.raw_export_progress.output_directory,
+      .export_status = state.raw_export_progress.status_text,
       .local_track_names = state.raw_session_preflight.local_track_names,
       .remote_track_names = state.raw_session_preflight.remote_track_names,
       .track_count = state.raw_session_preflight.track_count,
