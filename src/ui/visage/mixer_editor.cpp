@@ -890,6 +890,9 @@ public:
 
   void setRackParticipant(unsigned int accent) { rack_accent_ = accent; }
 
+  bool rackSettingsOpen() const { return rack_settings_visible_; }
+  std::function<void()> onSettingsTabToggled;
+
   void setRackSettingsVisible(bool visible) {
     if (onGroupDisclosure || rack_settings_visible_ == visible)
       return;
@@ -901,6 +904,7 @@ public:
       settings_scroll_.setYPosition(0);
     }
     layoutSettingsBoard();
+    settings_tab_.redraw();
     redraw();
   }
 
@@ -916,6 +920,7 @@ public:
     detail_ = std::move(detail);
     group_collapsed_ = collapsed;
     all_sends_group_ = all_sends;
+    if (settings_tab_.isVisible()) settings_tab_.setVisible(false);
     redraw();
   }
 
@@ -1047,7 +1052,7 @@ public:
     if (kNativeRack) {
       drawRackStrip(canvas);
       if (settings_scroll_.isVisible() && settings_progress_ > 0) {
-        const float edge = settings_scroll_.y();
+        const float edge = settings_tab_.y();
         canvas.setColor(visage::Brush::vertical(0x00101e27, 0xb0101e27));
         canvas.fill(2, edge - 17, width() - 4, 17);
       }
@@ -1214,7 +1219,10 @@ public:
         const float step = std::clamp(seconds / 0.22f, 0.0f, 1.0f);
         settings_progress_ += std::clamp(target - settings_progress_, -step, step);
         layoutSettingsBoard();
-        if (settings_progress_ <= 0.0f) settings_scroll_.setVisible(false);
+        if (settings_progress_ <= 0.0f) {
+          settings_scroll_.setVisible(false);
+          settings_tab_.redraw();
+        }
       }
     }
     activity_phase_ += 0.37f;
@@ -1239,14 +1247,39 @@ public:
     advanceMeterAnimation(0.25f);
     const auto original_name = rack_track_name_;
     const auto original_name_callback = onNameChanged;
-    const float original_fader_top = rackLane(true).faderTop();
-    setRackSettingsVisible(true);
+    const bool original_open = rack_settings_visible_;
+    const auto original_primary = rackLane(true);
+    const auto original_monitor = rackLane(false);
+    setRackSettingsVisible(false);
     advanceMeterAnimation(0.25f);
+    const float closed_tab_y = settings_tab_.y();
+    visage::MouseEvent click;
+    click.button_id = visage::kMouseButtonLeft;
+    click.button_state = visage::kMouseButtonLeft;
+    click.position = {settings_tab_.width() / 2, settings_tab_.height() / 2};
+    const auto click_tab = [&] {
+      const auto tab_bounds = relativeBounds(&settings_tab_);
+      if (frameAtPoint({tab_bounds.xCenter(), tab_bounds.yCenter()}) != &settings_tab_)
+        errors.emplace_back(name() + " settings tab did not receive pointer input");
+      settings_tab_.processMouseDown(click);
+      settings_tab_.processMouseUp(click);
+    };
+    click_tab();
+    advanceMeterAnimation(0.11f);
+    if (!rack_settings_visible_ || settings_tab_.y() >= closed_tab_y)
+      errors.emplace_back(name() + " settings tab did not start opening the drawer");
+    const float mid_tab_y = settings_tab_.y();
+    advanceMeterAnimation(0.25f);
+    if (settings_tab_.y() >= mid_tab_y)
+      errors.emplace_back(name() + " settings tab skipped the slide animation");
     const auto field = relativeBounds(&name_editor_);
     const visage::Point name_position(field.xCenter(), field.yCenter());
     if (frameAtPoint(name_position) != &name_editor_)
       errors.emplace_back(name() + " settings overlay did not route clicks to the name field");
-    if (rackLane(true).faderTop() != original_fader_top)
+    const auto primary = rackLane(true);
+    const auto monitor = rackLane(false);
+    if (primary.top != original_primary.top || primary.bottom != original_primary.bottom ||
+        monitor.top != original_monitor.top || monitor.bottom != original_monitor.bottom)
       errors.emplace_back(name() + " settings overlay shifted the mixer controls");
     int changes = 0;
     onNameChanged = [&](int route, const std::string& value) {
@@ -1269,10 +1302,13 @@ public:
     }
     onNameChanged = original_name_callback;
     setRackTrackName(original_name);
-    setRackSettingsVisible(false);
+    click_tab();
     advanceMeterAnimation(0.25f);
-    if (frameAtPoint(name_position) == &name_editor_)
-      errors.emplace_back(name() + " hidden settings still intercept clicks");
+    if (rack_settings_visible_ || settings_tab_.y() != closed_tab_y ||
+        frameAtPoint(name_position) == &name_editor_)
+      errors.emplace_back(name() + " settings tab did not close or release its overlay");
+    setRackSettingsVisible(original_open);
+    advanceMeterAnimation(0.25f);
     return errors;
   }
 
@@ -1443,6 +1479,15 @@ private:
     }
     addChild(settings_scroll_, false);
     settings_scroll_.setOnTop(true);
+    addChild(settings_tab_);
+    settings_tab_.setOnTop(true);
+    settings_tab_.setCursorStyle(visage::MouseCursor::Pointing);
+    settings_tab_.onDraw() = [this](visage::Canvas& canvas) { drawSettingsTab(canvas); };
+    settings_tab_.onMouseDown() += [this](const visage::MouseEvent& event) {
+      if (!event.isLeftButton()) return;
+      setRackSettingsVisible(!rack_settings_visible_);
+      if (onSettingsTabToggled) onSettingsTabToggled();
+    };
     settings_scroll_.setScrollBarRounding(3);
     settings_scroll_.setIgnoresMouseEvents(true, false);
     settings_scroll_.addScrolledChild(settings_board_);
@@ -1462,8 +1507,9 @@ private:
     redraw();
   }
 
+  static constexpr float kSettingsTabHeight = 16;
+
   struct SettingsLayout {
-    visage::Bounds title;
     visage::Bounds name;
     visage::Bounds input;
     visage::Bounds output;
@@ -1479,38 +1525,60 @@ private:
     const bool local = kind_ == Kind::Local;
     const float w = std::max(0.0f, width() - inset * 2);
     const float mode_width = std::floor((w - gap) * 0.57f);
-    return {{inset, 8, w, 16}, {inset, 39, w, 25},
-            local ? visage::Bounds(inset, 81, w, 24) : visage::Bounds{},
-            {inset, local ? 163.0f : 81.0f, w, 24},
-            {inset, 122, mode_width, 23}, {inset + mode_width + gap, 122, w - mode_width - gap, 23},
-            {inset, 194, w, 25}, local ? 229.0f : 115.0f};
+    return {{inset, 39 - kSettingsTabHeight, w, 25},
+            local ? visage::Bounds(inset, 81 - kSettingsTabHeight, w, 24) : visage::Bounds{},
+            {inset, (local ? 163.0f : 81.0f) - kSettingsTabHeight, w, 24},
+            {inset, 122 - kSettingsTabHeight, mode_width, 23},
+            {inset + mode_width + gap, 122 - kSettingsTabHeight, w - mode_width - gap, 23},
+            {inset, 194 - kSettingsTabHeight, w, 25},
+            (local ? 229.0f : 115.0f) - kSettingsTabHeight};
   }
 
   void layoutSettingsBoard() {
+    if (!settings_tab_.isVisible()) return;
     const auto geometry = settingsLayout();
     const float available = settings_viewport_height_ > 0
         ? std::min(height() - 50, settings_viewport_height_ - 12) : height() - 50;
-    const float view_height = std::clamp(available, 0.0f, geometry.height);
-    if (view_height <= 0)
-      return;
-    const float y = height() - view_height * settings_progress_;
-    settings_scroll_.setBounds(0, std::round(y), width(), view_height);
+    const float view_height = std::clamp(available - kSettingsTabHeight, 0.0f, geometry.height);
+    const float tab_top = std::round(height() - kSettingsTabHeight -
+                                     view_height * settings_progress_);
+    settings_tab_.setBounds(2, tab_top, std::max(0.0f, width() - 4), kSettingsTabHeight);
+    if (view_height <= 0) return;
+    settings_scroll_.setBounds(0, tab_top + kSettingsTabHeight, width(), view_height);
     settings_board_.setBounds(0, 0, width(), geometry.height);
     settings_scroll_.setScrollableHeight(geometry.height, view_height);
     settings_scroll_.setScrollBarBounds(width() - 7, 0, 7, view_height);
     name_editor_.setBounds(geometry.name);
   }
 
+  void drawSettingsTab(visage::Canvas& canvas) {
+    const auto bounds = settings_tab_.localBounds();
+    const float w = bounds.width();
+    const bool hovered = canvas.pointerHoveredIn(bounds);
+    const bool pressed = canvas.pointerPressedIn(bounds);
+    canvas.setColor(BlendColor(kPanelRaised, kCyan, pressed ? 0.26f : hovered ? 0.16f : 0.06f));
+    canvas.roundedRectangle(0, 0, w, kSettingsTabHeight, 4);
+    canvas.setColor(hovered || rack_settings_visible_ ? ActiveButtonBorder(kCyan) : kBorder);
+    canvas.roundedRectangleBorder(0.5f, 0.5f, w - 1, kSettingsTabHeight - 1, 4, 1);
+    if (w < 24) return;
+    const char* label = rack_settings_visible_ || settings_progress_ > 0
+        ? (kind_ == Kind::Local ? "SEND SETTINGS" : "REMOTE CHANNEL SETTINGS")
+        : "SETTINGS";
+    DrawFittedHeading(canvas, label, 8, 7, dpiScale(), hovered ? kText : 0xffa6cbd1,
+                      {6, 0, w - 21, kSettingsTabHeight});
+    const float x = w - 9;
+    const float y = kSettingsTabHeight / 2;
+    const float direction = rack_settings_visible_ ? -1.0f : 1.0f;
+    canvas.setColor(hovered ? kText : kTextMuted);
+    canvas.segment(x - 3, y + direction * 1.5f, x, y - direction * 1.5f, 1.2f, true);
+    canvas.segment(x, y - direction * 1.5f, x + 3, y + direction * 1.5f, 1.2f, true);
+  }
+
   void drawSettingsBoard(visage::Canvas& canvas) {
     const bool local = kind_ == Kind::Local;
     const auto geometry = settingsLayout();
     canvas.setColor(visage::Brush::vertical(0xff2b4953, 0xff1c333d));
-    canvas.roundedRectangle(1, 0, width() - 2, geometry.height, 7);
-    canvas.setColor(kCyan);
-    canvas.fill(2, 0, width() - 4, 2);
-    const auto& title = geometry.title;
-    DrawHeading(canvas, local ? "SEND SETTINGS" : "REMOTE CHANNEL SETTINGS",
-             local ? 10 : 8, 0xffa6f4f6, title.x(), title.y(), title.width(), title.height());
+    canvas.roundedRectangle(1, -4, width() - 2, geometry.height + 4, 7);
     const auto label = [&](const char* text, const visage::Bounds& field) {
       DrawText(canvas, text, 9, kTextMuted, field.x(), field.y() - 15, field.width(), 14);
     };
@@ -1950,6 +2018,9 @@ private:
   }
 
   std::string_view helpAt(visage::Point point) const override {
+    if (settings_tab_.isVisible() && relativeBounds(&settings_tab_).contains(point))
+      return rack_settings_visible_ ? "Close this channel’s settings."
+                                    : "Open this channel’s settings.";
     if (rack_settings_visible_ && relativeBounds(&settings_scroll_).contains(point)) {
       const auto local_point = point - relativeBounds(&settings_board_).topLeft();
       const bool local = kind_ == Kind::Local;
@@ -2441,6 +2512,7 @@ private:
   std::vector<LocalInputState::SourceChoice> source_menu_choices_;
   int source_channel_index_ = 0;
   RackVerticalScroll settings_scroll_{"channel-settings-scroll"};
+  visage::Frame settings_tab_{"channel-settings-tab"};
   visage::Frame settings_board_{"channel-settings"};
   visage::TextEditor name_editor_{"channel-track-name"};
   visage::TextEditor primary_gain_editor_{"primary-gain-value"};
@@ -5111,14 +5183,19 @@ public:
   }
 
   void toggleRackSettings() {
-    rack_settings_visible_ = !rack_settings_visible_;
+    rack_settings_visible_ = !rackSettingsVisible();
     for (const auto& row : rows_)
       row->setRackSettingsVisible(rack_settings_visible_);
     if (kNativeRack && rack_settings_visible_)
       scroll_.setYPosition(std::max(0.0f, scroll_.scrollableHeight() - scroll_.height()));
   }
 
-  bool rackSettingsVisible() const { return rack_settings_visible_; }
+  bool rackSettingsVisible() const {
+    if (rows_.empty()) return rack_settings_visible_;
+    return std::all_of(rows_.begin(), rows_.end(),
+                       [](const auto& row) { return row->rackSettingsOpen(); });
+  }
+  std::function<void()> onSettingsTabToggled;
 
   void setLocalRackOrder(std::vector<int> order) { local_rack_order_ = std::move(order); }
   const std::vector<int>& localRackOrder() const { return local_rack_order_; }
@@ -5147,6 +5224,9 @@ public:
     row->setActiveOutputChannelCount(active_daw_outputs_);
     if (kNativeRack) {
       row->setRackSettingsVisible(rack_settings_visible_);
+      row->onSettingsTabToggled = [this] {
+        if (onSettingsTabToggled) onSettingsTabToggled();
+      };
       if (send_group_strip_) {
         reorder_drag_.attach(*row, rack_, [](auto point) { return point.y < 50; },
             [this] {
@@ -9668,6 +9748,12 @@ public:
                                        [this] { input_panel_.toggleRackChildren(); });
       receive_section_.setChildrenAction([this] { return remote_panel_.rackChildrenCollapsed(); },
                                          [this] { remote_panel_.toggleRackChildren(); });
+      input_panel_.onSettingsTabToggled = [this] {
+        sends_section_.setSettingsActive(input_panel_.rackSettingsVisible());
+      };
+      remote_panel_.onSettingsTabToggled = [this] {
+        receive_section_.setSettingsActive(remote_panel_.rackSettingsVisible());
+      };
       sends_section_.setSettingsAction([this] {
         input_panel_.toggleRackSettings();
         sends_section_.setSettingsActive(input_panel_.rackSettingsVisible());
@@ -11363,6 +11449,20 @@ public:
       errors.insert(errors.end(), row_errors.begin(), row_errors.end());
       auto settings_errors = panel.rows().front()->validateSettingsOverlay();
       errors.insert(errors.end(), settings_errors.begin(), settings_errors.end());
+      if (!kNativeRack || panel.rows().size() < 2) return;
+      std::vector<bool> original_settings;
+      for (const auto& row : panel.rows()) original_settings.push_back(row->rackSettingsOpen());
+      panel.rows().front()->setRackSettingsVisible(false);
+      panel.rows()[1]->setRackSettingsVisible(true);
+      panel.toggleRackSettings();
+      if (!panel.rackSettingsVisible())
+        errors.emplace_back(panel.name() + " gear did not open all settings from a mixed state");
+      panel.toggleRackSettings();
+      if (std::any_of(panel.rows().begin(), panel.rows().end(),
+                      [](const auto& row) { return row->rackSettingsOpen(); }))
+        errors.emplace_back(panel.name() + " gear did not close all settings");
+      for (std::size_t i = 0; i < panel.rows().size(); ++i)
+        panel.rows()[i]->setRackSettingsVisible(original_settings[i]);
     };
     checkRows(input_panel_);
     checkRows(remote_panel_);

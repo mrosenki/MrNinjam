@@ -37,7 +37,7 @@ inline constexpr Step kGettingStarted[] = {
 };
 inline constexpr Step kInputs[] = {
     {"Choose DAW inputs and outputs", "Use DAW I/O in the header to choose how many channels MrNinjam exposes. Route your instrument or microphone to a plugin input in the DAW.", Target::Io, "Show DAW I/O"},
-    {"Add and route a send", "In the Local Sends panel, choose Add Send. Open the settings overlays with the gear button. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings"},
+    {"Add and route a send", "In the Local Sends panel, choose Add Send. Use a strip’s Settings tab to open its settings, or the panel gear to open all send settings. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings"},
     {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally. All Sends shows the highest outgoing peak on each side across the separate sends, after the All Sends gain and pan. For example, two sends that both peak at −12 dBFS on the left give an All Sends left reading of −12 dBFS.", Target::None, {}, ChapterId::FaderColours},
 };
 inline constexpr Step kMonitors[] = {
@@ -58,7 +58,7 @@ inline constexpr Step kChat[] = {
 inline constexpr Step kRemote[] = {
     {"Find the participant and channel", "The Remote Receive panel groups tracks by participant. Collapse a group to see only its group strip, or open it to work on individual tracks.", Target::Receive, "Show Remote Receive"},
     {"Set monitoring and recording separately", "Use the cyan MONITOR controls for your listening mix. The yellow RECORD controls set the track's contribution to your recording. AUD lets you listen to the record path.", Target::None, {}, ChapterId::FaderColours},
-    {"Choose an output", "Use the gear button in the Remote Receive panel to open channel settings, then choose Mon Out for the track.", Target::None, {}, ChapterId::Record},
+    {"Choose an output", "Open the track’s Settings tab and choose Mon Out. Use the panel gear to open all receive channel settings.", Target::None, {}, ChapterId::Record},
 };
 inline constexpr Step kRecording[] = {
     {"Choose capture outputs and start a take", "In the Record panel, select Session mix WAV, WAV stems or Keep RAW session. Choose a recording folder and WAV format, then start recording.", Target::Record, "Show Record", ChapterId::CaptureOutputs},
