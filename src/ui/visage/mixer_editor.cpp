@@ -8762,8 +8762,7 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
-    canvas.setColor(0xff17291f);
-    canvas.fill(0, 0, width(), height());
+    // RackSection paints the shared rounded background and outer border.
     canvas.setColor(kBorder);
     canvas.fill(0, 40, width(), 1);
     DrawFittedHeading(canvas, tutorial::kChapters[chapter_].title, 14, 10, dpiScale(),
