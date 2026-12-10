@@ -30,7 +30,7 @@ struct LocalInputState {
   float send_pan = 0.0f;
   bool send_muted = false;
   bool send_solo = false;
-  bool send_clip_latched = false;
+  mrninjam::core::LocalInputOverload overload;
   float monitor_level = 0.86f;
   float monitor_pan = 0.0f;
   bool monitor_muted = false;

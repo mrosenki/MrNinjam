@@ -78,6 +78,14 @@ struct HostTransportState {
   double position_seconds = -1.0;
 };
 
+struct LocalInputOverload {
+  bool input = false;
+  bool send = false;
+
+  [[nodiscard]] bool any() const { return input || send; }
+  bool operator==(const LocalInputOverload&) const = default;
+};
+
 struct LocalInputChannelConfig {
   bool enabled = false;
   int source_pair_index = 0;
@@ -321,6 +329,7 @@ class NinjamBridge {
   float GetLocalInputPairPeakLevel(int source_pair_index, int channel_index) const;
   float GetLocalInputRoutePeakLevel(int route_index, int channel_index) const;
   float GetLocalInputRouteMonitorPeakLevel(int route_index, int channel_index) const;
+  LocalInputOverload GetLocalInputRouteOverload(int route_index) const;
   bool IsLocalInputRouteClipLatched(int route_index) const;
   void ClearLocalInputRouteClipLatch(int route_index);
   LocalInputChannelConfig GetLocalInputChannelConfig(int index) const;
@@ -605,8 +614,8 @@ class NinjamBridge {
       local_input_monitor_peak_left_bits_{};
   mutable std::array<std::atomic<std::uint32_t>, kMaxSupportedLocalInputPairs>
       local_input_monitor_peak_right_bits_{};
-  mutable std::array<std::atomic_bool, kMaxSupportedLocalInputPairs>
-      local_input_clip_latched_{};
+  mutable std::array<std::atomic<std::uint32_t>, kMaxSupportedLocalInputPairs>
+      local_input_overload_flags_{};
   std::array<RemoteRouteSlot, kMaxRemoteRouteSlots> remote_route_slots_{};
   std::array<std::atomic<double>, kMaxRemoteUsers> remote_user_monitor_levels_{};
   std::array<std::atomic_bool, kMaxRemoteUsers> remote_user_monitor_muted_{};

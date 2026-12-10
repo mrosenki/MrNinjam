@@ -78,7 +78,7 @@ struct LocalInputPairViewState {
   double send_pan = 0.0;
   bool send_muted = false;
   bool send_solo = false;
-  bool send_clip_latched = false;
+  mrninjam::core::LocalInputOverload overload;
   double monitor_level = 1.0;
   std::string monitor_level_text = "0.0 dB";
   double monitor_pan = 0.0;

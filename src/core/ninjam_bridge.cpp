@@ -3038,16 +3038,26 @@ float NinjamBridge::GetLocalInputRouteMonitorPeakLevel(const int route_index,
              : ExchangePeakAtomic(&local_input_monitor_peak_right_bits_[index]);
 }
 
-bool NinjamBridge::IsLocalInputRouteClipLatched(const int route_index) const {
-  if (route_index < 0 || route_index >= kMaxSupportedLocalInputPairs) return false;
-  return local_input_clip_latched_[static_cast<std::size_t>(route_index)].load(
+namespace {
+constexpr std::uint32_t kInputOverload = 1;
+constexpr std::uint32_t kSendOverload = 2;
+}
+
+LocalInputOverload NinjamBridge::GetLocalInputRouteOverload(const int route_index) const {
+  if (route_index < 0 || route_index >= kMaxSupportedLocalInputPairs) return {};
+  const auto flags = local_input_overload_flags_[static_cast<std::size_t>(route_index)].load(
       std::memory_order_acquire);
+  return {(flags & kInputOverload) != 0, (flags & kSendOverload) != 0};
+}
+
+bool NinjamBridge::IsLocalInputRouteClipLatched(const int route_index) const {
+  return GetLocalInputRouteOverload(route_index).any();
 }
 
 void NinjamBridge::ClearLocalInputRouteClipLatch(const int route_index) {
   if (route_index < 0 || route_index >= kMaxSupportedLocalInputPairs) return;
-  local_input_clip_latched_[static_cast<std::size_t>(route_index)].store(
-      false, std::memory_order_release);
+  local_input_overload_flags_[static_cast<std::size_t>(route_index)].store(
+      0, std::memory_order_release);
 }
 
 LocalInputChannelConfig NinjamBridge::GetLocalInputChannelConfig(const int index) const {
@@ -3719,7 +3729,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
           monitor_gain * (monitor_pan > 0.0f ? 1.0f - monitor_pan : 1.0f);
       const float monitor_right_gain =
           monitor_gain * (monitor_pan < 0.0f ? 1.0f + monitor_pan : 1.0f);
-      bool clipped = false;
+      bool input_overloaded = false;
       for (std::size_t frame = 0; frame < frame_count; ++frame) {
         if (input_channels[left_index] != nullptr) {
           const float raw = std::fabs(input_channels[left_index][frame]);
@@ -3727,7 +3737,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
           left_peak = std::max(left_peak, processed);
           monitor_left_peak =
               std::max(monitor_left_peak, raw * monitor_left_gain);
-          clipped = clipped || raw >= 1.0f || processed >= 1.0f;
+          input_overloaded = input_overloaded || raw >= 1.0f;
         }
         if (source_count == 2 && right_index < input_channel_count &&
             input_channels[right_index] != nullptr) {
@@ -3736,7 +3746,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
           right_peak = std::max(right_peak, processed);
           monitor_right_peak =
               std::max(monitor_right_peak, raw * monitor_right_gain);
-          clipped = clipped || raw >= 1.0f || processed >= 1.0f;
+          input_overloaded = input_overloaded || raw >= 1.0f;
         }
       }
       AccumulatePeakAtomic(&local_input_peak_left_bits_[slot], left_peak);
@@ -3745,8 +3755,10 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
                            monitor_left_peak);
       AccumulatePeakAtomic(&local_input_monitor_peak_right_bits_[slot],
                            monitor_right_peak);
-      if (clipped)
-        local_input_clip_latched_[slot].store(true, std::memory_order_release);
+      const auto overload = (input_overloaded ? kInputOverload : 0U) |
+                            (std::max(left_peak, right_peak) >= 1.0f ? kSendOverload : 0U);
+      if (overload != 0)
+        local_input_overload_flags_[slot].fetch_or(overload, std::memory_order_release);
     }
 
     std::fill_n(session_capture_left_buffer_.data(), frame_count, 0.0f);

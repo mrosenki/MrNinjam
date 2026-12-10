@@ -521,8 +521,9 @@ int main() {
       clipped_left.data(), third_right.data()};
   bridge.ProcessAudio(clipped_channels, 6, out_left.data(), out_right.data(),
                       in_left.size(), 1.0F, false);
-  if (!bridge.IsLocalInputRouteClipLatched(2)) {
-    std::cerr << "Send clip indicator did not latch\n";
+  const auto input_only = bridge.GetLocalInputRouteOverload(2);
+  if (!input_only.input || input_only.send) {
+    std::cerr << "Attenuated input overload was not distinguished from a Send overload\n";
     return EXIT_FAILURE;
   }
   bridge.ClearLocalInputRouteClipLatch(2);
@@ -536,8 +537,9 @@ int main() {
   std::fill(clipped_left.begin(), clipped_left.end(), 0.85F);
   bridge.ProcessAudio(clipped_channels, 6, out_left.data(), out_right.data(),
                       in_left.size(), 1.0F, false);
+  const auto send_only = bridge.GetLocalInputRouteOverload(2);
   if (!NearlyEqual(bridge.GetLocalInputRoutePeakLevel(2, 0), 1.275F) ||
-      !bridge.IsLocalInputRouteClipLatched(2)) {
+      send_only.input || !send_only.send) {
     std::cerr << "Post-Send metering did not preserve the actual over-range peak\n";
     return EXIT_FAILURE;
   }

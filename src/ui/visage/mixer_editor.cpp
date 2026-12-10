@@ -685,7 +685,7 @@ struct RackMeterGeometry {
 
 void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int channels,
                    const std::array<float, 2>& levels, const std::array<float, 2>& markers,
-                   bool over) {
+                   std::string_view overload_label) {
   const auto [x, y, height] = meter;
   constexpr float width = RackMeterGeometry::kWidth;
   if (height <= 4)
@@ -729,12 +729,14 @@ void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int c
     }
   }
 
-  if (over) {
+  if (!overload_label.empty()) {
     const float badge_height = std::min(12.0f, inner_height);
+    const float badge_width = overload_label == "INPUT OVER" ? 56.0f : width - 4;
+    const float badge_left = x + (width - badge_width) / 2;
     canvas.setColor(0xff48252e);
-    canvas.roundedRectangle(x + 2, y + 2, width - 4, badge_height, 2);
-    DrawHeading(canvas, "OVER", 8, kRed, x + 2, y + 2, width - 4, badge_height,
-                visage::Font::kCenter);
+    canvas.roundedRectangle(badge_left, y + 2, badge_width, badge_height, 2);
+    DrawHeading(canvas, std::string(overload_label), 8, kRed,
+                badge_left, y + 2, badge_width, badge_height, visage::Font::kCenter);
   }
 
   // Keep tick text apart as the monitor lane changes height.
@@ -802,7 +804,7 @@ public:
         enabled_(state.send_enabled), primary_level_(state.send_level),
         monitor_level_(state.monitor_level),
         send_pan_(state.send_pan), send_muted_(state.send_muted),
-        send_solo_(state.send_solo), clip_latched_(state.send_clip_latched),
+        send_solo_(state.send_solo), overload_(state.overload),
         pan_(state.monitor_pan), muted_(state.monitor_muted),
         solo_(state.monitor_solo), audition_send_(state.audition_send),
         output_pair_index_(state.output_pair_index),
@@ -972,7 +974,7 @@ public:
       send_pan_ = state.send_pan;
     send_muted_ = state.send_muted;
     send_solo_ = state.send_solo;
-    clip_latched_ = state.send_clip_latched;
+    overload_ = state.overload;
     if (!monitor_drag_active_ && rack_drag_ != Readout::MonitorGain && !isEditing(Readout::MonitorGain))
       monitor_level_ = state.monitor_level;
     if (rack_drag_ != Readout::MonitorPan && !isEditing(Readout::MonitorPan))
@@ -1090,7 +1092,7 @@ public:
     else
       DrawStereoMeter(canvas, control_x - 25.0f, 18.0f, 12.0f, meter_height,
                       meter_left, meter_right, true);
-    if (kind_ == Kind::Local && clip_latched_) {
+    if (kind_ == Kind::Local && overload_.any()) {
       canvas.setColor(kRed);
       canvas.roundedRectangle(control_x - 27.0f, 8.0f, 16.0f, 7.0f, 2.0f);
     }
@@ -1137,7 +1139,7 @@ public:
         event.position.x <= 184.0f && event.position.y >= 4.0f &&
         event.position.y <= 166.0f) {
       if (onClipResetRequested) onClipResetRequested(index_);
-      clip_latched_ = false;
+      overload_ = {};
       redraw();
       return;
     }
@@ -1908,16 +1910,18 @@ private:
         const float left_peak = uses_live_meter_ ? left.maximum() : meter_left;
         const float right_peak = uses_live_meter_ ? right.maximum() : meter_right;
         const float peak = mono ? left_peak : std::max(left_peak, right_peak);
-        const bool clipped = (primary && clip_latched_) || peak >= 1.0f;
+        const bool post_over = peak >= 1.0f;
+        const bool input_over = primary && overload_.input;
         const auto readout = rackPeakReadout(lane);
         DrawText(canvas, FormatRackPeak(peak), 8,
-                 clipped ? kRed : kTextMuted, readout.x(), readout.y(),
+                 post_over ? kRed : kTextMuted, readout.x(), readout.y(),
                  readout.width(), readout.height(), visage::Font::kRight);
         DrawRackFader(canvas, 36.5f, top, lane.faderBottom(), gain, accent);
         DrawRackMeter(canvas, rackMeter(lane), mono ? 1 : 2,
                       {meter_left, meter_right},
                       {uses_live_meter_ ? left.marker() : meter_left,
-                       uses_live_meter_ ? right.marker() : meter_right}, clipped);
+                       uses_live_meter_ ? right.marker() : meter_right},
+                      post_over ? "OVER" : input_over ? "INPUT OVER" : "");
       } else {
         drawRackMonitorControl(canvas);
       }
@@ -2007,8 +2011,8 @@ private:
         rackMeter(lane).hit(event.position, rackPeakReadout(lane))) {
       (primary ? meter_left_ : monitor_meter_left_).ResetPeak();
       (primary ? meter_right_ : monitor_meter_right_).ResetPeak();
-      if (primary && clip_latched_) {
-        clip_latched_ = false;
+      if (primary && overload_.any()) {
+        overload_ = {};
         if (onClipResetRequested) onClipResetRequested(index_);
       }
       redraw();
@@ -2421,7 +2425,7 @@ private:
   float send_pan_ = 0.0f;
   bool send_muted_ = false;
   bool send_solo_ = false;
-  bool clip_latched_ = false;
+  mrninjam::core::LocalInputOverload overload_;
   float pan_ = 0.0f;
   bool muted_ = false;
   bool solo_ = false;
@@ -4113,7 +4117,7 @@ public:
     const bool mono = click_ && output_route_ >= 8;
     const float peak = mono ? left_.maximum() : std::max(left_.maximum(), right_.maximum());
     DrawRackMeter(canvas, rackMeter(), mono ? 1 : 2,
-                  {left_.level(), right_.level()}, {left_.marker(), right_.marker()}, peak >= 1.0f);
+                  {left_.level(), right_.level()}, {left_.marker(), right_.marker()}, peak >= 1.0f ? "OVER" : "");
     const auto readout = peakReadout();
     DrawText(canvas, FormatRackPeak(peak), 8,
              peak >= 1.0f ? kRed : kTextMuted, readout.x(), readout.y(),

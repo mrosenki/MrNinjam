@@ -520,7 +520,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
     pair_state.send_pan = snapshot.local_input_send_pan[route_slot];
     pair_state.send_muted = snapshot.local_input_send_muted[route_slot];
     pair_state.send_solo = snapshot.local_input_send_solo[route_slot];
-    pair_state.send_clip_latched = snapshot.local_input_send_clip_latched[route_slot];
+    pair_state.overload = snapshot.local_input_overloads[route_slot];
     pair_state.monitor_level = mrninjam::core::NinjamBridge::ClampLocalInputMonitorLevel(
         snapshot.local_input_pair_monitor_level[static_cast<std::size_t>(pair_index)]);
     pair_state.monitor_level_text = FormatGainAsDbText(pair_state.monitor_level);

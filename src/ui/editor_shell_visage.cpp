@@ -173,7 +173,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
     local.send_pan = static_cast<float>(pair.send_pan);
     local.send_muted = pair.send_muted;
     local.send_solo = pair.send_solo;
-    local.send_clip_latched = pair.send_clip_latched;
+    local.overload = pair.overload;
     local.monitor_level = static_cast<float>(pair.monitor_level);
     local.monitor_pan = static_cast<float>(pair.monitor_pan);
     local.monitor_muted = pair.monitor_muted;

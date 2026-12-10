@@ -778,8 +778,8 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
     snapshot.local_input_pair_monitor_peak_right[index] =
         static_cast<double>(
             instance->runtime.GetLocalInputRouteMonitorPeakLevel(route_index, 1));
-    snapshot.local_input_send_clip_latched[index] =
-        instance->runtime.IsLocalInputRouteClipLatched(route_index);
+    snapshot.local_input_overloads[index] =
+        instance->runtime.GetLocalInputRouteOverload(route_index);
   }
   for (int pair_index = 0;
        pair_index < mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount;

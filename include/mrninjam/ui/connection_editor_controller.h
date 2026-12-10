@@ -94,8 +94,9 @@ struct ConnectionEditorRuntimeSnapshot {
       local_input_send_muted{};
   std::array<bool, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
       local_input_send_solo{};
-  std::array<bool, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
-      local_input_send_clip_latched{};
+  std::array<mrninjam::core::LocalInputOverload,
+             mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
+      local_input_overloads{};
   std::array<double, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
       local_input_pair_monitor_level{
           mrninjam::core::NinjamBridge::kLocalInputMonitorLevelDefault,
