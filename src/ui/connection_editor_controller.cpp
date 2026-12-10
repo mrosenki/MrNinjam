@@ -629,7 +629,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
       draft_settings_.user.empty() ? "Profile: anonymous" : "Profile: " + draft_settings_.user;
   if (recovery_export_pending_ && !recovery_exporter_.IsActive()) {
     const auto progress = recovery_exporter_.GetProgress();
-    recovery_export_incomplete_ |= !progress.succeeded || progress.partial;
+    recovery_export_incomplete_ |= !progress.succeeded || (progress.partial && progress.gaps.empty());
     recovered_files_.insert(recovered_files_.end(), progress.recovered_files.begin(),
                             progress.recovered_files.end());
     recovery_gaps_.insert(recovery_gaps_.end(), progress.gaps.begin(), progress.gaps.end());
@@ -1271,14 +1271,13 @@ void ConnectionEditorController::RefreshRecoveryCache() {
   incomplete_session_captures_.clear();
   for (const auto& take : interrupted_takes_) {
     for (auto item : take.partials) {
-      item.partial_file_path = take.key;
-      item.proposed_final_file_path = take.reveal_path;
       item.validation_message = item.recoverable ? "Repair WAV" : item.validation_message;
       incomplete_session_captures_.push_back(std::move(item));
     }
     for (const auto& name : take.remote_stems) {
       mrninjam::core::IncompleteSessionCaptureInfo item;
-      item.partial_file_path = take.key;
+      item.partial_file_path =
+          (std::filesystem::path(take.options.output_directory) / name).string();
       item.proposed_final_file_path = take.reveal_path;
       item.file_name = name;
       item.validation_message = "Rebuild remote stem from saved session";
@@ -1293,6 +1292,9 @@ void ConnectionEditorController::RefreshRecoveryCache() {
 void ConnectionEditorController::RecordingRecoveryRefreshRequested(const std::string& folder) {
   if (recovery_export_pending_) return;
   manual_recovery_directory_ = folder;
+  recovered_files_.clear();
+  recovery_gaps_.clear();
+  recovery_status_.clear();
   RefreshRecoveryCache();
   notice_text_ = incomplete_session_captures_.empty()
                      ? "No incomplete recordings found."
@@ -1304,7 +1306,7 @@ void ConnectionEditorController::RecordingRecoveryRefreshRequested(const std::st
 }
 
 void ConnectionEditorController::RecordingRecoveryFinalizeRequested(
-    const std::string& partial_file_path) {
+    const std::vector<std::string>& recording_paths) {
   if (host_ == nullptr) {
     return;
   }
@@ -1314,24 +1316,31 @@ void ConnectionEditorController::RecordingRecoveryFinalizeRequested(
     return;
   }
   if (recovery_export_pending_) return;
-  recovered_files_.clear();
-  recovery_gaps_.clear();
   recovery_jobs_.clear();
   recovery_export_incomplete_ = false;
-  // An empty take key is the Recover All command.
+  const auto selected = [&](const std::string& path) {
+    return recording_paths.empty() ||
+           std::find(recording_paths.begin(), recording_paths.end(), path) != recording_paths.end();
+  };
   for (const auto& take : interrupted_takes_) {
-    if (!partial_file_path.empty() && take.key != partial_file_path) continue;
     for (const auto& partial : take.partials) {
+      if (!partial.recoverable || !selected(partial.partial_file_path)) continue;
       std::string finalized;
-      if (partial.recoverable && mrninjam::core::FinalizeIncompleteSessionCapture(
+      if (mrninjam::core::FinalizeIncompleteSessionCapture(
               partial.partial_file_path, &finalized, nullptr)) {
         recovered_files_.push_back(std::move(finalized));
       } else {
         recovery_export_incomplete_ = true;
       }
     }
+    auto options = take.options;
+    for (const auto& name : take.remote_stems) {
+      const auto path = (std::filesystem::path(options.output_directory) / name).string();
+      if (selected(path)) options.recovery_filenames.push_back(name);
+    }
+    if (options.recovery_filenames.empty()) continue;
     for (const auto& source : take.raw_directories)
-      recovery_jobs_.push_back({source, take.options});
+      recovery_jobs_.push_back({source, options});
   }
   std::reverse(recovery_jobs_.begin(), recovery_jobs_.end());
   AdvanceRecovery();
@@ -1361,7 +1370,7 @@ void ConnectionEditorController::AdvanceRecovery() {
   if (!affected.empty())
     recovery_status_ += " " + std::to_string(affected.size()) +
         (affected.size() == 1 ? " stem has reported clip gaps." : " stems have reported clip gaps.");
-  else if (recovery_export_incomplete_)
+  if (recovery_export_incomplete_)
     recovery_status_ += " Some files could not be recovered.";
   notice_text_ = recovery_status_;
   RefreshRecoveryCache();

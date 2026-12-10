@@ -530,9 +530,9 @@ public:
             delegate_->RecordingRecoveryRefreshRequested(folder);
         },
 #endif
-        .on_recovery_finalize_requested = [this](const std::string& path) {
+        .on_recovery_finalize_requested = [this](const std::vector<std::string>& paths) {
           if (delegate_ != nullptr)
-            delegate_->RecordingRecoveryFinalizeRequested(path);
+            delegate_->RecordingRecoveryFinalizeRequested(paths);
         },
         .on_reveal_file_requested = [](const std::string& path) {
           RevealInFileBrowser(path);

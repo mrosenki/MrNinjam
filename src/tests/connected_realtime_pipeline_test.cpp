@@ -902,10 +902,28 @@ int main() {
     std::cerr << "remote-only recovery did not find the take\n";
     return 5;
   }
+  auto selected_options = recovery.front().options;
+  selected_options.recovery_filenames = {"different-stem.wav"};
+  for (const auto& raw : recovery.front().raw_directories) {
+    if (!mrninjam::core::FindMissingRemoteStems(raw, selected_options).empty()) {
+      std::cerr << "recovery offered an unselected remote stem\n";
+      return 5;
+    }
+    if (!recovery_export.Start(raw, selected_options)) {
+      std::cerr << "could not test filtered remote export\n";
+      return 5;
+    }
+    recovery_export.Wait();
+    if (std::filesystem::exists(remote_stem)) {
+      std::cerr << "recovery exported an unselected remote stem\n";
+      return 5;
+    }
+  }
+  selected_options.recovery_filenames = {remote_stem.filename().string()};
   std::vector<std::string> recovered_paths;
   for (const auto& raw : recovery.front().raw_directories) {
     if (mrninjam::core::FindMissingRemoteStems(raw, recovery.front().options).empty()) continue;
-    if (!recovery_export.Start(raw, recovery.front().options)) {
+    if (!recovery_export.Start(raw, selected_options)) {
       std::cerr << "remote-only recovery did not start\n";
       return 5;
     }

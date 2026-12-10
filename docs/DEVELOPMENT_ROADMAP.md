@@ -224,7 +224,8 @@ Use v61 as the visual baseline and retain the later native design decisions:
   on Linux.
 - [ ] Verify tutorial search, Back, and target highlighting at both pinned
   edges. Capture native tutorial screenshots using synthetic data after
-  visual sign-off.
+  visual sign-off. Use example paths for recording and recovery views. Check
+  screenshots for real user names and home directory paths before publishing.
 - [ ] Recheck Bitwig focus recovery and nested scrolling in both hosts.
   Compare REAPER trackpad scrolling with mouse-wheel scrolling using the
   host's mouse-event throttling setting as a test variable.

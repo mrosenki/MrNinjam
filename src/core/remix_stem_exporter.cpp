@@ -773,6 +773,12 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
 
     const auto file_name = StemFileName(track.display_name, track_number++, options,
                                         filename_counts);
+    if (options.recover_missing_only && !options.recovery_filenames.empty() &&
+        std::find(options.recovery_filenames.begin(), options.recovery_filenames.end(),
+                  file_name) == options.recovery_filenames.end()) {
+      ++progress.tracks_completed;
+      continue;
+    }
     fs::path output_path = output_directory / file_name;
     if (!options.rebuild_existing_filename.empty()) {
       if (file_name != options.rebuild_existing_filename) continue;
@@ -985,6 +991,9 @@ std::vector<std::string> FindMissingRemoteStems(
     ++number;
     if (track.clips.empty()) continue;
     const auto filename = StemFileName(track.display_name, number, options, names);
+    if (!options.recovery_filenames.empty() &&
+        std::find(options.recovery_filenames.begin(), options.recovery_filenames.end(),
+                  filename) == options.recovery_filenames.end()) continue;
     std::error_code error;
     if (fs::exists(fs::symlink_status(fs::path(options.output_directory) / filename, error)))
       continue;

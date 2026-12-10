@@ -5897,7 +5897,7 @@ public:
     layout().setFlexShrink(0.0f);
   }
 
-  std::function<void(const std::string&)> onFinalizeRecovery;
+  std::function<void(const std::vector<std::string>&)> onFinalizeRecovery;
   void setRecoveryFolderScan(std::function<void()> scan) {
     on_scan_recovery_folder_ = std::move(scan);
     redraw();
@@ -5923,7 +5923,9 @@ public:
 
   void showRecovery() {
     recovery_scroll_y_ = 0.0f;
-    show_recovery_results_ = recovery_running_;
+    selected_recordings_.clear();
+    recovery_row_order_.clear();
+    rememberRecoveryOrder();
     show_recovery_history_ = false;
     setVisible(true);
     setOnTop(true);
@@ -5932,20 +5934,21 @@ public:
 
   void setState(const SessionUiState& state) {
     captures_ = state.incomplete_session_captures;
+    if (recovery_scan_directory_ != state.recovery_scan_directory)
+      recovery_row_order_.clear();
     recovery_scan_directory_ = state.recovery_scan_directory;
-    if (recovery_status_ != state.recovery_status || recovery_running_ != state.recovery_running ||
-        recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps) {
-      if (!show_recovery_results_ || (recovery_running_ && !state.recovery_running))
-        recovery_scroll_y_ = 0.0f;
-      show_recovery_results_ = !state.recovery_status.empty();
+    rememberRecoveryOrder();
+    if (recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps)
+      groupRecoveryResults(state.recovered_files, state.recovery_gaps);
+    if (!state.recovery_running && !state.recovered_files.empty()) {
+      last_successful_results_ = recovery_results_;
       show_recovery_history_ = false;
-      if (recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps)
-        groupRecoveryResults(state.recovered_files, state.recovery_gaps);
-      if (!state.recovery_running && !state.recovered_files.empty()) {
-        last_successful_results_ = recovery_results_;
-        last_successful_status_ = state.recovery_status;
-      }
     }
+    std::erase_if(selected_recordings_, [&](const auto& path) {
+      return std::none_of(captures_.begin(), captures_.end(), [&](const auto& capture) {
+        return capture.recoverable && capture.partial_file_path == path;
+      });
+    });
     recovered_files_ = state.recovered_files;
     recovery_gaps_ = state.recovery_gaps;
     recovery_running_ = state.recovery_running;
@@ -5992,7 +5995,7 @@ public:
     canvas.roundedRectangleBorder(card_x + 0.5f, card_y + 0.5f,
                                   card_w - 1.0f, card_h - 1.0f,
                                   18.0f, 1.5f);
-    DrawHeading(canvas, show_recovery_results_ ? "Recording recovery" : "Incomplete recordings",
+    DrawHeading(canvas, "Recording recovery",
                 17.0f, kText, card_x + 24.0f, card_y + 20.0f, card_w - 100.0f, 26.0f);
     DrawButton(canvas, "CLOSE", card_x + card_w - 82.0f, card_y + 16.0f, 62.0f, 30.0f);
     drawRecovery(canvas, card_x, card_y, card_w, card_h);
@@ -6104,9 +6107,9 @@ private:
     const float available_width = std::max(1.0f, width() - 2 * inset_x);
     const float available_height = std::max(1.0f, height() - 2 * inset_y);
     const float card_width = std::min(available_width, 680.0f);
-    const bool empty_scan = !show_recovery_results_ && captures_.empty();
+    const bool empty_scan = emptyRecoveryScan();
     const float minimum_height = empty_scan ? 174.0f : 140.0f;
-    const float ideal_height = std::clamp(140.0f + recoveryContentHeight(), minimum_height, 546.0f);
+    const float ideal_height = std::clamp(160.0f + recoveryContentHeight(), minimum_height, 546.0f);
     const float card_height = std::min(available_height, ideal_height);
     return {(width() - card_width) / 2, (height() - card_height) / 2, card_width, card_height};
   }
@@ -6156,9 +6159,42 @@ private:
     }
   }
 
+  static const std::string& recoveryOutput(const IncompleteCaptureUiState& item) {
+    return item.partial_file_path.ends_with(".partial") ? item.proposed_final_file_path
+                                                       : item.partial_file_path;
+  }
+
+  void rememberRecoveryOrder() {
+    for (const auto& item : captures_)
+      recovery_row_order_.try_emplace(recoveryOutput(item), recovery_row_order_.size());
+  }
+
+  struct RecoveryRow {
+    const IncompleteCaptureUiState* capture = nullptr;
+    const RecoveryResult* result = nullptr;
+    float height() const { return result ? result->height() : kCaptureRowHeight; }
+    const std::string& output() const { return result ? result->path : recoveryOutput(*capture); }
+  };
+
+  std::vector<RecoveryRow> recoveryRows() const {
+    std::vector<RecoveryRow> rows;
+    for (const auto& result : visibleRecoveryResults())
+      rows.push_back({nullptr, &result});
+    for (const auto& item : captures_)
+      rows.push_back({&item, nullptr});
+    if (show_recovery_history_) return rows;
+    const auto rank = [&](const RecoveryRow& row) {
+      const auto found = recovery_row_order_.find(row.output());
+      return found == recovery_row_order_.end() ? recovery_row_order_.size() : found->second;
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const auto& left, const auto& right) {
+      return rank(left) < rank(right);
+    });
+    return rows;
+  }
+
   float recoveryContentHeight() const {
-    if (!show_recovery_results_) return kCaptureRowHeight * static_cast<float>(captures_.size());
-    float height = 0;
+    float height = kCaptureRowHeight * static_cast<float>(captures_.size());
     for (const auto& result : visibleRecoveryResults()) height += result.height();
     return height;
   }
@@ -6168,8 +6204,8 @@ private:
   }
 
   static visage::Bounds recoveryListBounds(const visage::Bounds& card) {
-    return {card.x() + 20.0f, card.y() + 82.0f,
-            std::max(1.0f, card.width() - 36.0f), std::max(0.0f, card.height() - 138.0f)};
+    return {card.x() + 20.0f, card.y() + 102.0f,
+            std::max(1.0f, card.width() - 36.0f), std::max(0.0f, card.height() - 158.0f)};
   }
 
   float recoveryMaxScroll(const visage::Bounds& list) const {
@@ -6197,7 +6233,32 @@ private:
   }
 
   bool canViewLastRecovery() const {
-    return !show_recovery_results_ && !recovery_running_ && !last_successful_results_.empty();
+    return recovery_results_.empty() && !recovery_running_ && !last_successful_results_.empty();
+  }
+
+  bool emptyRecoveryScan() const {
+    return captures_.empty() && visibleRecoveryResults().empty() && recovery_status_.empty();
+  }
+
+  bool canRecover() const {
+    return !recovery_running_ && std::any_of(captures_.begin(), captures_.end(),
+                                            [](const auto& item) { return item.recoverable; });
+  }
+
+  static visage::Bounds recoveryCheckbox(float x, float y) {
+    return {x + 31.0f, y + 18.0f, 18.0f, 18.0f};
+  }
+
+  static visage::Bounds recoverRecordingButton(float right, float y) {
+    return {right - 174.0f, y + 18.0f, 131.0f, 30.0f};
+  }
+
+  void recover(std::vector<std::string> paths) {
+    if (!onFinalizeRecovery) return;
+    show_recovery_history_ = false;
+    selected_recordings_.clear();
+    onFinalizeRecovery(paths);
+    redraw();
   }
 
   static visage::Bounds recoveryHistoryButton(const visage::Bounds& card) {
@@ -6205,18 +6266,18 @@ private:
   }
 
   static visage::Bounds recoveryFooterButton(const visage::Bounds& card) {
-    return {card.right() - 142.0f, card.bottom() - 44.0f, 122.0f, 30.0f};
+    return {card.right() - 164.0f, card.bottom() - 44.0f, 144.0f, 30.0f};
   }
 
   void drawRecovery(visage::Canvas& canvas, float x, float y,
                     float w, float h) {
     const visage::Bounds card{x, y, w, h};
-    if (!show_recovery_results_ && captures_.empty()) {
+    const auto scanned = recovery_scan_directory_.empty()
+                             ? std::string{}
+                             : "Scanned folder  " + recovery_scan_directory_;
+    if (emptyRecoveryScan()) {
       DrawText(canvas, "No incomplete recordings found.",
                12.0f, kText, x + 24.0f, y + 62.0f, w - 48.0f, 24.0f);
-      const auto scanned = !on_scan_recovery_folder_
-                               ? "Check that Recording Folder points to the folder used for the take."
-                               : "Scanned " + recovery_scan_directory_;
       DrawText(canvas, scanned, 10.0f, kTextMuted,
                x + 24.0f, y + 94.0f, w - 48.0f, 20.0f);
       if (on_scan_recovery_folder_) {
@@ -6230,50 +6291,59 @@ private:
       }
       return;
     }
-    const auto& result_status = show_recovery_history_ ? last_successful_status_ : recovery_status_;
-    DrawText(canvas, show_recovery_results_ ? result_status :
-                 "Finalize one take or recover all available files.",
-             10.0f, kTextMuted, x + 24.0f, y + 54.0f, w - 48.0f, 20.0f);
+    DrawText(canvas, scanned, 10.0f, kTextMuted,
+             x + 24.0f, y + 54.0f, w - 48.0f, 20.0f);
+    DrawText(canvas, show_recovery_history_ ? "Last recovery" : recovery_status_, 10.0f, kTextMuted,
+             x + 24.0f, y + 74.0f, w - 48.0f, 20.0f);
 
     const auto list = recoveryListBounds(card);
     const auto maximum = recoveryMaxScroll(list);
     recovery_scroll_y_ = std::clamp(recovery_scroll_y_, 0.0f, maximum);
     canvas.saveState();
     canvas.trimClampBounds(list.x(), list.y(), list.width(), list.height());
-    if (show_recovery_results_) {
-      float row_y = list.y() - recovery_scroll_y_;
-      for (const auto& result : visibleRecoveryResults()) {
-        if (row_y >= list.bottom()) break;
-        if (row_y + result.height() > list.y())
-          drawRecoveryResult(canvas, result, list, x, w, row_y);
-        row_y += result.height();
-      }
-    }
-    const auto capture_count = show_recovery_results_ ? 0 : captures_.size();
-    for (std::size_t index = static_cast<std::size_t>(recovery_scroll_y_ / kCaptureRowHeight);
-         index < capture_count; ++index) {
-      const float row_y = list.y() + static_cast<float>(index) * kCaptureRowHeight - recovery_scroll_y_;
+    float row_y = list.y() - recovery_scroll_y_;
+    for (const auto& row : recoveryRows()) {
       if (row_y >= list.bottom()) break;
+      if (row_y + row.height() <= list.y()) {
+        row_y += row.height();
+        continue;
+      }
+      if (row.result) {
+        drawRecoveryResult(canvas, *row.result, list, x, w, row_y);
+        row_y += row.height();
+        continue;
+      }
+      const auto& item = *row.capture;
       canvas.setColor(kPanelRaised);
       canvas.roundedRectangle(x + 20.0f, row_y, w - 49.0f, kCaptureRowHeight - 10.0f, 10.0f);
-      const auto& item = captures_[index];
       DrawText(canvas, item.file_name, 12.0f, kText,
-               x + 34.0f, row_y + 10.0f, w - 250.0f, 20.0f);
+               x + 61.0f, row_y + 10.0f, w - 313.0f, 20.0f);
       const std::string details =
           (item.channel_count ? DurationText(item.duration_seconds) + "  •  " : "") +
           std::to_string(item.sample_rate) + " Hz  •  " +
           (item.channel_count ? std::to_string(item.channel_count) + " ch  •  " : "") +
           std::to_string(item.bits_per_sample) + "-bit";
       DrawText(canvas, details, 10.0f, kTextMuted,
-               x + 34.0f, row_y + 34.0f, w - 250.0f, 18.0f);
+               x + 61.0f, row_y + 34.0f, w - 313.0f, 18.0f);
       DrawText(canvas, item.validation_message, 9.0f,
                item.recoverable ? kGreen : kRed,
-               x + 34.0f, row_y + 56.0f, w - 250.0f, 18.0f);
+               x + 61.0f, row_y + 56.0f, w - 313.0f, 18.0f);
       if (item.recoverable) {
-        DrawButton(canvas, "SHOW", x + w - 215.0f, row_y + 18.0f, 72.0f, 30.0f);
-        DrawButton(canvas, "FINALIZE TAKE", x + w - 135.0f, row_y + 18.0f,
-                   92.0f, 30.0f, true, kAmber);
+        const auto checkbox = recoveryCheckbox(x, row_y);
+        const bool checked = std::find(selected_recordings_.begin(), selected_recordings_.end(),
+                                       item.partial_file_path) != selected_recordings_.end();
+        canvas.setColor(checked ? kAmber : kBorder);
+        canvas.roundedRectangleBorder(checkbox.x(), checkbox.y(), checkbox.width(),
+                                      checkbox.height(), 3.0f, 1.0f);
+        if (checked)
+          canvas.roundedRectangle(checkbox.x() + 4.0f, checkbox.y() + 4.0f,
+                                  checkbox.width() - 8.0f, checkbox.height() - 8.0f, 2.0f);
+        DrawButton(canvas, "SHOW", x + w - 254.0f, row_y + 18.0f, 72.0f, 30.0f);
+        const auto action = recoverRecordingButton(x + w, row_y);
+        DrawButton(canvas, "RECOVER RECORDING", action.x(), action.y(),
+                   action.width(), action.height(), !recovery_running_, kAmber);
       }
+      row_y += kCaptureRowHeight;
     }
     canvas.restoreState();
 
@@ -6288,18 +6358,17 @@ private:
     }
 
     const auto button = recoveryFooterButton(card);
-    if (show_recovery_results_ && !recovery_running_)
-      DrawButton(canvas, captures_.empty() ? "Back to scan" : "Review remaining",
-                 button.x(), button.y(), button.width(), button.height());
     if (canViewLastRecovery()) {
       const auto history = recoveryHistoryButton(card);
-      DrawButton(canvas, "View last recovery", history.x(), history.y(),
-                 history.width(), history.height());
+      DrawButton(canvas, show_recovery_history_ ? "Hide last recovery" : "View last recovery",
+                 history.x(), history.y(), history.width(), history.height());
     }
-    if (!show_recovery_results_ && std::any_of(captures_.begin(), captures_.end(),
-                                                [](const auto& item) { return item.recoverable; }))
-      DrawButton(canvas, "RECOVER ALL", button.x(), button.y(), button.width(), button.height(),
-                 true, kAmber);
+    if (captures_.empty() && !recovery_running_ && on_scan_recovery_folder_)
+      DrawButton(canvas, "Scan folder…", button.x(), button.y(), button.width(), button.height());
+    if (canRecover())
+      DrawButton(canvas, selected_recordings_.empty() ? "RECOVER ALL" : "RECOVER SELECTED",
+                 button.x(), button.y(), button.width(), button.height(), true, kAmber);
+
   }
 
   void drawRecoveryResult(visage::Canvas& canvas, const RecoveryResult& result,
@@ -6423,27 +6492,16 @@ private:
     const visage::Bounds card{x, y, w, h};
     const visage::Point point{px, py};
     if (canViewLastRecovery() && recoveryHistoryButton(card).contains(point)) {
-      show_recovery_results_ = true;
-      show_recovery_history_ = true;
+      show_recovery_history_ = !show_recovery_history_;
       recovery_scroll_y_ = 0.0f;
       redraw();
       return;
     }
     if (recoveryFooterButton(card).contains(point)) {
-      if (!show_recovery_results_ && captures_.empty() && on_scan_recovery_folder_) {
+      if (captures_.empty() && !recovery_running_ && on_scan_recovery_folder_)
         on_scan_recovery_folder_();
-        return;
-      }
-      if (show_recovery_results_ && !recovery_running_) {
-        show_recovery_results_ = false;
-        show_recovery_history_ = false;
-        recovery_scroll_y_ = 0.0f;
-        redraw();
-      } else if (!show_recovery_results_ && onFinalizeRecovery &&
-                 std::any_of(captures_.begin(), captures_.end(),
-                             [](const auto& item) { return item.recoverable; })) {
-        onFinalizeRecovery({});
-      }
+      else if (canRecover())
+        recover(selected_recordings_);
       return;
     }
     const auto list = recoveryListBounds(card);
@@ -6458,28 +6516,36 @@ private:
       scrollRecoveryTo(py, list);
       return;
     }
-    if (show_recovery_results_) {
-      if (!onRevealFile) return;
-      float row_y = list.y() - recovery_scroll_y_;
-      for (const auto& result : visibleRecoveryResults()) {
-        if (row_y > py) break;
-        if (result.recovered && recoveryFolderButton(x + w, row_y).contains(point)) {
-          onRevealFile(result.path);
-          return;
-        }
-        row_y += result.height();
+    float row_y = list.y() - recovery_scroll_y_;
+    for (const auto& row : recoveryRows()) {
+      if (py >= row_y + row.height()) {
+        row_y += row.height();
+        continue;
+      }
+      if (row.result) {
+        if (onRevealFile && row.result->recovered &&
+            recoveryFolderButton(x + w, row_y).contains(point))
+          onRevealFile(row.result->path);
+      } else if (row.capture->recoverable) {
+        handleRecoveryRowClick(*row.capture, point, x, w, row_y);
       }
       return;
     }
-    const float offset = py - list.y() + recovery_scroll_y_;
-    const auto index = static_cast<std::size_t>(offset / kCaptureRowHeight);
-    const float row_y = list.y() + static_cast<float>(index) * kCaptureRowHeight - recovery_scroll_y_;
-    if (index >= captures_.size() || !captures_[index].recoverable) return;
-    const auto& item = captures_[index];
-    if (onRevealFile && visage::Bounds{x + w - 215.0f, row_y + 18.0f, 72.0f, 30.0f}.contains(point))
+  }
+
+  void handleRecoveryRowClick(const IncompleteCaptureUiState& item, visage::Point point,
+                              float x, float w, float row_y) {
+    if (onRevealFile && visage::Bounds{x + w - 254.0f, row_y + 18.0f, 72.0f, 30.0f}.contains(point))
       onRevealFile(item.proposed_final_file_path);
-    if (onFinalizeRecovery && visage::Bounds{x + w - 135.0f, row_y + 18.0f, 92.0f, 30.0f}.contains(point))
-      onFinalizeRecovery(item.partial_file_path);
+    if (recovery_running_) return;
+    if (recoveryCheckbox(x, row_y).contains(point)) {
+      if (std::erase(selected_recordings_, item.partial_file_path) == 0)
+        selected_recordings_.push_back(item.partial_file_path);
+      redraw();
+    } else if (recoverRecordingButton(x + w, row_y).contains(point)) {
+      recover({item.partial_file_path});
+    }
+
   }
 
   visage::Bounds rawFormatBounds(float left, float y, float width) const {
@@ -6544,14 +6610,14 @@ private:
   std::vector<mrninjam::core::StemGap> recovery_gaps_;
   std::vector<RecoveryResult> recovery_results_;
   std::vector<RecoveryResult> last_successful_results_;
-  std::string last_successful_status_;
+  std::vector<std::string> selected_recordings_;
+  std::unordered_map<std::string, std::size_t> recovery_row_order_;
   bool show_recovery_history_ = false;
   std::string recovery_status_;
   float recovery_scroll_y_ = 0.0f;
   float recovery_scroll_grab_ = 0.0f;
   bool recovery_scroll_dragging_ = false;
   bool recovery_running_ = false;
-  bool show_recovery_results_ = false;
   bool raw_drag_active_ = false;
   bool inline_raw_ = false;
 };
@@ -8126,9 +8192,9 @@ public:
     }
     workspace_.addChild(recovery_export_overlay_);
     addChild(server_license_overlay_, false);
-    recovery_export_overlay_.onFinalizeRecovery = [this](const std::string& path) {
+    recovery_export_overlay_.onFinalizeRecovery = [this](const std::vector<std::string>& paths) {
       if (ui_callbacks_.on_recovery_finalize_requested)
-        ui_callbacks_.on_recovery_finalize_requested(path);
+        ui_callbacks_.on_recovery_finalize_requested(paths);
     };
     recovery_export_overlay_.onRevealFile = [this](const std::string& path) {
       if (ui_callbacks_.on_reveal_file_requested)

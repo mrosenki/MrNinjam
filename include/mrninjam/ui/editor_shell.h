@@ -259,7 +259,7 @@ class ConnectionEditorDelegate {
   virtual void RecordingsPathChanged(const std::string& value) = 0;
   virtual void RecordingRecoveryRefreshRequested(const std::string& folder) = 0;
   virtual void RecordingRecoveryFinalizeRequested(
-      const std::string& partial_file_path) = 0;
+      const std::vector<std::string>& recording_paths) = 0;
   virtual void RawSessionFolderSelected(const std::string& session_directory) = 0;
   virtual void RawSessionExportRequested(
       const mrninjam::core::RemixStemExportOptions& options) = 0;

@@ -346,6 +346,9 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
     mrninjam::ui::mixer::MixerEditor editor(
         mrninjam::ui::mixer::MakeMixerScenario("record-workspace", 1, 1, 1), false);
     editor.setWindowless(1000, 880);
+    mrninjam::ui::mixer::SessionUiState recording_preview;
+    recording_preview.default_recordings_directory = "/Example/MrNinjam/Recordings";
+    editor.updateSessionUiState(recording_preview);
     editor.setPanelVisibility(false, true);
     editor.setRowsCollapsed(true, true, true);
     for (float scale : {1.0f, 0.95f, 0.75f, 1.25f, 0.95f}) {

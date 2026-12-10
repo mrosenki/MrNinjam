@@ -66,11 +66,13 @@ not eligibility requirements.
    when you haven’t chosen a custom location. If the take was
    saved elsewhere, use **Scan folder…** on macOS or Windows and select the
    folder that contains the take. On Linux, enter that path in **Recording Folder**.
-2. Choose **Finalize Take** for one take or **Recover All** for the whole list.
+2. Choose **Recover Recording** for one WAV. Check several rows and choose
+   **Recover Selected**, or leave the boxes clear and choose **Recover All**.
    The same action repairs unfinished session mix and local stem WAVs and
    rebuilds missing remote stems from the saved `.ninjam` clips.
-3. Use **Open Folder** beside a recovered file to find it. Rebuilt remote stems
-   use the original stem folder, sample rate and bit depth. The results list
+3. Recovered WAVs appear in the same list. Use **Open Folder** beside a file
+   to find it. Rebuilt remote stems use the original stem folder, sample rate
+   and bit depth. The results list
    the timestamp and reason for each missing or unreadable clip under its stem.
 
 Recovery preserves existing WAVs and the RAW source folders. For older takes,

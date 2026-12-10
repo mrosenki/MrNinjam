@@ -293,7 +293,7 @@ struct MixerUiCallbacks {
   std::function<void(bool)> on_multitrack_capture_enabled_changed;
   std::function<void()> on_recovery_refresh_requested;
   std::function<void()> on_recovery_folder_scan_requested;
-  std::function<void(const std::string&)> on_recovery_finalize_requested;
+  std::function<void(const std::vector<std::string>&)> on_recovery_finalize_requested;
   std::function<void(const std::string&)> on_reveal_file_requested;
   std::function<std::string()> on_raw_session_browse_requested;
   std::function<void(const std::string&)> on_raw_session_selected;

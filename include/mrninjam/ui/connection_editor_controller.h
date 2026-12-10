@@ -298,7 +298,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void RecordingsPathChanged(const std::string& value) override;
   void RecordingRecoveryRefreshRequested(const std::string& folder) override;
   void RecordingRecoveryFinalizeRequested(
-      const std::string& partial_file_path) override;
+      const std::vector<std::string>& recording_paths) override;
   void RawSessionFolderSelected(const std::string& session_directory) override;
   void RawSessionExportRequested(
       const mrninjam::core::RemixStemExportOptions& options) override;

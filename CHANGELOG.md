@@ -6,6 +6,13 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.68 - Native rack preview
+
+- Keep recovery in one dialog, with individual WAV recovery and checkbox
+  selection for batch recovery.
+- Show recovered files and clip gaps alongside remaining recordings, and
+  keep the last successful recovery available when reopening the dialog.
+
 ## 0.3.67 - Native rack preview
 
 - Fix the missing Scan folder action in the recovery dialog.

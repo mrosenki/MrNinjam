@@ -35,6 +35,7 @@ struct RemixStemExportOptions {
   int track_number_offset = 0;
   int bits_per_sample = 32;
   bool recover_missing_only = false;
+  std::vector<std::string> recovery_filenames;
   int recovery_sample_rate = 0;
   std::string rebuild_existing_filename;
 };
