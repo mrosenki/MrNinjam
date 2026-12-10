@@ -531,6 +531,19 @@ int main() {
     return EXIT_FAILURE;
   }
 
+  bridge.GetLocalInputRoutePeakLevel(2, 0);
+  bridge.SetLocalInputRouteSendLevel(2, 1.5);
+  std::fill(clipped_left.begin(), clipped_left.end(), 0.85F);
+  bridge.ProcessAudio(clipped_channels, 6, out_left.data(), out_right.data(),
+                      in_left.size(), 1.0F, false);
+  if (!NearlyEqual(bridge.GetLocalInputRoutePeakLevel(2, 0), 1.275F) ||
+      !bridge.IsLocalInputRouteClipLatched(2)) {
+    std::cerr << "Post-Send metering did not preserve the actual over-range peak\n";
+    return EXIT_FAILURE;
+  }
+  bridge.SetLocalInputRouteSendLevel(2, 0.75);
+  bridge.ClearLocalInputRouteClipLatch(2);
+
   std::vector<float> session_return_left(in_left.size(), 123.0F);
   std::vector<float> session_return_right(in_left.size(), -456.0F);
   if (!bridge.CopyLastSessionReturn(session_return_left.data(),

@@ -665,8 +665,9 @@ std::string FormatRackPeak(float amplitude) {
   if (amplitude <= 0.001f)
     return "PK −∞ dBFS";
   std::ostringstream label;
-  label << "PK " << std::fixed << std::setprecision(1)
-        << RackMeterDb(amplitude) << " dBFS";
+  label << "PK ";
+  if (amplitude > 1.0f) label << '+';
+  label << std::fixed << std::setprecision(1) << RackMeterDb(amplitude) << " dBFS";
   return label.str();
 }
 
@@ -683,17 +684,23 @@ struct RackMeterGeometry {
 };
 
 void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int channels,
-                   const std::array<float, 2>& levels, const std::array<float, 2>& held) {
+                   const std::array<float, 2>& levels, const std::array<float, 2>& markers,
+                   bool over) {
   const auto [x, y, height] = meter;
   constexpr float width = RackMeterGeometry::kWidth;
   if (height <= 4)
     return;
   static const auto fill = [] {
     visage::Gradient gradient;
-    gradient.addColorStop(0xfff36b76, 0.0f);
-    gradient.addColorStop(0xffedc266, 0.09f);
-    gradient.addColorStop(0xff69d4aa, 0.25f);
-    gradient.addColorStop(0xff2c9e9e, 1.0f);
+    const auto stop = [&](unsigned int color, float db) {
+      gradient.addColorStop(color, db / kRackMeterFloorDb);
+    };
+    stop(0xfff36b76, 0.0f);
+    stop(0xfff36b76, -3.0f);
+    stop(0xffedc266, -3.5f);
+    stop(0xffedc266, -8.0f);
+    stop(0xff69d4aa, -12.0f);
+    stop(0xff2c9e9e, kRackMeterFloorDb);
     return visage::Brush::vertical(std::move(gradient));
   }();
   canvas.setColor(0xff0d1c24);
@@ -708,15 +715,26 @@ void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int c
     canvas.setColor(0xff213941);
     canvas.roundedRectangle(lane_x, y + 2, lane_width, inner_height, 1);
     if (fill_height >= 1.0f) {
+      canvas.saveState();
+      canvas.trimClampBounds(lane_x, y + 2 + inner_height - fill_height,
+                             lane_width, fill_height);
       canvas.setColor(fill);
-      canvas.roundedRectangle(lane_x, y + 2 + inner_height - fill_height,
-                              lane_width, fill_height, 1);
+      canvas.roundedRectangle(lane_x, y + 2, lane_width, inner_height, 1);
+      canvas.restoreState();
     }
-    if (held[channel] > 0.001f) {
-      const float position = RackMeterPosition(held[channel]);
-      canvas.setColor(held[channel] >= 1.0f ? kRed : 0xffeaf2f4);
+    if (markers[channel] > 0.001f) {
+      const float position = RackMeterPosition(markers[channel]);
+      canvas.setColor(0xffeaf2f4);
       canvas.fill(lane_x, y + 2 + (inner_height - 1) * (1 - position), lane_width, 1);
     }
+  }
+
+  if (over) {
+    const float badge_height = std::min(12.0f, inner_height);
+    canvas.setColor(0xff48252e);
+    canvas.roundedRectangle(x + 2, y + 2, width - 4, badge_height, 2);
+    DrawHeading(canvas, "OVER", 8, kRed, x + 2, y + 2, width - 4, badge_height,
+                visage::Font::kCenter);
   }
 
   // Keep tick text apart as the monitor lane changes height.
@@ -1892,14 +1910,14 @@ private:
         const float peak = mono ? left_peak : std::max(left_peak, right_peak);
         const bool clipped = (primary && clip_latched_) || peak >= 1.0f;
         const auto readout = rackPeakReadout(lane);
-        DrawText(canvas, clipped ? "CLIP" : FormatRackPeak(peak), 8,
+        DrawText(canvas, FormatRackPeak(peak), 8,
                  clipped ? kRed : kTextMuted, readout.x(), readout.y(),
                  readout.width(), readout.height(), visage::Font::kRight);
         DrawRackFader(canvas, 36.5f, top, lane.faderBottom(), gain, accent);
         DrawRackMeter(canvas, rackMeter(lane), mono ? 1 : 2,
                       {meter_left, meter_right},
                       {uses_live_meter_ ? left.marker() : meter_left,
-                       uses_live_meter_ ? right.marker() : meter_right});
+                       uses_live_meter_ ? right.marker() : meter_right}, clipped);
       } else {
         drawRackMonitorControl(canvas);
       }
@@ -1963,7 +1981,7 @@ private:
       return "Adjust the stereo balance. Double-click the slider to center it.";
     const bool meter = primary || rack_monitor_.mode == RackMonitorMode::Fader;
     if (meter && rackMeter(lane).hit(point, rackPeakReadout(lane)))
-      return "Click to reset the held peak.";
+      return "Click to reset the maximum peak and OVER indicator.";
     if (rackGainBounds(primary).contains(point))
       return "Double-click the gain value to enter a level.";
     if (point.y >= lane.top + 36 && point.y < lane.bottom - 70)
@@ -4093,11 +4111,11 @@ public:
     DrawRackFader(canvas, 36, kFaderTop, bottom, gain_,
                   audible_ ? kCyan : BlendColor(kTrack, kCyan, 0.40f));
     const bool mono = click_ && output_route_ >= 8;
-    DrawRackMeter(canvas, rackMeter(), mono ? 1 : 2,
-                  {left_.level(), right_.level()}, {left_.marker(), right_.marker()});
     const float peak = mono ? left_.maximum() : std::max(left_.maximum(), right_.maximum());
+    DrawRackMeter(canvas, rackMeter(), mono ? 1 : 2,
+                  {left_.level(), right_.level()}, {left_.marker(), right_.marker()}, peak >= 1.0f);
     const auto readout = peakReadout();
-    DrawText(canvas, peak >= 1.0f ? "CLIP" : FormatRackPeak(peak), 8,
+    DrawText(canvas, FormatRackPeak(peak), 8,
              peak >= 1.0f ? kRed : kTextMuted, readout.x(), readout.y(),
              readout.width(), readout.height(), visage::Font::kRight);
     DrawText(canvas, click_ ? "CLICK PAN" : "MON PAN", 9, kTextMuted, 8,
@@ -4114,7 +4132,7 @@ public:
 
   std::string_view helpAt(visage::Point point) const override {
     if (rackMeter().hit(point, peakReadout()))
-      return "Click to reset the held peak.";
+      return "Click to reset the maximum peak and OVER indicator.";
     const auto help = HelpAt(point, {
         {{8, buttonY(), 57, 24}, "Mute or unmute this monitor bus."},
         {{70, buttonY(), 57, 24}, "Solo this monitor bus."},

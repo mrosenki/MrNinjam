@@ -277,6 +277,9 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
     auto scenario = mrninjam::ui::mixer::MakeMixerScenario("channel-settings", 1, 1, 1);
     scenario.local_inputs.front().custom_name = "Guitar DI";
     scenario.local_inputs.front().source_pair = "Guitar DI";
+    scenario.local_inputs.front().uses_live_backend = true;
+    scenario.local_inputs.front().activity_left = 0.08f;
+    scenario.local_inputs.front().activity_right = 1.25f;
     scenario.remote_channels.front().output_pair_index = 10;
     mrninjam::ui::mixer::MixerEditor editor(std::move(scenario), false);
     editor.setWindowless(1440, 760);

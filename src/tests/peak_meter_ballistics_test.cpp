@@ -24,9 +24,15 @@ int main() {
 
   peak.Push(1.4f);
   peak.Push(std::numeric_limits<float>::quiet_NaN());
-  if (!NearlyEqual(peak.level(), 1.0f)) {
-    std::cerr << "Peak input was not clamped or ignored safely\n";
+  if (!NearlyEqual(peak.level(), 1.4f) || !NearlyEqual(peak.maximum(), 1.4f)) {
+    std::cerr << "Over-range peak was lost or invalid input was accepted\n";
     return 2;
+  }
+
+  peak.Advance(2.0f);
+  if (peak.marker() >= 1.0f || !NearlyEqual(peak.maximum(), 1.4f)) {
+    std::cerr << "Over-range maximum did not stay latched as the marker fell\n";
+    return 12;
   }
 
   PeakMeterBallistics regular{1.0f};

@@ -238,30 +238,14 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
 
       const int choice_index =
           find_choice_index(channel.runtime_user_index, channel.runtime_channel_index);
-      const double activity_left =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(host->GetRemoteUserChannelPeakLevel(
-                    channel.runtime_user_index, channel.runtime_channel_index, 0));
-      const double activity_right =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(host->GetRemoteUserChannelPeakLevel(
-                    channel.runtime_user_index, channel.runtime_channel_index, 1));
+      const auto user = channel.runtime_user_index;
+      const auto track = channel.runtime_channel_index;
+      const double activity_left = host ? host->GetRemoteUserChannelPeakLevel(user, track, 0) : 0.0;
+      const double activity_right = host ? host->GetRemoteUserChannelPeakLevel(user, track, 1) : 0.0;
       const double monitor_activity_left =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(
-                    host->GetRemoteUserChannelMonitorPeakLevel(
-                        channel.runtime_user_index,
-                        channel.runtime_channel_index, 0));
+          host ? host->GetRemoteUserChannelMonitorPeakLevel(user, track, 0) : 0.0;
       const double monitor_activity_right =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(
-                    host->GetRemoteUserChannelMonitorPeakLevel(
-                        channel.runtime_user_index,
-                        channel.runtime_channel_index, 1));
+          host ? host->GetRemoteUserChannelMonitorPeakLevel(user, track, 1) : 0.0;
       const int channel_count = std::clamp(channel.channel_count, 1, 2);
       rows.push_back(RemoteMixerRowViewState{
           .title = channel.name,

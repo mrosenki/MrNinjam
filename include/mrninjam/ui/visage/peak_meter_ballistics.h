@@ -16,7 +16,7 @@ public:
   void Push(float peak) {
     if (!std::isfinite(peak))
       return;
-    const float sample = std::clamp(peak, 0.0f, 1.0f);
+    const float sample = std::max(peak, 0.0f);
     level_ = std::max(level_, sample);
     maximum_ = std::max(maximum_, sample);
     if (sample > 0.0f && sample >= marker_) {
@@ -32,7 +32,7 @@ public:
                        seconds / kReferenceIntervalSeconds);
     const float release_time = std::max(0.0f, seconds - hold_remaining_);
     hold_remaining_ = std::max(0.0f, hold_remaining_ - seconds);
-    if (release_time > 0.0f)
+    if (marker_ > 0.0f && release_time > 0.0f)
       marker_ *= std::pow(10.0f, -kMarkerReleaseDbPerSecond * release_time / 20.0f);
   }
 
