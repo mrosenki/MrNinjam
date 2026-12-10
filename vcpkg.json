@@ -1,6 +1,6 @@
 {
   "name": "mrninjam",
-  "version-string": "0.3.47",
+  "version-string": "0.3.48",
   "license": "GPL-3.0-or-later",
   "dependencies": [
     "libogg",

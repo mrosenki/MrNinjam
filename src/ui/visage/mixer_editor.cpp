@@ -148,6 +148,29 @@ void DrawHeading(visage::Canvas& canvas, const std::string& text, float size,
   canvas.restoreState();
 }
 
+void DrawFittedHeading(visage::Canvas& canvas, std::string_view text, float size,
+                       float minimum, float scale, unsigned int color,
+                       const visage::Bounds& bounds) {
+  if (!bounds.hasArea()) return;
+  const auto characters = visage::String(std::string(text)).toUtf32();
+  const auto fontAt = [scale](float points) {
+    return Font(points, TextWeight::Bold).withDpiScale(scale);
+  };
+  auto font = fontAt(size);
+  while (size > minimum && font.stringWidth(characters) > bounds.width()) {
+    size = std::max(minimum, size - 0.5f);
+    font = fontAt(size);
+  }
+  auto displayed = characters;
+  if (font.stringWidth(characters) > bounds.width()) {
+    const float available = std::max(0.0f, bounds.width() - font.stringWidth(U"…"));
+    const int end = font.widthOverflowIndex(characters.data(), static_cast<int>(characters.size()), available);
+    displayed = characters.substr(0, end) + U"…";
+  }
+  DrawHeading(canvas, visage::String(std::move(displayed)).toUtf8(), size, color,
+              bounds.x(), bounds.y(), bounds.width(), bounds.height());
+}
+
 void DrawSlider(visage::Canvas& canvas, float x, float y, float width, float value,
                 unsigned int accent, float zero_db_position = -1.0f) {
   const float clamped = std::clamp(value, 0.0f, 1.0f);
@@ -2802,15 +2825,8 @@ private:
     const bool tight = width() < 630;
     const float inset = tight ? 18 : 24;
     canvas.circle(pill.x() + (tight ? 7 : 10), pill.yCenter() - 4, 8);
-    const std::string label = connectionButtonLabel();
-    const auto characters = visage::String(label).toUtf32();
-    const float available = pill.width() - inset - 5;
-    float font_size = narrow ? 10 : 12;
-    while (font_size > 7 &&
-           Font(font_size, TextWeight::Bold).withDpiScale(dpiScale()).stringWidth(characters) > available)
-      font_size -= 0.5f;
-    DrawHeading(canvas, label, font_size, status_color,
-                pill.x() + inset, pill.y(), available, pill.height());
+    DrawFittedHeading(canvas, connectionButtonLabel(), narrow ? 10 : 12, 7, dpiScale(),
+                      status_color, {pill.x() + inset, pill.y(), pill.width() - inset - 5, pill.height()});
     const auto io = std::to_string(state_.active_daw_input_channel_count) + " in / " +
                     std::to_string(state_.active_daw_output_channel_count) + " out";
     DrawButton(canvas, narrow ? io : "DAW I/O · " + io, b.io, b.y, b.io_width, b.size);
@@ -8750,8 +8766,8 @@ public:
     canvas.fill(0, 0, width(), height());
     canvas.setColor(kBorder);
     canvas.fill(0, 40, width(), 1);
-    DrawHeading(canvas, std::string(tutorial::kChapters[chapter_].title), 14, kText,
-             12, 0, width() - (history_.empty() ? 60 : 94), 40);
+    DrawFittedHeading(canvas, tutorial::kChapters[chapter_].title, 14, 10, dpiScale(),
+                      kText, headingBounds());
     if (!history_.empty()) {
       const auto back = backBounds();
       DrawButton(canvas, "‹", back.x(), back.y(), back.width(), back.height());
@@ -8768,6 +8784,7 @@ public:
     if (topicsBounds().contains(point)) return "Browse or search tutorial topics.";
     if (!history_.empty() && backBounds().contains(point)) return "Return to the previous tutorial location.";
     if (topics_ && search_.bounds().contains(point)) return "Search tutorial titles and steps.";
+    if (headingBounds().contains(point)) return tutorial::kChapters[chapter_].title;
     if (scroll_.bounds().contains(point)) {
       const auto document_point = point - relativeBounds(&document_).topLeft();
       for (const auto& link : links_) {
@@ -8815,6 +8832,10 @@ private:
       const auto action = link->action;
       action();
     }
+  }
+
+  visage::Bounds headingBounds() const {
+    return {12, 0, width() - (history_.empty() ? 60 : 94), 40};
   }
 
   visage::Bounds backBounds() const { return {width() - 72, 7, 28, 27}; }
