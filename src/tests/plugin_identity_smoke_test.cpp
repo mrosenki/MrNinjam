@@ -24,11 +24,11 @@ static_assert(std::string_view(mrninjam::format::clap::kPluginName) ==
 static_assert(std::string_view(mrninjam::format::clap::kPluginDescription) ==
               "MrNinjam independent NINJAM client and multitrack recording effect");
 static_assert(std::string_view(mrninjam::format::clap::kPluginVendor) ==
-              "Micah Rosenkind");
+              "MrNinjam");
 static_assert(std::string_view(mrninjam::format::clap::kPluginUrl) ==
               "https://github.com/mrosenki/MrNinjam");
 static_assert(std::string_view(mrninjam::format::clap::kPluginVersion) ==
-              "0.3.70");
+              "0.3.71");
 
 const void* CLAP_ABI HostGetExtension(const clap_host_t* /*host*/,
                                       const char* /*extension_id*/) {

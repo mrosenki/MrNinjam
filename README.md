@@ -91,7 +91,7 @@ Current automated, validator, and hands-on evidence is summarized in
 
 ## Licence
 
-Copyright © 2026 Micah Rosenkind. Except where otherwise indicated, original
+Copyright © 2026 mrosenki. Except where otherwise indicated, original
 MrNinjam material is licensed under the GNU General Public License,
 version 3 or (at your option) any later version. See [LICENSE](LICENSE) and
 [Licensing](docs/LICENSING.md). Third-party code and assets retain their own

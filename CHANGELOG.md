@@ -6,6 +6,10 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.71 - Native rack preview
+
+- Use MrNinjam as the host-visible vendor for CLAP and VST3.
+
 ## 0.3.70 - Native rack preview
 
 - Wrap RAW exporter paths and messages, and keep spacing consistent as

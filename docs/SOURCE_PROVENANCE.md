@@ -2,7 +2,7 @@
 
 ## Project-authored material
 
-Copyright © 2026 Micah Rosenkind. The copyright owner has confirmed that the
+Copyright © 2026 mrosenki. The copyright owner has confirmed that the
 MrNinjam material listed in this section is an independently authored
 personal project and that the owner has authority to license it under
 GPL-3.0-or-later. This statement excludes all third-party code and assets.

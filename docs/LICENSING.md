@@ -2,7 +2,7 @@
 
 ## Project-authored code
 
-Copyright © 2026 Micah Rosenkind.
+Copyright © 2026 mrosenki.
 
 Except where a file or directory states otherwise, the original MrNinjam
 source code, tests, build files, scripts, patches, and documentation are
@@ -36,7 +36,7 @@ modification and its original change date, 2026-07-27.
 
 The same integration patch modifies `WDL/rng.cpp` to serialize its
 process-global RNG state for concurrent plug-in instances. The patch plainly
-marks that modification as made by Micah Rosenkind for MrNinjam on
+marks that modification as made by mrosenki for MrNinjam on
 2026-11-09. WDL retains its permissive zlib-style notice, including the
 requirements not to misrepresent origin, to mark altered source, and to retain
 the upstream notice. The complete retained text is in

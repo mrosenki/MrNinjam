@@ -7,7 +7,7 @@ index a9702260..fa0a9263 100644
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam:
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
  
@@ -158,7 +158,7 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam:
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
 +
@@ -223,7 +223,7 @@ index 1db93026..d5821926 100644
        
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam on 2026-11-09:
++/* Modified by mrosenki for MrNinjam on 2026-11-09:
 +   serialize the process-global RNG state for concurrent plug-in instances. */
  
  /*
