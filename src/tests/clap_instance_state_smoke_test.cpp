@@ -1,3 +1,4 @@
+#include "mrninjam/core/connection_config.h"
 #include "mrninjam/core/plugin_state.h"
 #include "mrninjam/format/clap/plugin_config.h"
 #include "mrninjam/format/clap/plugin_entry.h"
@@ -38,11 +39,17 @@ class ScopedConfigPath final {
     path_ = std::filesystem::temp_directory_path() /
             ("mrninjam-instance-state-" + std::to_string(unique)) /
             "settings.cfg";
-    ready_ = SetEnvironment(kName, path_.string().c_str());
+    if (!SetEnvironment(kName, path_.string().c_str())) return;
+    mrninjam::core::ConnectionSettings settings;
+    settings.host = "shared.example.test:2049";
+    settings.user = "shared-user";
+    ready_ = mrninjam::core::SaveConnectionSettings(settings);
   }
 
   ~ScopedConfigPath() {
     SetEnvironment(kName, previous_present_ ? previous_value_.c_str() : nullptr);
+    std::error_code error;
+    std::filesystem::remove_all(path_.parent_path(), error);
   }
 
   bool ready() const { return ready_; }
@@ -120,12 +127,13 @@ mrninjam::core::PersistedPluginState MakeState(
 
 bool MatchesInstance(const std::string& blob, const std::string_view host,
                      const std::string_view user,
-                     const std::string_view recordings_path) {
+                     const std::string_view recordings_path,
+                     const std::string_view rack_layout) {
   mrninjam::core::PersistedPluginState state;
   return mrninjam::core::PluginStateCodec::Deserialize(blob, &state) &&
          state.has_instance_connection_settings && state.connection_host == host &&
          state.connection_user == user && state.recordings_path == recordings_path &&
-         !state.connect_requested;
+         state.rack_layout == rack_layout && !state.connect_requested;
 }
 
 }  // namespace
@@ -173,6 +181,8 @@ int main() {
                                "/recordings/reaper-instance");
   auto second_state = MakeState("second.example.test:2050", "second-user",
                                 "/recordings/bitwig-instance");
+  first_state.rack_layout = "rack_zoom_percent=60\n";
+  second_state.rack_layout = "rack_zoom_percent=125\n";
   first_state.connect_requested = true;
   second_state.connect_requested = true;
   const std::string first_input =
@@ -182,12 +192,15 @@ int main() {
 
   std::string first_output;
   std::string second_output;
-  const bool ok = LoadState(first, first_input) && LoadState(second, second_input) &&
+  std::string fresh_output;
+  const bool fresh_isolated = SaveState(second, &fresh_output) &&
+      MatchesInstance(fresh_output, "", "anonymous", "", "");
+  const bool ok = fresh_isolated && LoadState(first, first_input) && LoadState(second, second_input) &&
                   SaveState(first, &first_output) && SaveState(second, &second_output) &&
                   MatchesInstance(first_output, "first.example.test:2049", "first-user",
-                                  "/recordings/reaper-instance") &&
+                                  "/recordings/reaper-instance", first_state.rack_layout) &&
                   MatchesInstance(second_output, "second.example.test:2050", "second-user",
-                                  "/recordings/bitwig-instance") &&
+                                  "/recordings/bitwig-instance", second_state.rack_layout) &&
                   first_output.find("pass=") == std::string::npos &&
                   second_output.find("pass=") == std::string::npos;
 

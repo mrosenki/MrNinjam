@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/core/remix_stem_exporter.h"
+
 #include "mrninjam/core/ninjam_bridge.h"
 #include "mrninjam/core/server_license_consent.h"
 
@@ -200,6 +202,10 @@ struct SessionUiState {
   bool multitrack_capture_enabled = false;
   std::string recordings_path;
   std::vector<IncompleteCaptureUiState> incomplete_session_captures;
+  std::vector<std::string> recovered_files;
+  std::vector<mrninjam::core::StemGap> recovery_gaps;
+  std::string recovery_status;
+  bool recovery_running = false;
   RawSessionImportUiState raw_session_import;
 
   bool operator==(const SessionUiState&) const = default;
@@ -298,8 +304,11 @@ MixerScenario MakeMixerScenario(std::string name, int local_input_count,
 class MixerEditor : public visage::ApplicationWindow {
 public:
   explicit MixerEditor(MixerScenario scenario,
-                                bool persist_layout_preferences = true);
+                                bool persist_layout_preferences = true,
+                                std::string rack_layout = {},
+                                std::function<void(std::string)> on_layout_changed = {});
   ~MixerEditor() override;
+  void restoreRackLayout(const std::string& layout);
 
   std::vector<std::string> validateLayout() const;
   std::vector<std::string> validateSettingsZoomLayout();

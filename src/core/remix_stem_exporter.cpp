@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -383,7 +384,8 @@ bool DecodeOggClipToWriter(const fs::path& clip_path,
                            StemWaveWriter* writer,
                            int* io_sample_rate,
                            int* io_channels,
-                           int64_t* out_frames_written) {
+                           int64_t* out_frames_written,
+                           int output_sample_rate, int output_channels) {
   if (writer == nullptr || io_sample_rate == nullptr || io_channels == nullptr ||
       out_frames_written == nullptr) {
     return false;
@@ -411,9 +413,16 @@ bool DecodeOggClipToWriter(const fs::path& clip_path,
     return false;
   }
 
-  int64_t frames_written = 0;
+  *out_frames_written = 0;
+  int64_t& frames_written = *out_frames_written;
   int current_bitstream = 0;
-  std::vector<float> interleaved(static_cast<size_t>(*io_channels) * 4096U, 0.0f);
+  std::vector<float> interleaved(static_cast<size_t>(output_channels) * 4096U, 0.0f);
+  const int source_rate = *io_sample_rate;
+  const bool resample = output_sample_rate > 0 && output_sample_rate != source_rate;
+  std::vector<float> previous(static_cast<std::size_t>(output_channels));
+  std::vector<float> converted;
+  int64_t source_frame = 0;
+  int64_t output_frame = 0;
   float** pcm = nullptr;
   while (true) {
     const long frames = ov_read_float(&file, &pcm, 4096, &current_bitstream);
@@ -424,14 +433,44 @@ bool DecodeOggClipToWriter(const fs::path& clip_path,
     if (frames == 0) {
       break;
     }
+    const auto* current_info = ov_info(&file, current_bitstream);
+    if (!current_info || current_info->channels != *io_channels || current_info->rate != source_rate) {
+      ov_clear(&file);
+      return false;
+    }
+    if (resample) {
+      converted.clear();
+      for (long frame = 0; frame < frames; ++frame, ++source_frame) {
+        while (output_frame * source_rate <= source_frame * output_sample_rate) {
+          const double fraction = source_frame == 0 ? 1.0 :
+              static_cast<double>(output_frame * source_rate -
+                  (source_frame - 1) * output_sample_rate) / output_sample_rate;
+          for (int ch = 0; ch < output_channels; ++ch) {
+            const float current = pcm[std::min(ch, *io_channels - 1)][frame];
+            const auto last = previous[static_cast<std::size_t>(ch)];
+            converted.push_back(static_cast<float>(last + (current - last) * fraction));
+          }
+          ++output_frame;
+        }
+        for (int ch = 0; ch < output_channels; ++ch)
+          previous[static_cast<std::size_t>(ch)] = pcm[std::min(ch, *io_channels - 1)][frame];
+      }
+      if (!converted.empty() &&
+          !writer->WriteFloats(converted.data(), static_cast<int>(converted.size()))) {
+        ov_clear(&file);
+        return false;
+      }
+      frames_written = output_frame;
+      continue;
+    }
     for (long frame = 0; frame < frames; ++frame) {
-      for (int channel = 0; channel < *io_channels; ++channel) {
-        interleaved[static_cast<size_t>(frame) * static_cast<size_t>(*io_channels) +
-                    static_cast<size_t>(channel)] = pcm[channel][frame];
+      for (int channel = 0; channel < output_channels; ++channel) {
+        interleaved[static_cast<size_t>(frame) * static_cast<size_t>(output_channels) +
+                    static_cast<size_t>(channel)] = pcm[std::min(channel, *io_channels - 1)][frame];
       }
     }
     if (!writer->WriteFloats(
-            interleaved.data(), static_cast<int>(frames) * (*io_channels))) {
+            interleaved.data(), static_cast<int>(frames) * output_channels)) {
       ov_clear(&file);
       return false;
     }
@@ -439,7 +478,6 @@ bool DecodeOggClipToWriter(const fs::path& clip_path,
   }
 
   ov_clear(&file);
-  *out_frames_written = frames_written;
   return true;
 }
 #endif
@@ -642,6 +680,27 @@ bool LoadTrackDefinitions(const fs::path& session_directory,
   return true;
 }
 
+std::string StemFileName(const std::string& display_name, int track_number,
+                         const RemixStemExportOptions& options,
+                         std::unordered_map<std::string, int>& filename_counts) {
+  std::string base_name = SanitizeToken(display_name, "track");
+  const int duplicate_index = ++filename_counts[base_name];
+  if (duplicate_index > 1) {
+    base_name += "_" + std::to_string(duplicate_index);
+  }
+  char numbered_name[64];
+  std::snprintf(numbered_name, sizeof(numbered_name), "%02d_", track_number);
+  std::string file_name = numbered_name;
+  if (!options.filename_scope.empty()) {
+    file_name += SanitizeToken(options.filename_scope, "stem") + "-";
+  }
+  if (!options.filename_timestamp.empty()) {
+    file_name += SanitizeToken(options.filename_timestamp, "capture") + "-";
+  }
+  file_name += base_name + ".wav";
+  return file_name;
+}
+
 ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
                                      const fs::path& output_directory,
                                      const RemixStemExportOptions& options,
@@ -712,80 +771,74 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
       continue;
     }
 
-    std::string base_name = SanitizeToken(track.display_name, "track");
-    const int duplicate_index = ++filename_counts[base_name];
-    if (duplicate_index > 1) {
-      base_name += "_" + std::to_string(duplicate_index);
+    const auto file_name = StemFileName(track.display_name, track_number++, options,
+                                        filename_counts);
+    fs::path output_path = output_directory / file_name;
+    if (!options.rebuild_existing_filename.empty()) {
+      if (file_name != options.rebuild_existing_filename) continue;
+      const auto name = output_path.stem().string();
+      output_path = output_directory / (name + "-rebuilt.wav");
+      for (int index = 2; fs::exists(fs::symlink_status(output_path, error)); ++index)
+        output_path = output_directory / (name + "-rebuilt-" + std::to_string(index) + ".wav");
     }
-
-    char numbered_name[64];
-    std::snprintf(numbered_name, sizeof(numbered_name), "%02d_", track_number++);
-    std::string file_name = numbered_name;
-    if (!options.filename_scope.empty()) {
-      file_name += SanitizeToken(options.filename_scope, "stem") + "-";
+    if (options.recover_missing_only && fs::exists(fs::symlink_status(output_path, error))) {
+      ++progress.tracks_completed;
+      report_progress(progress);
+      continue;
     }
-    if (!options.filename_timestamp.empty()) {
-      file_name += SanitizeToken(options.filename_timestamp, "capture") + "-";
-    }
-    file_name += base_name + ".wav";
-    const fs::path output_path = output_directory / file_name;
-    const fs::path partial_output_path = fs::path(output_path.string() + ".partial");
+    error.clear();
+    const fs::path partial_output_path = fs::path(output_path.string() +
+        (options.recover_missing_only ? ".recovering" : ".partial"));
     std::error_code stale_partial_error;
     fs::remove(partial_output_path, stale_partial_error);
 
-    int sample_rate = 0;
+    int sample_rate = options.recovery_sample_rate;
     int channels = 0;
     int64_t written_frames = 0;
     std::unique_ptr<StemWaveWriter> writer;
     bool track_wrote_audio = false;
-
+    struct PreparedClip {
+      fs::path path;
+      int sample_rate = 0;
+      int channels = 0;
+    };
+    std::vector<PreparedClip> prepared;
+    prepared.reserve(track.clips.size());
     for (const auto& clip : track.clips) {
-      const fs::path clip_path = ResolveClipFileWithRetry(session_directory, clip.guid);
-      if (clip_path.empty()) {
-        DebugLogf("remix-export",
-                  "Missing clip guid=%s session=%s",
-                  clip.guid.c_str(),
-                  session_directory.string().c_str());
-        ++summary.skipped_clip_count;
-        summary.partial = true;
-        ++progress.skipped_clip_count;
-        ++progress.clips_completed;
-        report_progress(progress);
-        continue;
+      PreparedClip input;
+      input.path = options.recover_missing_only
+          ? ResolveClipFile(session_directory, clip.guid)
+          : ResolveClipFileWithRetry(session_directory, clip.guid);
+      if (!input.path.empty() &&
+          (options.recover_missing_only
+               ? ProbeOggClip(input.path, &input.sample_rate, &input.channels)
+               : WaitForReadyOggClip(input.path, &input.sample_rate, &input.channels))) {
+        channels = std::max(channels, input.channels);
+        if (sample_rate == 0) sample_rate = input.sample_rate;
       }
+      prepared.push_back(std::move(input));
+    }
 
-      int clip_sample_rate = 0;
-      int clip_channels = 0;
-      // The first clip defines the stem format. Later completed clips are
-      // validated by the decoder itself, avoiding a second open/close cycle
-      // for every file in large finished sessions.
-      const bool needs_readiness_probe =
-          !writer || !IsCompletedClipFile(clip_path);
-      if (needs_readiness_probe &&
-          !WaitForReadyOggClip(clip_path, &clip_sample_rate, &clip_channels)) {
-        DebugLogf("remix-export",
-                  "Clip not ready path=%s",
-                  clip_path.string().c_str());
-        ++summary.skipped_clip_count;
-        summary.partial = true;
-        ++progress.skipped_clip_count;
-        ++progress.clips_completed;
-        report_progress(progress);
+    const auto record_gap = [&](double position_ms, const char* reason) {
+      summary.partial = true;
+      ++summary.skipped_clip_count;
+      ++progress.skipped_clip_count;
+      ++progress.clips_completed;
+      progress.gaps.push_back({output_path.string(), position_ms, reason});
+      report_progress(progress);
+    };
+    for (std::size_t index = 0; index < track.clips.size(); ++index) {
+      const auto& clip = track.clips[index];
+      const auto& input = prepared[index];
+      if (input.path.empty() || !input.channels) {
+        record_gap(clip.position_ms, input.path.empty() ? "Clip missing" : "Clip unreadable");
         continue;
-      }
-      if (!needs_readiness_probe) {
-        clip_sample_rate = sample_rate;
-        clip_channels = channels;
       }
       if (!writer) {
-        sample_rate = clip_sample_rate;
-        channels = clip_channels;
         writer = std::make_unique<StemWaveWriter>(
             partial_output_path, options.bits_per_sample, channels, sample_rate);
         if (!writer->Status()) {
-          DebugLogf("remix-export",
-                    "Failed to open output path=%s",
-                    partial_output_path.string().c_str());
+          record_gap(clip.position_ms, "Could not open output WAV");
           return summary;
         }
       }
@@ -800,34 +853,13 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
         written_frames = target_start_frame;
       }
 
-      clip_sample_rate = sample_rate;
-      clip_channels = channels;
+      int clip_sample_rate = input.sample_rate;
+      int clip_channels = input.channels;
       int64_t clip_frames = 0;
-      if (!DecodeOggClipToWriter(
-              clip_path, writer.get(), &clip_sample_rate, &clip_channels, &clip_frames)) {
-        DebugLogf("remix-export",
-                  "Decode failed path=%s",
-                  clip_path.string().c_str());
-        ++summary.skipped_clip_count;
-        summary.partial = true;
-        ++progress.skipped_clip_count;
-        ++progress.clips_completed;
-        report_progress(progress);
-        continue;
-      }
-      if (clip_sample_rate != sample_rate || clip_channels != channels) {
-        DebugLogf("remix-export",
-                  "Clip format mismatch path=%s expected=%d/%d got=%d/%d",
-                  clip_path.string().c_str(),
-                  sample_rate,
-                  channels,
-                  clip_sample_rate,
-                  clip_channels);
-        ++summary.skipped_clip_count;
-        summary.partial = true;
-        ++progress.skipped_clip_count;
-        ++progress.clips_completed;
-        report_progress(progress);
+      if (!DecodeOggClipToWriter(input.path, writer.get(), &clip_sample_rate, &clip_channels,
+                                 &clip_frames, sample_rate, channels)) {
+        written_frames += clip_frames;
+        record_gap(clip.position_ms, "Clip could not be decoded completely");
         continue;
       }
       written_frames += clip_frames;
@@ -848,7 +880,14 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
     }
     if (track_wrote_audio) {
       std::error_code promote_error;
-      fs::rename(partial_output_path, output_path, promote_error);
+      if (options.recover_missing_only) {
+        // Publishing via a hard link cannot replace a file created since discovery.
+        fs::create_hard_link(partial_output_path, output_path, promote_error);
+        std::error_code cleanup_error;
+        fs::remove(partial_output_path, cleanup_error);
+      } else {
+        fs::rename(partial_output_path, output_path, promote_error);
+      }
       if (promote_error) {
         DebugLogf("remix-export",
                   "Failed to promote output partial=%s final=%s error=%s",
@@ -861,6 +900,8 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
       } else {
         summary.success = true;
         ++summary.written_track_count;
+        if (options.recover_missing_only)
+          progress.recovered_files.push_back(output_path.string());
       }
     } else {
       std::error_code remove_error;
@@ -930,6 +971,30 @@ RemixSessionPreflight InspectRemixSession(const std::string& session_directory) 
             session_directory.c_str(), result.valid ? 1 : 0, result.track_count,
             result.clip_count, result.missing_clip_count);
   return result;
+}
+
+std::vector<std::string> FindMissingRemoteStems(
+    const std::string& session_directory, const RemixStemExportOptions& options) {
+  std::vector<std::string> missing;
+  std::vector<TrackDefinition> tracks;
+  if (!LoadTrackDefinitions(session_directory, &tracks, nullptr, nullptr)) return missing;
+  int number = options.track_number_offset;
+  std::unordered_map<std::string, int> names;
+  for (const auto& track : tracks) {
+    if (track.is_local) continue;
+    ++number;
+    if (track.clips.empty()) continue;
+    const auto filename = StemFileName(track.display_name, number, options, names);
+    std::error_code error;
+    if (fs::exists(fs::symlink_status(fs::path(options.output_directory) / filename, error)))
+      continue;
+    if (std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) {
+          return !ResolveClipFile(session_directory, clip.guid).empty();
+        })) {
+      missing.push_back(filename);
+    }
+  }
+  return missing;
 }
 
 RemixStemExporter::~RemixStemExporter() {
@@ -1089,6 +1154,16 @@ void RemixStemExporter::WorkerThreadLoop(const std::string session_directory,
               options.preserve_session_directory ? 1 : 0);
     summary = ExportTracksToDirectory(
         session_path, output_directory, options, report_progress);
+  }
+
+  if (summary.success && !options.recover_missing_only) {
+    const auto progress = GetProgress();
+    if (!progress.gaps.empty()) {
+      std::ofstream report(output_directory / "Stem gaps.txt");
+      for (const auto& gap : progress.gaps)
+        report << fs::path(gap.output_path).filename().string() << "  "
+               << DescribeStemGap(gap) << '\n';
+    }
   }
 
   if (!summary.success) {

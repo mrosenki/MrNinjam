@@ -1,85 +1,45 @@
-#include "mrninjam/core/connection_config.h"
+#include "mrninjam/core/plugin_state.h"
 #include "mrninjam/format/clap/plugin_config.h"
 #include "mrninjam/format/clap/plugin_entry.h"
 
 #include <clap/events.h>
 #include <clap/ext/gui.h>
 #include <clap/ext/params.h>
+#include <clap/ext/state.h>
 #include <clap/ext/timer-support.h>
 #include <clap/factory/plugin-factory.h>
 
-#include <chrono>
 #include <cstddef>
-#include <cstdlib>
-#include <filesystem>
+#include <cstring>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 namespace {
 
 constexpr std::size_t kLifecycleIterations = 64U;
 constexpr clap_id kConnectParamId = 1002U;
 
-struct SavedEnvironment {
-  bool present = false;
-  std::string value;
-};
-
-SavedEnvironment ReadEnvironment(const char* name) {
-  const char* value = std::getenv(name);
-  return {value != nullptr, value == nullptr ? std::string() : std::string(value)};
+bool LoadFixtureConnection(const clap_plugin_t* plugin) {
+  mrninjam::core::PersistedPluginState state;
+  state.has_instance_connection_settings = true;
+  state.connection_host = "127.0.0.1:1";
+  state.connection_user = "lifecycle-test";
+  const std::string blob = mrninjam::core::PluginStateCodec::Serialize(state);
+  std::string_view remaining = blob;
+  const clap_istream_t stream{&remaining, [](const clap_istream_t* stream,
+                                            void* buffer, uint64_t size) -> int64_t {
+    auto& data = *static_cast<std::string_view*>(stream->ctx);
+    const auto count = std::min<std::size_t>(data.size(), size);
+    std::memcpy(buffer, data.data(), count);
+    data.remove_prefix(count);
+    return static_cast<int64_t>(count);
+  }};
+  const auto* extension = static_cast<const clap_plugin_state_t*>(
+      plugin->get_extension(plugin, CLAP_EXT_STATE));
+  return extension != nullptr && extension->load(plugin, &stream);
 }
-
-bool SetEnvironment(const char* name, const char* value) {
-#if defined(_WIN32)
-  return _putenv_s(name, value == nullptr ? "" : value) == 0;
-#else
-  return value == nullptr ? unsetenv(name) == 0 : setenv(name, value, 1) == 0;
-#endif
-}
-
-class ScopedConnectionSettings final {
- public:
-  ScopedConnectionSettings() {
-#if defined(_WIN32)
-    environment_name_ = "APPDATA";
-#elif defined(__APPLE__)
-    environment_name_ = "HOME";
-#else
-    environment_name_ = "XDG_CONFIG_HOME";
-#endif
-    previous_ = ReadEnvironment(environment_name_);
-    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
-    root_ = std::filesystem::temp_directory_path() /
-        ("mrninjam-clap-lifecycle-" + std::to_string(unique));
-    std::error_code error;
-    std::filesystem::create_directories(root_, error);
-    if (error || !SetEnvironment(environment_name_, root_.string().c_str())) {
-      return;
-    }
-
-    mrninjam::core::ConnectionSettings settings;
-    settings.host = "127.0.0.1:1";
-    settings.user = "lifecycle-test";
-    ready_ = mrninjam::core::SaveConnectionSettings(settings);
-  }
-
-  ~ScopedConnectionSettings() {
-    SetEnvironment(environment_name_, previous_.present ? previous_.value.c_str() : nullptr);
-    std::error_code error;
-    std::filesystem::remove_all(root_, error);
-  }
-
-  bool ready() const { return ready_; }
-
- private:
-  const char* environment_name_ = nullptr;
-  SavedEnvironment previous_;
-  std::filesystem::path root_;
-  bool ready_ = false;
-};
 
 const char* PlatformApi() {
 #if defined(__APPLE__)
@@ -165,7 +125,7 @@ bool RunLifecycle(const clap_plugin_factory_t* factory, const clap_host_t* host)
   const std::size_t unregistrations_before = context->timer_unregistrations;
   const clap_plugin_t* plugin = factory->create_plugin(
       factory, host, mrninjam::format::clap::kPluginId);
-  if (plugin == nullptr || !plugin->init(plugin)) {
+  if (plugin == nullptr || !plugin->init(plugin) || !LoadFixtureConnection(plugin)) {
     if (plugin != nullptr) {
       plugin->destroy(plugin);
     }
@@ -286,8 +246,7 @@ bool RunHostLifecycles(const clap_plugin_factory_t* factory,
 }  // namespace
 
 int main() {
-  ScopedConnectionSettings settings;
-  if (!settings.ready() || PlatformApi() == nullptr ||
+  if (PlatformApi() == nullptr ||
       !MrNinjamEntryInit("lifecycle-test")) {
     std::cerr << "CLAP lifecycle test could not initialise the platform API\n";
     return 1;

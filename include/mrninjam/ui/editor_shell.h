@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -17,6 +18,8 @@ struct EditorShellConfig {
   uint32_t width = 560;
   uint32_t height = 270;
   bool show_reaper_keyboard_hint = false;
+  std::string rack_layout;
+  std::function<void(std::string)> on_rack_layout_changed;
 };
 
 struct RemoteMixerRowViewState {
@@ -193,6 +196,10 @@ struct ConnectionEditorViewState {
   bool session_proposal_synced = false;
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures;
+  std::vector<std::string> recovered_files;
+  std::vector<mrninjam::core::StemGap> recovery_gaps;
+  std::string recovery_status;
+  bool recovery_running = false;
   mrninjam::core::RemixSessionPreflight raw_session_preflight;
   mrninjam::core::RemixStemExportProgress raw_export_progress;
 };
@@ -281,6 +288,7 @@ class EditorShell {
   virtual ~EditorShell() = default;
 
   virtual void SetDelegate(ConnectionEditorDelegate* delegate) = 0;
+  virtual void RestoreRackLayout(const std::string&) {}
   virtual void UpdateViewState(const ConnectionEditorViewState& state) = 0;
   virtual uint32_t GetWidth() const = 0;
   virtual uint32_t GetHeight() const = 0;

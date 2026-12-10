@@ -59,6 +59,34 @@ not eligibility requirements.
 - Audio-thread callers only close the input gate and request finalisation. File
   I/O and thread joining remain outside the real-time callback.
 
+## Recover an interrupted take
+
+1. In the Record panel, confirm that **Recording Folder** points to the folder
+   used for the take. Open **Recover Incomplete Recordings**.
+2. Choose **Finalize Take** for one take or **Recover All** for the whole list.
+   The same action repairs unfinished session mix and local stem WAVs and
+   rebuilds missing remote stems from the saved `.ninjam` clips.
+3. Use **Open Folder** beside a recovered file to find it. Rebuilt remote stems
+   use the original stem folder, sample rate and bit depth. The results list
+   the timestamp and reason for each missing or unreadable clip under its stem.
+
+Recovery preserves existing WAVs and the RAW source folders. For older takes,
+automatic remote recovery needs an unambiguous match to the original stem
+folder and a readable local WAV to identify its format. If the scan finds
+nothing it can recover, you can still use **Open .ninjam folder…** in the Record
+panel’s RAW NINJAM Session Exporter to export a saved session manually.
+
+WAV stems saves the RAW NINJAM clips received from the server during a
+connected take. If the DAW or plug-in crashes or is force-quit before export
+finishes, you may find a `.ninjam` folder in your recording folder even with
+**Keep RAW session** off. It contains the source clips that made it to disk
+before the interruption, which recovery uses to rebuild remote stems.
+
+**Keep RAW session** retains those clips after a successful automatic export
+for later re-export. The manual RAW exporter uses the same stem renderer and
+writes **Stem gaps.txt** in its output folder when clips are skipped in an
+otherwise successful export.
+
 The automated recorder suite owns lifecycle, invalid-destination, format,
 finalisation, restart, shutdown, partial-recovery, and output-structure checks.
 Focused DAW validation remains required for host suspension and visible failure

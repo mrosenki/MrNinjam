@@ -25,6 +25,20 @@ index a9702260..fa0a9263 100644
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
+@@ -692,6 +702,13 @@
+ 
+ }
+ 
++void NJClient::FlushLogFile()
++{
++  m_log_cs.Enter();
++  if (m_logFile) fflush(m_logFile);
++  m_log_cs.Leave();
++}
++
+ void NJClient::SetLogFile(char *name)
+ {
+   m_log_cs.Enter();
 @@ -742,6 +750,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
    m_bpi=bpi;
    m_beatinfo_updated=1;
@@ -137,10 +151,9 @@ index a9702260..fa0a9263 100644
    }
  }
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
-index 8df9dd1a..6803c85d 100644
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
-@@ -16,5 +16,11 @@
+@@ -16,6 +16,12 @@
      along with NINJAM; if not, write to the Free Software
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
@@ -152,10 +165,20 @@ index 8df9dd1a..6803c85d 100644
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
  
  /*
-@@ -200,6 +206,22 @@ public:
+ 
+@@ -169,6 +175,7 @@
+ 
+   int IsASoloActive() { return m_issoloactive; }
+ 
++  void FlushLogFile();
+   void SetLogFile(char *name=NULL);
+ 
+   void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
+@@ -199,6 +206,22 @@
+   // return 0 if you want the default behavior
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
- 
++
 +  // Optional project integration hook. When installed, decoded remote audio is
 +  // delivered before the legacy remote volume/pan/output stage so a host can
 +  // build independent record and monitor lanes without decoding twice.
@@ -171,11 +194,10 @@ index 8df9dd1a..6803c85d 100644
 +  // intentionally distinct from authentication/connection status.
 +  void (*ServerTimingCallback)(void *userData, int bpm, int bpi);
 +  void *ServerTiming_User;
-+
+ 
    WDL_Mutex m_remotechannel_rd_mutex;
  
-   bool is_likely_lobby() const {
-@@ -260,7 +279,7 @@ protected:
+@@ -260,7 +283,7 @@
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -184,7 +206,7 @@ index 8df9dd1a..6803c85d 100644
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +289,7 @@ protected:
+@@ -270,6 +293,7 @@
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;

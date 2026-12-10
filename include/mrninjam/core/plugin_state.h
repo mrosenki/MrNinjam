@@ -36,6 +36,7 @@ struct PersistedPluginState {
   std::string connection_host;
   std::string connection_user = "anonymous";
   std::string recordings_path;
+  std::string rack_layout;
   double gain = 1.0;
   bool connect_requested = false;
   double session_bpm = 120.0;

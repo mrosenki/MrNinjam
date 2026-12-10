@@ -62,8 +62,9 @@ inline constexpr Step kRemote[] = {
 };
 inline constexpr Step kRecording[] = {
     {"Choose capture outputs and start a take", "In the Record panel, select Session mix WAV, WAV stems or Keep RAW session. Choose a recording folder and WAV format, then start recording.", Target::Record, "Show Record", ChapterId::CaptureOutputs},
-    {"Stop and recover a take", "Stop recording before leaving the session. If a capture was interrupted, use Recover Incomplete Recordings to review and finalize the partial take."},
-    {"Export a RAW session", "Scroll down to the RAW NINJAM Session Exporter. Browse for or drop a .ninjam session folder, choose local or remote tracks, and set the output folder and WAV format before exporting.", Target::RawExport, "Show the RAW exporter", ChapterId::CaptureOutputs, 2},
+    {"Stop and recover a take", "After a crash or force quit, open Recover Incomplete Recordings in the Record panel. The list shows unfinished WAVs and missing remote stems that can be rebuilt from a saved session. Choose Finalize Take for one take or Recover All for the entire list."},
+    {"Review the recovery results", "Use Open Folder beside a recovered file to find it. Remote stems go back into the original stem folder in the take’s WAV format. If a clip was missing or unreadable, the results show the time and reason directly under the affected stem. Recovery keeps the saved RAW session."},
+    {"Export a RAW session", "Scroll down to the RAW NINJAM Session Exporter. Choose Open .ninjam folder… or drop a session folder into the exporter, choose local or remote tracks, and set the output folder and WAV format before exporting. If the export skips clips, Stem gaps.txt in the output folder lists the affected files, times, and reasons.", Target::RawExport, "Show the RAW exporter", ChapterId::CaptureOutputs, 2},
 };
 inline constexpr Step kWorkspace[] = {
     {"Arrange the rack", "Use Show / Hide Sections to choose which panels appear. The rail chevrons open or collapse individual panels. Drag the grip beside Local Sends or Remote Receive to change its width. Double-click it to fit the channels."},
@@ -77,8 +78,8 @@ inline constexpr Step kFaderColours[] = {
 };
 inline constexpr Step kCaptureOutputs[] = {
     {"Session mix WAV", "Save the session as a single WAV. Choose this when you want one file to listen back to or share.", Target::Record, "Show capture outputs"},
-    {"WAV stems", "Save separate WAV tracks that you can import into your DAW and mix independently. You can select stems and a session mix for the same take."},
-    {"Keep RAW session", "Keep the original NINJAM session files so you can export WAV stems later. In the RAW exporter, open the saved session folder and choose which local or remote tracks to export.", Target::RawExport, "Show the RAW exporter", ChapterId::Record, 2},
+    {"WAV stems", "Local stems write to WAV during the take. For a connected take, MrNinjam saves remote clips during recording and renders them into WAV stems when you stop. You can also select Session mix WAV for the same take."},
+    {"Keep RAW session", "WAV stems saves RAW clips during connected takes. Enable Keep RAW session to retain those clips after a successful export so you can export them again later.", Target::RawExport, "Show the RAW exporter", ChapterId::Record, 3},
 };
 
 inline constexpr std::array kChapters = {

@@ -99,6 +99,10 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.wav_stem_export_enabled = state.wav_stem_export_enabled;
   session.multitrack_capture_enabled = state.multitrack_capture_enabled;
   session.recordings_path = state.settings.recordings_path;
+  session.recovered_files = state.recovered_files;
+  session.recovery_gaps = state.recovery_gaps;
+  session.recovery_status = state.recovery_status;
+  session.recovery_running = state.recovery_running;
   for (const auto& capture : state.incomplete_session_captures) {
     session.incomplete_session_captures.push_back({
         .partial_file_path = capture.partial_file_path,
@@ -267,7 +271,8 @@ public:
   explicit VisageEditorShell(EditorShellConfig config)
       : config_(std::move(config)),
         editor_(mrninjam::ui::mixer::MakeMixerScenario(
-            "CLAP host embedding / live data", 0, 0, 0)) {
+            "CLAP host embedding / live data", 0, 0, 0), false, config_.rack_layout,
+                config_.on_rack_layout_changed) {
     editor_.onCloseRequested() += [] { return true; };
     editor_.setReaperKeyboardHint(config_.show_reaper_keyboard_hint);
     editor_.setUiCallbacks({
@@ -552,6 +557,8 @@ public:
   }
 
   ~VisageEditorShell() override { editor_.close(); }
+
+  void RestoreRackLayout(const std::string& layout) override { editor_.restoreRackLayout(layout); }
 
   void SetDelegate(ConnectionEditorDelegate* delegate) override { delegate_ = delegate; }
 

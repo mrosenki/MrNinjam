@@ -876,7 +876,11 @@ public:
   const std::string& rackOrderName() const { return title_; }
   const std::string& rackDragCaption() const { return rack_track_name_.empty() ? title_ : rack_track_name_; }
 
-  const visage::Frame& guideSettingsFrame() const { return settings_board_; }
+  visage::Bounds guideSettingsDrawer() const {
+    const auto tab = relativeBounds(&settings_tab_);
+    const float bottom = std::min(height(), relativeBounds(&settings_scroll_).bottom());
+    return {tab.x(), tab.y(), tab.width(), std::max(tab.height(), bottom - tab.y())};
+  }
   visage::Bounds guideSettingsInput() const { return settingsLayout().input; }
 
   void setSettingsViewportHeight(float height) {
@@ -5213,7 +5217,11 @@ public:
   }
 
   void toggleRackSettings() {
-    rack_settings_visible_ = !rackSettingsVisible();
+    setRackSettingsOpen(!rackSettingsVisible());
+  }
+
+  void setRackSettingsOpen(bool open) {
+    rack_settings_visible_ = open;
     for (const auto& row : rows_)
       row->setRackSettingsVisible(rack_settings_visible_);
     if (kNativeRack && rack_settings_visible_)
@@ -7667,7 +7675,7 @@ public:
   std::function<void(const RawExportUiOptions&)> onExportRaw;
 
   static constexpr float kInlineHeight = 524.0f;
-  visage::Bounds guideBrowseBounds() const { return {width() / 2 - 56, 72, 112, 27}; }
+  visage::Bounds guideBrowseBounds() const { return {width() / 2 - 72, 72, 144, 27}; }
 
   void configureInline() {
     inline_raw_ = true;
@@ -7680,7 +7688,9 @@ public:
 
   void showRecovery() {
     mode_ = Mode::Recovery;
-    page_ = 0;
+    recovery_scroll_y_ = 0.0f;
+    show_recovery_results_ = recovery_running_;
+    show_recovery_history_ = false;
     setVisible(true);
     setOnTop(true);
     redraw();
@@ -7696,6 +7706,23 @@ public:
 
   void setState(const SessionUiState& state) {
     captures_ = state.incomplete_session_captures;
+    if (recovery_status_ != state.recovery_status || recovery_running_ != state.recovery_running ||
+        recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps) {
+      if (!show_recovery_results_ || (recovery_running_ && !state.recovery_running))
+        recovery_scroll_y_ = 0.0f;
+      show_recovery_results_ = !state.recovery_status.empty();
+      show_recovery_history_ = false;
+      if (recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps)
+        groupRecoveryResults(state.recovered_files, state.recovery_gaps);
+      if (!state.recovery_running && !state.recovered_files.empty()) {
+        last_successful_results_ = recovery_results_;
+        last_successful_status_ = state.recovery_status;
+      }
+    }
+    recovered_files_ = state.recovered_files;
+    recovery_gaps_ = state.recovery_gaps;
+    recovery_running_ = state.recovery_running;
+    recovery_status_ = state.recovery_status;
     raw_ = state.raw_session_import;
     redraw();
   }
@@ -7717,34 +7744,36 @@ public:
       canvas.roundedRectangleBorder(35.5f, 18.5f, width() - 71, 91, 6, 1);
       DrawHeading(canvas, "RAW NINJAM SESSION", 11, kCyan, 26, 27, width() - 52, 18,
                   visage::Font::kCenter);
-      DrawText(canvas, "Drop a .ninjam session folder here or browse", 10, kTextMuted,
+      DrawText(canvas, "Drop a .ninjam folder here or open one", 10, kTextMuted,
                26, 48, width() - 52, 17, visage::Font::kCenter);
       const auto browse = guideBrowseBounds();
-      DrawButton(canvas, "Browse session…", browse.x(), browse.y(), browse.width(), browse.height());
+      DrawButton(canvas, "Open .ninjam folder…", browse.x(), browse.y(), browse.width(), browse.height());
       const auto raw = inlineRawLayout();
       drawRawImport(canvas, raw.x(), raw.y(), raw.width(), raw.height());
       return;
     }
     canvas.setColor(kOverlay);
     canvas.fill(0.0f, 0.0f, width(), height());
-    const float card_x = std::max(12.0f, width() * 0.06f);
-    const float card_y = std::max(12.0f, height() * 0.05f);
-    const float card_w = width() - card_x * 2.0f;
-    const float card_h = height() - card_y * 2.0f;
+    const auto card = overlayCardBounds();
+    const auto card_x = card.x();
+    const auto card_y = card.y();
+    const auto card_w = card.width();
+    const auto card_h = card.height();
     canvas.setColor(kPanel);
     canvas.roundedRectangle(card_x, card_y, card_w, card_h, 18.0f);
-    canvas.setColor(mode_ == Mode::Recovery ? kAmber : kCyan);
+    canvas.setColor(kNativeRack && mode_ == Mode::Recovery ? kBorder
+                                                            : mode_ == Mode::Recovery ? kAmber : kCyan);
     canvas.roundedRectangleBorder(card_x + 0.5f, card_y + 0.5f,
                                   card_w - 1.0f, card_h - 1.0f,
                                   18.0f, 1.5f);
-    DrawText(canvas,
-             mode_ == Mode::Recovery ? "INCOMPLETE RECORDINGS"
+    DrawHeading(canvas,
+             mode_ == Mode::Recovery ? (show_recovery_results_ ? "Recording recovery" : "Incomplete recordings")
                                      : "RAW NINJAM SESSION EXPORTER",
              17.0f, kText, card_x + 24.0f, card_y + 20.0f,
-             card_w - (mode_ == Mode::RawImport ? 200.0f : 100.0f), 26.0f);
+             card_w - (mode_ == Mode::RawImport ? 254.0f : 100.0f), 26.0f);
     if (mode_ == Mode::RawImport)
-      DrawButton(canvas, "BROWSE…", card_x + card_w - 174.0f,
-                 card_y + 16.0f, 84.0f, 30.0f);
+      DrawButton(canvas, "Open .ninjam folder…", card_x + card_w - 231.0f,
+                 card_y + 16.0f, 141.0f, 30.0f);
     DrawButton(canvas, "CLOSE", card_x + card_w - 82.0f, card_y + 16.0f,
                62.0f, 30.0f);
     if (mode_ == Mode::Recovery) {
@@ -7792,10 +7821,11 @@ public:
       }
       return;
     }
-    const float card_x = std::max(12.0f, width() * 0.06f);
-    const float card_y = std::max(12.0f, height() * 0.05f);
-    const float card_w = width() - card_x * 2.0f;
-    const float card_h = height() - card_y * 2.0f;
+    const auto card = overlayCardBounds();
+    const auto card_x = card.x();
+    const auto card_y = card.y();
+    const auto card_w = card.width();
+    const auto card_h = card.height();
     if (event.position.x >= card_x + card_w - 92.0f &&
         event.position.y >= card_y + 8.0f &&
         event.position.y <= card_y + 56.0f) {
@@ -7803,8 +7833,8 @@ public:
       return;
     }
     if (mode_ == Mode::RawImport &&
-        event.position.x >= card_x + card_w - 184.0f &&
-        event.position.x < card_x + card_w - 92.0f &&
+        event.position.x >= card_x + card_w - 231.0f &&
+        event.position.x < card_x + card_w - 90.0f &&
         event.position.y >= card_y + 8.0f &&
         event.position.y <= card_y + 56.0f) {
       browseRawSession();
@@ -7821,16 +7851,22 @@ public:
   }
 
   bool mouseWheel(const visage::MouseEvent& event) override {
-    if (inline_raw_ || mode_ != Mode::RawImport)
-      return false;
+    if (inline_raw_) return false;
+    const float wheel = event.precise_wheel_delta_y != 0.0f
+                            ? event.precise_wheel_delta_y : event.wheel_delta_y;
+    if (mode_ == Mode::Recovery) {
+      const auto list = recoveryListBounds(overlayCardBounds());
+      if (!list.contains(event.position)) return false;
+      recovery_scroll_y_ = std::clamp(recovery_scroll_y_ - wheel * 70.0f,
+                                      0.0f, recoveryMaxScroll(list));
+      redraw();
+      return true;
+    }
     const float card_y = std::max(12.0f, height() * 0.05f);
     const float card_h = height() - card_y * 2.0f;
     const float maximum = rawMaxScroll(card_h);
     if (maximum <= 0.0f)
       return false;
-    const float wheel = event.precise_wheel_delta_y != 0.0f
-                            ? event.precise_wheel_delta_y
-                            : event.wheel_delta_y;
     const float next =
         std::clamp(raw_scroll_y_ - wheel * 100.0f, 0.0f, maximum);
     if (next == raw_scroll_y_)
@@ -7838,6 +7874,15 @@ public:
     raw_scroll_y_ = next;
     redraw();
     return true;
+  }
+
+  void mouseDrag(const visage::MouseEvent& event) override {
+    if (recovery_scroll_dragging_)
+      scrollRecoveryTo(event.position.y, recoveryListBounds(overlayCardBounds()));
+  }
+
+  void mouseUp(const visage::MouseEvent&) override {
+    recovery_scroll_dragging_ = false;
   }
 
   bool receivesDragDropFiles() override {
@@ -7874,6 +7919,20 @@ public:
   }
 
 private:
+  visage::Bounds overlayCardBounds() const {
+    const float inset_x = std::max(12.0f, width() * 0.06f);
+    const float inset_y = std::max(12.0f, height() * 0.05f);
+    const float available_width = std::max(1.0f, width() - 2 * inset_x);
+    const float available_height = std::max(1.0f, height() - 2 * inset_y);
+    const bool native_recovery = kNativeRack && mode_ == Mode::Recovery;
+    const float card_width = native_recovery ? std::min(available_width, 680.0f) : available_width;
+    const float minimum_height = canViewLastRecovery() && captures_.empty() ? 174.0f : 140.0f;
+    const float ideal_height = std::clamp(140.0f + recoveryContentHeight(), minimum_height, 546.0f);
+    const float card_height = native_recovery ? std::min(available_height, ideal_height)
+                                              : available_height;
+    return {(width() - card_width) / 2, (height() - card_height) / 2, card_width, card_height};
+  }
+
   void browseRawSession() {
     if (!onBrowseRawSession || !onRawSessionSelected)
       return;
@@ -7897,8 +7956,77 @@ private:
     return text.str();
   }
 
-  int recoveryItemsPerPage(const float card_h) const {
-    return std::max(1, static_cast<int>((card_h - 128.0f) / 104.0f));
+  static constexpr float kCaptureRowHeight = 104.0f;
+  static constexpr float kGapRowHeight = 19.0f;
+  struct RecoveryResult {
+    std::string path;
+    std::vector<std::string> gaps;
+    bool recovered = false;
+    float height() const { return 60.0f + kGapRowHeight * static_cast<float>(gaps.size()); }
+  };
+
+  void groupRecoveryResults(const std::vector<std::string>& files,
+                            const std::vector<mrninjam::core::StemGap>& gaps) {
+    recovery_results_.clear();
+    std::unordered_map<std::string, std::size_t> by_path;
+    for (const auto& path : files) {
+      if (by_path.emplace(path, recovery_results_.size()).second)
+        recovery_results_.push_back({path, {}, true});
+    }
+    for (const auto& gap : gaps) {
+      const auto [entry, inserted] = by_path.emplace(gap.output_path, recovery_results_.size());
+      if (inserted) recovery_results_.push_back({gap.output_path, {}, false});
+      recovery_results_[entry->second].gaps.push_back(mrninjam::core::DescribeStemGap(gap));
+    }
+  }
+
+  float recoveryContentHeight() const {
+    if (!show_recovery_results_) return kCaptureRowHeight * static_cast<float>(captures_.size());
+    float height = 0;
+    for (const auto& result : visibleRecoveryResults()) height += result.height();
+    return height;
+  }
+
+  static visage::Bounds recoveryFolderButton(float right, float row_y) {
+    return {right - 140.0f, row_y + 10.0f, 100.0f, 28.0f};
+  }
+
+  static visage::Bounds recoveryListBounds(const visage::Bounds& card) {
+    return {card.x() + 20.0f, card.y() + 82.0f,
+            std::max(1.0f, card.width() - 36.0f), std::max(0.0f, card.height() - 138.0f)};
+  }
+
+  float recoveryMaxScroll(const visage::Bounds& list) const {
+    return std::max(0.0f, recoveryContentHeight() - list.height());
+  }
+
+  float recoveryThumbHeight(const visage::Bounds& list) const {
+    return std::min(list.height(), std::max(20.0f, list.height() * list.height() /
+                                                        recoveryContentHeight()));
+  }
+
+  void scrollRecoveryTo(float y, const visage::Bounds& list) {
+    const float travel = list.height() - recoveryThumbHeight(list);
+    if (travel <= 0.0f) return;
+    recovery_scroll_y_ = std::clamp((y - list.y() - recovery_scroll_grab_) / travel,
+                                    0.0f, 1.0f) * recoveryMaxScroll(list);
+    redraw();
+  }
+
+  const std::vector<RecoveryResult>& visibleRecoveryResults() const {
+    return show_recovery_history_ ? last_successful_results_ : recovery_results_;
+  }
+
+  bool canViewLastRecovery() const {
+    return !show_recovery_results_ && !recovery_running_ && !last_successful_results_.empty();
+  }
+
+  static visage::Bounds recoveryHistoryButton(const visage::Bounds& card) {
+    return {card.x() + 24.0f, card.bottom() - 44.0f, 142.0f, 30.0f};
+  }
+
+  static visage::Bounds recoveryFooterButton(const visage::Bounds& card) {
+    return {card.right() - 142.0f, card.bottom() - 44.0f, 122.0f, 30.0f};
   }
 
   float rawMaxScroll(const float card_h) const {
@@ -7932,51 +8060,115 @@ private:
 
   void drawRecovery(visage::Canvas& canvas, float x, float y,
                     float w, float h) {
-    DrawText(canvas,
-             "Review is read-only. Repair only starts when you press FINALIZE.",
-             10.0f, kTextMuted, x + 24.0f, y + 54.0f, w - 48.0f, 20.0f);
-    if (captures_.empty()) {
-      DrawText(canvas, "No incomplete .wav.partial recordings were found.",
-               12.0f, kTextMuted, x + 24.0f, y + 100.0f,
-               w - 48.0f, 24.0f);
+    const visage::Bounds card{x, y, w, h};
+    if (!show_recovery_results_ && captures_.empty()) {
+      DrawText(canvas, "Nothing to recover in the recording folder.",
+               12.0f, kText, x + 24.0f, y + 62.0f, w - 48.0f, 24.0f);
+      DrawText(canvas, "Recovery checks for unfinished WAVs and remote stems it can rebuild.",
+               10.0f, kTextMuted, x + 24.0f, y + 94.0f, w - 48.0f, 20.0f);
+      if (canViewLastRecovery()) {
+        const auto history = recoveryHistoryButton(card);
+        DrawButton(canvas, "View last recovery", history.x(), history.y(),
+                   history.width(), history.height());
+      }
       return;
     }
-    const int per_page = recoveryItemsPerPage(h);
-    const int max_page =
-        std::max(0, (static_cast<int>(captures_.size()) - 1) / per_page);
-    page_ = std::clamp(page_, 0, max_page);
-    const int first = page_ * per_page;
-    const int last =
-        std::min(static_cast<int>(captures_.size()), first + per_page);
-    for (int index = first; index < last; ++index) {
-      const auto& item = captures_[static_cast<std::size_t>(index)];
-      const float row_y = y + 82.0f + (index - first) * 104.0f;
+    const auto& result_status = show_recovery_history_ ? last_successful_status_ : recovery_status_;
+    DrawText(canvas, show_recovery_results_ ? result_status :
+                 "Finalize one take or recover all available files.",
+             10.0f, kTextMuted, x + 24.0f, y + 54.0f, w - 48.0f, 20.0f);
+
+    const auto list = recoveryListBounds(card);
+    const auto maximum = recoveryMaxScroll(list);
+    recovery_scroll_y_ = std::clamp(recovery_scroll_y_, 0.0f, maximum);
+    canvas.saveState();
+    canvas.trimClampBounds(list.x(), list.y(), list.width(), list.height());
+    if (show_recovery_results_) {
+      float row_y = list.y() - recovery_scroll_y_;
+      for (const auto& result : visibleRecoveryResults()) {
+        if (row_y >= list.bottom()) break;
+        if (row_y + result.height() > list.y())
+          drawRecoveryResult(canvas, result, list, x, w, row_y);
+        row_y += result.height();
+      }
+    }
+    const auto capture_count = show_recovery_results_ ? 0 : captures_.size();
+    for (std::size_t index = static_cast<std::size_t>(recovery_scroll_y_ / kCaptureRowHeight);
+         index < capture_count; ++index) {
+      const float row_y = list.y() + static_cast<float>(index) * kCaptureRowHeight - recovery_scroll_y_;
+      if (row_y >= list.bottom()) break;
       canvas.setColor(kPanelRaised);
-      canvas.roundedRectangle(x + 20.0f, row_y, w - 40.0f, 94.0f, 10.0f);
+      canvas.roundedRectangle(x + 20.0f, row_y, w - 49.0f, kCaptureRowHeight - 10.0f, 10.0f);
+      const auto& item = captures_[index];
       DrawText(canvas, item.file_name, 12.0f, kText,
                x + 34.0f, row_y + 10.0f, w - 250.0f, 20.0f);
       const std::string details =
-          DurationText(item.duration_seconds) + "  •  " +
+          (item.channel_count ? DurationText(item.duration_seconds) + "  •  " : "") +
           std::to_string(item.sample_rate) + " Hz  •  " +
-          std::to_string(item.channel_count) + " ch  •  " +
+          (item.channel_count ? std::to_string(item.channel_count) + " ch  •  " : "") +
           std::to_string(item.bits_per_sample) + "-bit";
       DrawText(canvas, details, 10.0f, kTextMuted,
                x + 34.0f, row_y + 34.0f, w - 250.0f, 18.0f);
       DrawText(canvas, item.validation_message, 9.0f,
                item.recoverable ? kGreen : kRed,
                x + 34.0f, row_y + 56.0f, w - 250.0f, 18.0f);
-      DrawButton(canvas, "SHOW", x + w - 206.0f, row_y + 18.0f,
-                 72.0f, 30.0f);
-      DrawButton(canvas, "FINALIZE", x + w - 126.0f, row_y + 18.0f,
-                 92.0f, 30.0f, item.recoverable, kAmber);
+      if (item.recoverable) {
+        DrawButton(canvas, "SHOW", x + w - 215.0f, row_y + 18.0f, 72.0f, 30.0f);
+        DrawButton(canvas, "FINALIZE TAKE", x + w - 135.0f, row_y + 18.0f,
+                   92.0f, 30.0f, true, kAmber);
+      }
     }
-    if (max_page > 0) {
-      DrawButton(canvas, "PREV", x + 24.0f, y + h - 42.0f, 72.0f, 28.0f);
-      DrawText(canvas,
-               std::to_string(page_ + 1) + " / " + std::to_string(max_page + 1),
-               10.0f, kTextMuted, x + 104.0f, y + h - 38.0f,
-               80.0f, 20.0f);
-      DrawButton(canvas, "NEXT", x + 184.0f, y + h - 42.0f, 72.0f, 28.0f);
+    canvas.restoreState();
+
+    if (maximum > 0.0f) {
+      const float thumb = recoveryThumbHeight(list);
+      canvas.setColor(kTrack);
+      canvas.roundedRectangle(list.right() - 8.0f, list.y(), 6.0f, list.height(), 3.0f);
+      canvas.setColor(kTextMuted);
+      canvas.roundedRectangle(list.right() - 8.0f,
+                              list.y() + recovery_scroll_y_ / maximum * (list.height() - thumb),
+                              6.0f, thumb, 3.0f);
+    }
+
+    const auto button = recoveryFooterButton(card);
+    if (show_recovery_results_ && !recovery_running_)
+      DrawButton(canvas, captures_.empty() ? "Back to scan" : "Review remaining",
+                 button.x(), button.y(), button.width(), button.height());
+    if (canViewLastRecovery()) {
+      const auto history = recoveryHistoryButton(card);
+      DrawButton(canvas, "View last recovery", history.x(), history.y(),
+                 history.width(), history.height());
+    }
+    if (!show_recovery_results_ && std::any_of(captures_.begin(), captures_.end(),
+                                                [](const auto& item) { return item.recoverable; }))
+      DrawButton(canvas, "RECOVER ALL", button.x(), button.y(), button.width(), button.height(),
+                 true, kAmber);
+  }
+
+  void drawRecoveryResult(visage::Canvas& canvas, const RecoveryResult& result,
+                          const visage::Bounds& list, float x, float w, float y) {
+    canvas.setColor(kPanelRaised);
+    canvas.roundedRectangle(x + 20.0f, y, w - 49.0f, result.height() - 10.0f, 10.0f);
+    const std::filesystem::path file(result.path);
+    DrawText(canvas, file.filename().string(), 11.0f, kText,
+             x + 34.0f, y + 6.0f, w - 190.0f, 20.0f);
+    DrawText(canvas, result.recovered ? file.parent_path().string() : "WAV could not be created.",
+             9.0f, kTextMuted, x + 34.0f, y + 25.0f, w - 190.0f, 16.0f);
+    if (result.recovered) {
+      const auto button = recoveryFolderButton(x + w, y);
+      DrawButton(canvas, "OPEN FOLDER", button.x(), button.y(), button.width(), button.height());
+    }
+    if (result.gaps.empty()) return;
+    const float first_y = y + 48.0f;
+    canvas.setColor(kAmber);
+    canvas.roundedRectangle(x + 36.0f, first_y, 2.0f,
+                            kGapRowHeight * static_cast<float>(result.gaps.size()) - 4.0f, 1.0f);
+    for (std::size_t i = 0; i < result.gaps.size(); ++i) {
+      const float gap_y = first_y + static_cast<float>(i) * kGapRowHeight;
+      if (gap_y >= list.bottom()) break;
+      if (gap_y + kGapRowHeight > list.y())
+        DrawText(canvas, result.gaps[i], 10.0f, kAmber,
+                 x + 46.0f, gap_y, w - 90.0f, 16.0f);
     }
   }
 
@@ -8053,7 +8245,7 @@ private:
                  kTextMuted, left, y + 452.0f, content_w, 20.0f);
     } else if (raw_.succeeded) {
       DrawText(canvas,
-               raw_.partial ? "Export finished with skipped clips; RAW source kept."
+               raw_.partial ? "Export finished with gaps. See Stem gaps.txt in the export folder."
                             : "Export finished successfully.",
                11.0f, raw_.partial ? kAmber : kGreen,
                left, y + 404.0f, content_w, 24.0f);
@@ -8080,36 +8272,62 @@ private:
 
   void handleRecoveryClick(float px, float py, float x, float y,
                            float w, float h) {
-    const int per_page = recoveryItemsPerPage(h);
-    const int first = page_ * per_page;
-    const int last =
-        std::min(static_cast<int>(captures_.size()), first + per_page);
-    for (int index = first; index < last; ++index) {
-      const float row_y = y + 82.0f + (index - first) * 104.0f;
-      if (py < row_y + 12.0f || py > row_y + 58.0f)
-        continue;
-      const auto& item = captures_[static_cast<std::size_t>(index)];
-      if (px >= x + w - 214.0f && px < x + w - 126.0f) {
-        if (onRevealFile)
-          onRevealFile(item.partial_file_path);
-        return;
-      }
-      if (px >= x + w - 126.0f && px < x + w - 24.0f &&
-          item.recoverable) {
-        if (onFinalizeRecovery)
-          onFinalizeRecovery(item.partial_file_path);
-        return;
-      }
-    }
-    const int max_page =
-        std::max(0, (static_cast<int>(captures_.size()) - 1) / per_page);
-    if (py >= y + h - 50.0f && py <= y + h - 8.0f) {
-      if (px >= x + 16.0f && px <= x + 104.0f)
-        page_ = std::max(0, page_ - 1);
-      else if (px >= x + 176.0f && px <= x + 266.0f)
-        page_ = std::min(max_page, page_ + 1);
+    const visage::Bounds card{x, y, w, h};
+    const visage::Point point{px, py};
+    if (canViewLastRecovery() && recoveryHistoryButton(card).contains(point)) {
+      show_recovery_results_ = true;
+      show_recovery_history_ = true;
+      recovery_scroll_y_ = 0.0f;
       redraw();
+      return;
     }
+    if (recoveryFooterButton(card).contains(point)) {
+      if (show_recovery_results_ && !recovery_running_) {
+        show_recovery_results_ = false;
+        show_recovery_history_ = false;
+        recovery_scroll_y_ = 0.0f;
+        redraw();
+      } else if (!show_recovery_results_ && onFinalizeRecovery &&
+                 std::any_of(captures_.begin(), captures_.end(),
+                             [](const auto& item) { return item.recoverable; })) {
+        onFinalizeRecovery({});
+      }
+      return;
+    }
+    const auto list = recoveryListBounds(card);
+    if (!list.contains(point)) return;
+    const auto maximum = recoveryMaxScroll(list);
+    if (maximum > 0.0f && px >= list.right() - 12.0f) {
+      const float thumb = recoveryThumbHeight(list);
+      const float thumb_y = list.y() + recovery_scroll_y_ / maximum * (list.height() - thumb);
+      recovery_scroll_grab_ = py >= thumb_y && py <= thumb_y + thumb
+          ? py - thumb_y : thumb / 2.0f;
+      recovery_scroll_dragging_ = true;
+      scrollRecoveryTo(py, list);
+      return;
+    }
+    if (show_recovery_results_) {
+      if (!onRevealFile) return;
+      float row_y = list.y() - recovery_scroll_y_;
+      for (const auto& result : visibleRecoveryResults()) {
+        if (row_y > py) break;
+        if (result.recovered && recoveryFolderButton(x + w, row_y).contains(point)) {
+          onRevealFile(result.path);
+          return;
+        }
+        row_y += result.height();
+      }
+      return;
+    }
+    const float offset = py - list.y() + recovery_scroll_y_;
+    const auto index = static_cast<std::size_t>(offset / kCaptureRowHeight);
+    const float row_y = list.y() + static_cast<float>(index) * kCaptureRowHeight - recovery_scroll_y_;
+    if (index >= captures_.size() || !captures_[index].recoverable) return;
+    const auto& item = captures_[index];
+    if (onRevealFile && visage::Bounds{x + w - 215.0f, row_y + 18.0f, 72.0f, 30.0f}.contains(point))
+      onRevealFile(item.proposed_final_file_path);
+    if (onFinalizeRecovery && visage::Bounds{x + w - 135.0f, row_y + 18.0f, 92.0f, 30.0f}.contains(point))
+      onFinalizeRecovery(item.partial_file_path);
   }
 
   visage::Bounds rawFormatBounds(float left, float y, float width) const {
@@ -8171,7 +8389,18 @@ private:
   std::vector<IncompleteCaptureUiState> captures_;
   RawSessionImportUiState raw_;
   RawExportUiOptions raw_options_;
-  int page_ = 0;
+  std::vector<std::string> recovered_files_;
+  std::vector<mrninjam::core::StemGap> recovery_gaps_;
+  std::vector<RecoveryResult> recovery_results_;
+  std::vector<RecoveryResult> last_successful_results_;
+  std::string last_successful_status_;
+  bool show_recovery_history_ = false;
+  std::string recovery_status_;
+  float recovery_scroll_y_ = 0.0f;
+  float recovery_scroll_grab_ = 0.0f;
+  bool recovery_scroll_dragging_ = false;
+  bool recovery_running_ = false;
+  bool show_recovery_results_ = false;
   float raw_scroll_y_ = 0.0f;
   bool raw_drag_active_ = false;
   bool inline_raw_ = false;
@@ -9444,7 +9673,8 @@ private:
 
 class MixerEditor::Content : public visage::Frame, public visage::EventTimer {
 public:
-  Content(MixerScenario scenario, bool persist_layout_preferences)
+  Content(MixerScenario scenario, bool persist_layout_preferences,
+          std::string rack_layout, std::function<void(std::string)> on_layout_changed)
       : Frame("mixer-content"), input_panel_("SEND"),
         remote_panel_("RECEIVE"),
         session_tab_("session-tab", PanelTab::Side::Left, kCyan),
@@ -9452,6 +9682,8 @@ public:
         first_row_divider_("input-remote-divider"),
         second_row_divider_("remote-chat-divider") {
     persist_layout_preferences_ = persist_layout_preferences;
+    on_layout_changed_ = std::move(on_layout_changed);
+    if (on_layout_changed_) layout_preferences_ = readHostLayout(rack_layout);
     if (persist_layout_preferences_) {
       layout_preferences_path_ = DefaultLayoutPreferencesPath();
       if (kNativeRack && !layout_preferences_path_.empty())
@@ -9461,7 +9693,7 @@ public:
           : LoadLayoutPreferences(layout_preferences_path_);
     }
 
-    if (kNativeRack && persist_layout_preferences_) {
+    if (kNativeRack && (persist_layout_preferences_ || on_layout_changed_)) {
       for (std::size_t i = 0; i < rack_visible_.size(); ++i)
         rack_visible_[i] = !(layout_preferences_.hidden_rack_sections & (1 << i));
       tutorial_visible_ = !(layout_preferences_.hidden_rack_sections & (1 << 6));
@@ -9667,14 +9899,12 @@ public:
           [this](int index) {
             if (!chat_vote_.toggle(static_cast<std::size_t>(index))) return;
             layout_preferences_.chat_views = chat_vote_.viewMask();
-            if (persist_layout_preferences_)
-              SaveLayoutPreferences(layout_preferences_path_, layout_preferences_);
+            saveNativeLayout();
           });
       chat_vote_.setLayout(layout_preferences_.chat_views, layout_preferences_.beat_chat_split);
       chat_vote_.onSplitChanged = [this](float split) {
         layout_preferences_.beat_chat_split = split;
-        if (persist_layout_preferences_)
-          SaveLayoutPreferences(layout_preferences_path_, layout_preferences_);
+        saveNativeLayout();
       };
       attachAnimatedRackSection(masters_section_, monitor_masters_, layout_preferences_.masters_collapsed);
       static constexpr std::array<std::string_view, 2> monitor_help{
@@ -10048,6 +10278,8 @@ public:
     updateSessionUiState(session_ui_state_);
     if (kNativeRack) {
       setWorkspaceZoom(zoom_percent_);
+      if (tutorial_visible_ && tutorial_open_ && layout_preferences_.tutorial_pin)
+        setTutorialPin(layout_preferences_.tutorial_pin);
       if (layout_preferences_.rack_compact) toggleRackCompact();
     }
   }
@@ -10878,8 +11110,7 @@ public:
       case Target::Masters: return frame(monitor_masters_.local);
       case Target::SendSettings:
         if (const auto* row = firstGuideChannel(input_panel_)) {
-          const auto& settings = row->guideSettingsFrame();
-          return {&settings, row->guideSettingsInput()};
+          return {row, row->guideSettingsDrawer()};
         }
         return frame(input_panel_.guideAddSend());
       case Target::Receive:
@@ -11215,8 +11446,48 @@ public:
     panel_rack_.setContentWidth(std::max(0.0f, x - 8.0f));
   }
 
+public:
+  void restoreRackLayout(const std::string& layout) {
+    if (!kNativeRack || !on_layout_changed_) return;
+    layout_preferences_ = readHostLayout(layout);
+    panel_animations_.clear();
+    section_to_reveal_ = nullptr;
+    for (std::size_t i = 0; i < rack_visible_.size(); ++i)
+      rack_visible_[i] = !(layout_preferences_.hidden_rack_sections & (1 << i));
+    tutorial_visible_ = !(layout_preferences_.hidden_rack_sections & (1 << 6));
+    tutorial_open_ = layout_preferences_.tutorial_open;
+    const int pin = tutorial_visible_ && tutorial_open_ ? layout_preferences_.tutorial_pin : 0;
+    if (tutorial_pin_ != pin) {
+      const auto saved_order = layout_preferences_.rack_order;
+      setTutorialPin(pin);
+      layout_preferences_.rack_order = saved_order;
+    }
+    tutorial_side_ = layout_preferences_.tutorial_side;
+    sends_width_ = static_cast<float>(layout_preferences_.sends_width);
+    receive_width_ = static_cast<float>(layout_preferences_.receive_width);
+    tutorial_width_ = static_cast<float>(layout_preferences_.tutorial_width);
+    input_panel_.setLocalRackOrder(layout_preferences_.local_send_order);
+    remote_panel_.setRemoteRackOrder(layout_preferences_.remote_participant_order,
+                                    layout_preferences_.remote_track_order);
+    chat_vote_.setLayout(layout_preferences_.chat_views, layout_preferences_.beat_chat_split);
+    monitor_masters_.setLayout(layout_preferences_.monitor_views, layout_preferences_.monitor_split);
+    server_browser_.setSplit(layout_preferences_.server_split);
+    input_panel_.setRackSettingsOpen(layout_preferences_.send_settings_open);
+    remote_panel_.setRackSettingsOpen(layout_preferences_.receive_settings_open);
+    sends_section_.setSettingsActive(input_panel_.rackSettingsVisible());
+    receive_section_.setSettingsActive(remote_panel_.rackSettingsVisible());
+    if (rack_compact_ != layout_preferences_.rack_compact) toggleRackCompact();
+    setWorkspaceZoom(layout_preferences_.rack_zoom_percent);
+  }
+
+  static LayoutPreferences readHostLayout(const std::string& layout) {
+    if (layout.empty()) return LoadNativeRackLayoutPreferences({});
+    std::istringstream input(layout);
+    return ReadLayoutPreferences(input);
+  }
+
   void saveNativeLayout() {
-    if (!persist_layout_preferences_) return;
+    if (!persist_layout_preferences_ && !on_layout_changed_) return;
     auto& prefs = layout_preferences_;
     prefs.hidden_rack_sections = 0;
     for (std::size_t i = 0; i < prefs.rack_order.size(); ++i)
@@ -11226,6 +11497,7 @@ public:
     prefs.receive_width = static_cast<int>(std::lround(receive_width_));
     prefs.tutorial_width = static_cast<int>(std::lround(tutorial_width_));
     prefs.tutorial_side = tutorial_side_;
+    prefs.tutorial_pin = tutorial_pin_;
     prefs.tutorial_open = tutorial_open_;
     prefs.rack_compact = rack_compact_;
     prefs.send_settings_open = input_panel_.rackSettingsVisible();
@@ -11233,7 +11505,12 @@ public:
     prefs.local_send_order = input_panel_.localRackOrder();
     prefs.remote_participant_order = remote_panel_.participantRackOrder();
     prefs.remote_track_order = remote_panel_.remoteTrackRackOrder();
-    SaveLayoutPreferences(layout_preferences_path_, prefs);
+    if (on_layout_changed_) {
+      std::ostringstream output;
+      if (WriteLayoutPreferences(output, prefs)) on_layout_changed_(output.str());
+    } else {
+      SaveLayoutPreferences(layout_preferences_path_, prefs);
+    }
   }
 
   void layoutServerLicence() {
@@ -12186,6 +12463,7 @@ private:
   RowDivider second_row_divider_;
   LayoutPreferences layout_preferences_;
   std::filesystem::path layout_preferences_path_;
+  std::function<void(std::string)> on_layout_changed_;
   bool persist_layout_preferences_ = false;
   CompactFocus compact_focus_ = CompactFocus::None;
   bool last_compact_mode_ = true;
@@ -12234,10 +12512,10 @@ MixerScenario MakeMixerScenario(std::string name, int local_input_count,
   return scenario;
 }
 
-MixerEditor::MixerEditor(MixerScenario scenario,
-                                           bool persist_layout_preferences)
-    : content_(std::make_unique<Content>(std::move(scenario),
-                                         persist_layout_preferences)) {
+MixerEditor::MixerEditor(MixerScenario scenario, bool persist_layout_preferences,
+                         std::string rack_layout, std::function<void(std::string)> on_layout_changed)
+    : content_(std::make_unique<Content>(std::move(scenario), persist_layout_preferences,
+                                         std::move(rack_layout), std::move(on_layout_changed))) {
   setTitle("MrNinjam");
   setFlexLayout(true);
   addChild(content_.get());
@@ -12247,6 +12525,10 @@ MixerEditor::MixerEditor(MixerScenario scenario,
 }
 
 MixerEditor::~MixerEditor() = default;
+
+void MixerEditor::restoreRackLayout(const std::string& layout) {
+  content_->restoreRackLayout(layout);
+}
 
 std::vector<std::string> MixerEditor::validateLayout() const {
   return content_->validateLayout();

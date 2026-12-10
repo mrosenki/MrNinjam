@@ -129,11 +129,12 @@ LayoutPreferences LoadNativeRackLayoutPreferences(const std::filesystem::path& p
 }
 
 LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
-  LayoutPreferences preferences;
-  if (path.empty())
-    return preferences;
-
   std::ifstream input(path);
+  return ReadLayoutPreferences(input);
+}
+
+LayoutPreferences ReadLayoutPreferences(std::istream& input) {
+  LayoutPreferences preferences;
   std::string line;
   while (std::getline(input, line)) {
     const auto separator = line.find('=');
@@ -196,6 +197,8 @@ LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path) {
       preferences.tutorial_width = ParseInteger(value, 390, 240, 810);
     else if (key == "tutorial_side")
       preferences.tutorial_side = value == "1" ? 1 : -1;
+    else if (key == "tutorial_pin")
+      preferences.tutorial_pin = ParseInteger(value, 0, -1, 1);
     else if (key == "rack_compact")
       preferences.rack_compact = ParseBoolean(value, false);
     else if (key == "tutorial_open")
@@ -224,8 +227,11 @@ bool SaveLayoutPreferences(const std::filesystem::path& path,
     return false;
 
   std::ofstream output(path, std::ios::trunc);
-  if (!output)
-    return false;
+  return WriteLayoutPreferences(output, preferences);
+}
+
+bool WriteLayoutPreferences(std::ostream& output, const LayoutPreferences& preferences) {
+  if (!output) return false;
   output << "show_session_panel=" << (preferences.show_session_panel ? 1 : 0) << '\n';
   output << "show_recording_panel=" << (preferences.show_recording_panel ? 1 : 0) << '\n';
   output << "input_collapsed=" << (preferences.input_collapsed ? 1 : 0) << '\n';
@@ -261,6 +267,7 @@ bool SaveLayoutPreferences(const std::filesystem::path& path,
          << "receive_width=" << preferences.receive_width << '\n'
          << "tutorial_width=" << preferences.tutorial_width << '\n'
          << "tutorial_side=" << preferences.tutorial_side << '\n'
+         << "tutorial_pin=" << preferences.tutorial_pin << '\n'
          << "rack_compact=" << preferences.rack_compact << '\n'
          << "tutorial_open=" << preferences.tutorial_open << '\n'
          << "send_settings_open=" << preferences.send_settings_open << '\n'

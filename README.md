@@ -6,7 +6,7 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The local native UI preview is version `0.3.57` and uses the
+The local native UI preview is version `0.3.65` and uses the
 `MRNINJAM_EXPERIMENTAL_NATIVE_RACK` CMake option. It is a development-stage
 source-code preview, not a production-ready release. The GPL-licensed source is
 available for inspection, building, testing, and contribution, but the project
@@ -28,7 +28,7 @@ distribution gates are maintained separately in the
   routing, metering, and clip indication.
 - A full monitor mix plus isolated session-return outputs for DAW routing.
 - Session-mix and native NINJAM multitrack capture, interrupted-recording
-  recovery, RAW session import, and WAV stem export.
+  [recovery](docs/RECORDING_RELIABILITY.md#recover-an-interrupted-take), RAW session import, and WAV stem export.
 - A Visage editor shared by the CLAP implementation and VST3 wrapper.
 - Versioned per-instance DAW project state, including connection identity and
   recording location; passwords remain outside project state.

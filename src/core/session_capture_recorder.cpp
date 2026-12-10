@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -792,19 +793,28 @@ std::vector<IncompleteSessionCaptureInfo> ScanIncompleteSessionCaptures(
   if (!fs::is_directory(directory_path, error)) {
     return results;
   }
-  for (fs::directory_iterator iterator(directory_path, error), end;
-       !error && iterator != end;
-       iterator.increment(error)) {
-    const fs::directory_entry& entry = *iterator;
-    if (!entry.is_regular_file(error)) {
-      error.clear();
-      continue;
+  const auto inspect_partial = [&](const fs::directory_entry& entry) {
+    std::error_code entry_error;
+    if (entry.path().filename().string().ends_with(".wav.partial") &&
+        fs::is_regular_file(entry.symlink_status(entry_error))) {
+      results.push_back(InspectIncompleteSessionCapture(entry.path()));
     }
-    const fs::path path = entry.path();
-    const std::string file_name = path.filename().string();
-    if (file_name.size() >= 12 &&
-        file_name.compare(file_name.size() - 12, 12, ".wav.partial") == 0) {
-      results.push_back(InspectIncompleteSessionCapture(path));
+  };
+  for (fs::directory_iterator iterator(directory_path, error), end;
+       !error && iterator != end; iterator.increment(error)) {
+    const auto& entry = *iterator;
+    const std::string name = entry.path().filename().string();
+    std::error_code stem_error;
+    // Stem takes are stored one level below the recording folder. Leave RAW
+    // session directories and unrelated subfolders outside the recovery scan.
+    if (name.starts_with("wav-stems-") &&
+        fs::is_directory(entry.symlink_status(stem_error))) {
+      for (fs::directory_iterator stem(entry.path(), stem_error);
+           !stem_error && stem != end; stem.increment(stem_error)) {
+        inspect_partial(*stem);
+      }
+    } else {
+      inspect_partial(entry);
     }
   }
   std::sort(results.begin(), results.end(),
@@ -813,6 +823,184 @@ std::vector<IncompleteSessionCaptureInfo> ScanIncompleteSessionCaptures(
               return left.modified_time_unix_seconds > right.modified_time_unix_seconds;
             });
   return results;
+}
+
+void SaveStemRecoveryInfo(const std::string& raw_directory,
+                          const std::string& stem_directory,
+                          const std::string& mix_partial,
+                          int sample_rate, int bits, int local_count) {
+  namespace fs = std::filesystem;
+  const fs::path folder(raw_directory);
+  const auto destination = folder / "stem-recovery.txt";
+  const auto temporary = folder / "stem-recovery.tmp";
+  std::error_code error;
+  if (fs::exists(destination, error)) return;
+  std::ofstream output(temporary);
+  output << fs::path(stem_directory).filename().string() << '\n'
+         << fs::path(mix_partial).filename().string() << '\n'
+         << sample_rate << ' ' << bits << ' ' << local_count << '\n';
+  output.close();
+  if (output) fs::rename(temporary, destination, error);
+}
+
+std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory) {
+  namespace fs = std::filesystem;
+  auto partials = ScanIncompleteSessionCaptures(directory);
+  std::vector<InterruptedTake> takes;
+  const fs::path root(directory);
+  std::error_code error;
+  std::vector<fs::path> raw_folders;
+  std::vector<fs::path> stem_folders;
+  for (fs::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+    std::error_code entry_error;
+    if (!fs::is_directory(it->symlink_status(entry_error))) continue;
+    const auto name = it->path().filename().string();
+    if (name.starts_with("multitrack-") && name.ends_with(".ninjam"))
+      raw_folders.push_back(it->path());
+    if (name.starts_with("wav-stems-")) stem_folders.push_back(it->path());
+  }
+  std::sort(raw_folders.rbegin(), raw_folders.rend());
+  for (const auto& raw : raw_folders) {
+    const auto raw_name = raw.filename().string();
+    constexpr std::size_t timestamp_length = 15;
+    if (raw_name.size() < 11 + timestamp_length + 8) continue;
+    const auto timestamp = raw_name.substr(11, timestamp_length);
+    const auto expected = "wav-stems-" + timestamp + "-local";
+    fs::path stems;
+    std::string mix;
+    int rate = 0;
+    int bits = 0;
+    int local_count = 0;
+    std::ifstream manifest(raw / "stem-recovery.txt");
+    if (manifest) {
+      std::string folder;
+      std::getline(manifest, folder);
+      std::getline(manifest, mix);
+      if (!(manifest >> rate >> bits >> local_count) ||
+          !folder.starts_with("wav-stems-") || fs::path(folder) != fs::path(folder).filename() ||
+          rate <= 0 || rate > 768000 || (bits != 16 && bits != 24 && bits != 32) ||
+          local_count < 0 || local_count > 1024) continue;
+      const auto found = std::find(stem_folders.begin(), stem_folders.end(), root / folder);
+      if (found == stem_folders.end()) continue;
+      stems = *found;
+    } else {
+      // Legacy takes have no explicit mapping. Only pair an unambiguous take
+      // recorded in the same second. A finished WAV is also a format reference.
+      if (std::count_if(raw_folders.begin(), raw_folders.end(), [&](const auto& other) {
+            return other.filename().string().starts_with("multitrack-" + timestamp + "-");
+          }) != 1 ||
+          std::count_if(stem_folders.begin(), stem_folders.end(), [&](const auto& other) {
+            const auto name = other.filename().string();
+            return name == expected || name.starts_with(expected + "-");
+          }) != 1) continue;
+      stems = root / expected;
+      if (std::find(stem_folders.begin(), stem_folders.end(), stems) == stem_folders.end())
+        continue;
+      const auto mix_path = root / ("session-capture-" +
+          raw_name.substr(11, raw_name.size() - 11 - 7) + ".wav.partial");
+      mix = mix_path.filename().string();
+      std::error_code scan_error;
+      for (fs::directory_iterator it(stems, scan_error), end; !scan_error && it != end;
+           it.increment(scan_error)) {
+        const auto name = it->path().filename().string();
+        if ((name.ends_with(".wav") || name.ends_with(".wav.partial")) &&
+            name.size() > 9 && name.substr(2, 7) == "-local-" &&
+            std::isdigit(static_cast<unsigned char>(name[0])) &&
+            std::isdigit(static_cast<unsigned char>(name[1]))) {
+          std::error_code entry_error;
+          if (!fs::is_regular_file(it->symlink_status(entry_error))) continue;
+          const auto format = InspectIncompleteSessionCapture(it->path());
+          if (!format.recoverable) continue;
+          if (rate && (rate != static_cast<int>(format.sample_rate) || bits != format.bits_per_sample)) {
+            rate = 0;
+            break;
+          }
+          rate = static_cast<int>(format.sample_rate);
+          bits = format.bits_per_sample;
+          local_count = std::max(local_count, (name[0] - '0') * 10 + name[1] - '0');
+        }
+      }
+      if (!rate) continue;
+    }
+
+    InterruptedTake take;
+    take.key = stems.string();
+    take.reveal_path = stems.string();
+    auto& options = take.options;
+    options.output_directory = stems.string();
+    options.filename_scope = "remote";
+    options.filename_timestamp = stems.filename().string().substr(10, timestamp_length);
+    options.include_local_tracks = false;
+    options.preserve_session_directory = true;
+    options.use_output_directory_directly = true;
+    options.track_number_offset = local_count;
+    options.bits_per_sample = bits;
+    options.recover_missing_only = true;
+    options.recovery_sample_rate = rate;
+    take.remote_stems = FindMissingRemoteStems(raw.string(), options);
+    if (!take.remote_stems.empty()) take.raw_directories.push_back(raw.string());
+    for (auto it = partials.begin(); it != partials.end();) {
+      const fs::path path(it->partial_file_path);
+      if (path.parent_path() == stems || (!mix.empty() && path == root / mix)) {
+        take.partials.push_back(std::move(*it));
+        it = partials.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (take.partials.empty() && take.remote_stems.empty()) continue;
+    const auto existing = std::find_if(takes.begin(), takes.end(),
+        [&](const auto& other) { return other.key == take.key; });
+    if (existing == takes.end()) {
+      takes.push_back(std::move(take));
+      continue;
+    }
+    for (auto& item : take.partials) existing->partials.push_back(std::move(item));
+    for (auto& name : take.remote_stems) {
+      if (std::find(existing->remote_stems.begin(), existing->remote_stems.end(), name) ==
+          existing->remote_stems.end()) existing->remote_stems.push_back(std::move(name));
+    }
+    if (!take.raw_directories.empty())
+      existing->raw_directories.push_back(std::move(take.raw_directories.front()));
+  }
+
+  // Group ordinary WAV-only captures in their stem folder where possible.
+  std::map<std::string, int> mix_counts;
+  constexpr std::string_view mix_prefix = "session-capture-";
+  for (const auto& partial : partials) {
+    if (partial.file_name.starts_with(mix_prefix) && partial.file_name.size() > mix_prefix.size() + 15)
+      ++mix_counts[partial.file_name.substr(mix_prefix.size(), 15)];
+  }
+  for (auto& partial : partials) {
+    const fs::path path(partial.partial_file_path);
+    const auto parent = path.parent_path();
+    std::string key = parent == root ? path.string() : parent.string();
+    const auto name = path.filename().string();
+    if (parent == root && name.starts_with(mix_prefix) &&
+        name.size() > mix_prefix.size() + 15) {
+      const auto timestamp = name.substr(mix_prefix.size(), 15);
+      const auto stem_prefix = "wav-stems-" + timestamp + "-local";
+      const auto matches_stems = [&](const auto& folder) {
+        return folder.filename().string().starts_with(stem_prefix);
+      };
+      const auto folder = std::find_if(stem_folders.begin(), stem_folders.end(), matches_stems);
+      if (folder != stem_folders.end() &&
+          std::count_if(stem_folders.begin(), stem_folders.end(), matches_stems) == 1 &&
+          mix_counts[timestamp] == 1)
+        key = folder->string();
+    }
+    auto existing = std::find_if(takes.begin(), takes.end(),
+                                 [&](const auto& take) { return take.key == key; });
+    if (existing == takes.end()) {
+      InterruptedTake take;
+      take.key = key;
+      take.reveal_path = key;
+      takes.push_back(std::move(take));
+      existing = takes.end() - 1;
+    }
+    existing->partials.push_back(std::move(partial));
+  }
+  return takes;
 }
 
 bool FinalizeIncompleteSessionCapture(const std::string& partial_file_path,

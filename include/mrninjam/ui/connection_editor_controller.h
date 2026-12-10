@@ -347,6 +347,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
                                          int* out_channel_index) const;
   bool ApplyRemoteChannelSelectionAndNotify(int choice_index);
   void RefreshRecoveryCache();
+  void AdvanceRecovery();
   EditorActionCapabilities CurrentActionCapabilities() const;
   bool HasEligibleRecordingOutput() const;
 
@@ -364,6 +365,18 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures_;
   mrninjam::core::RemixSessionPreflight raw_session_preflight_;
+  std::vector<mrninjam::core::InterruptedTake> interrupted_takes_;
+  mrninjam::core::RemixStemExporter recovery_exporter_;
+  bool recovery_export_pending_ = false;
+  bool recovery_export_incomplete_ = false;
+  struct RecoveryExportJob {
+    std::string source;
+    mrninjam::core::RemixStemExportOptions options;
+  };
+  std::vector<RecoveryExportJob> recovery_jobs_;
+  std::vector<std::string> recovered_files_;
+  std::vector<mrninjam::core::StemGap> recovery_gaps_;
+  std::string recovery_status_;
   mrninjam::core::RemixStemExporter raw_session_exporter_;
 };
 

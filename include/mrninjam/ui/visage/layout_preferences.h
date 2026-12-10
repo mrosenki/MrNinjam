@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <vector>
+#include <iosfwd>
 
 namespace mrninjam::ui::mixer {
 
@@ -34,6 +35,7 @@ struct LayoutPreferences {
   int receive_width = 0;
   int tutorial_width = 390;
   int tutorial_side = -1;
+  int tutorial_pin = 0;
   bool rack_compact = false;
   bool tutorial_open = true;
   bool send_settings_open = false;
@@ -44,6 +46,8 @@ struct LayoutPreferences {
 
 std::filesystem::path DefaultLayoutPreferencesPath();
 LayoutPreferences LoadNativeRackLayoutPreferences(const std::filesystem::path& path);
+LayoutPreferences ReadLayoutPreferences(std::istream& input);
+bool WriteLayoutPreferences(std::ostream& output, const LayoutPreferences& preferences);
 LayoutPreferences LoadLayoutPreferences(const std::filesystem::path& path);
 bool SaveLayoutPreferences(const std::filesystem::path& path,
                            const LayoutPreferences& preferences);

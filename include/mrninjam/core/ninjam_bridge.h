@@ -161,7 +161,7 @@ class NinjamBridge {
   NinjamBridge(const NinjamBridge&) = delete;
   NinjamBridge& operator=(const NinjamBridge&) = delete;
 
-  bool Initialize(double sample_rate);
+  bool Initialize(double sample_rate, bool load_connection_defaults = true);
   bool Activate(std::size_t maximum_frame_count);
   void Deactivate();
   bool StartProcessing();
@@ -481,6 +481,7 @@ class NinjamBridge {
   void ServiceLocalStemCaptureRecorders();
   void StopLocalStemCaptureRecorders();
   void FinishLifecycleWorkers();
+  void FinishMultitrackCapture();
   void StartKeepaliveThread();
   void StopKeepaliveThread();
   void KeepaliveThreadLoop();
@@ -661,6 +662,7 @@ class NinjamBridge {
   std::string saved_local_stems_directory_;
   std::string saved_raw_directory_;
   bool take_started_mix_ = false;
+  int take_local_stem_count_ = 0;
   bool take_started_stem_export_ = false;
   bool multitrack_capture_active_ = false;
   std::string multitrack_capture_directory_;

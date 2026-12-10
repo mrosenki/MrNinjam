@@ -114,6 +114,8 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << "connection_host_hex=" << HexEncode(state.connection_host) << '\n';
   output << "connection_user_hex=" << HexEncode(state.connection_user) << '\n';
   output << "recordings_path_hex=" << HexEncode(state.recordings_path) << '\n';
+  if (!state.rack_layout.empty())
+    output << "rack_layout_hex=" << HexEncode(state.rack_layout) << '\n';
   output << "gain=" << state.gain << '\n';
   output << "connect_requested=" << (state.connect_requested ? 1 : 0) << '\n';
   output << "session_bpm=" << state.session_bpm << '\n';
@@ -266,6 +268,12 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
         return false;
       }
       recordings_path_seen = true;
+      continue;
+    }
+
+    if (key == "rack_layout_hex") {
+      if (!parsed.rack_layout.empty() || value.empty() || !HexDecode(value, &parsed.rack_layout))
+        return false;
       continue;
     }
 

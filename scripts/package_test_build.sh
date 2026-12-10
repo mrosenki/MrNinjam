@@ -35,8 +35,15 @@ for format in clap vst3; do
   bundle="$(find "$plugins" -name "MrNinjam.$format" -print -quit)"
   test -n "$bundle"
   cp -R "$bundle" "$package/"
+  if [[ "$platform" == macOS ]]; then
+    packaged_bundle="$package/MrNinjam.$format"
+    if ! codesign --verify --deep --strict "$packaged_bundle" 2>/dev/null; then
+      codesign --force --sign - "$packaged_bundle"
+    fi
+    codesign --verify --deep --strict "$packaged_bundle"
+  fi
 done
-cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$package/"
+cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/CHANGELOG.md" "$package/"
 cp -R "$root/third_party/licenses" "$package/third_party/"
 cp "$root/docs/TEST_BUILD.md" "$package/INSTALL.md"
 printf 'Version: %s\nPlatform: %s %s\nSource: https://github.com/mrosenki/MrNinjam/tree/%s\n' \

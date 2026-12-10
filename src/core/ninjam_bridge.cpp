@@ -282,13 +282,15 @@ std::string CreateMultitrackSessionDirectory(const std::string& recordings_root,
   const fs::path root_path =
       recordings_root.empty() ? fs::path(GetDefaultSessionCaptureDirectory())
                               : fs::path(recordings_root);
-  const fs::path session_dir = root_path / BuildMultitrackSessionDirectoryName(host_name, user_name);
-  std::error_code create_error;
-  fs::create_directories(session_dir, create_error);
-  if (create_error) {
-    return {};
+  const fs::path base = root_path / BuildMultitrackSessionDirectoryName(host_name, user_name);
+  for (int suffix = 1; suffix < 10000; ++suffix) {
+    const auto candidate = suffix == 1 ? base : base.parent_path() /
+        (base.stem().string() + "-" + std::to_string(suffix) + base.extension().string());
+    std::error_code error;
+    if (fs::create_directories(candidate, error)) return candidate.string();
+    if (error) return {};
   }
-  return session_dir.string();
+  return {};
 }
 
 std::string CreateWavStemCaptureDirectory(const std::string& recordings_root) {
@@ -316,14 +318,11 @@ std::string CreateWavStemCaptureDirectory(const std::string& recordings_root) {
 std::string CaptureTimestampFromStemDirectory(const std::string& directory) {
   const std::string name = std::filesystem::path(directory).filename().string();
   constexpr std::string_view prefix = "wav-stems-";
-  constexpr std::string_view suffix = "-local";
-  if (name.size() <= prefix.size() + suffix.size() ||
-      name.rfind(prefix, 0) != 0 ||
-      name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) {
+  constexpr std::size_t timestamp_length = 15;
+  if (!name.starts_with(prefix) || name.size() < prefix.size() + timestamp_length ||
+      !std::string_view(name).substr(prefix.size() + timestamp_length).starts_with("-local"))
     return {};
-  }
-  return name.substr(prefix.size(),
-                     name.size() - prefix.size() - suffix.size());
+  return name.substr(prefix.size(), timestamp_length);
 }
 
 std::string ChatParam(const char** parms, const int nparms, const int index) {
@@ -483,9 +482,69 @@ void NinjamBridge::ServiceRealtimeLifecycleRequests() {
   }
 }
 
+void NinjamBridge::FinishMultitrackCapture() {
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  if (!multitrack_capture_active_) return;
+  const std::string completed_multitrack_directory = multitrack_capture_directory_;
+  const bool preserve_multitrack_directory =
+      multitrack_capture_enabled_.load(std::memory_order_acquire);
+  const bool wav_stem_export_enabled =
+      wav_stem_export_enabled_.load(std::memory_order_acquire);
+  {
+    std::lock_guard<std::mutex> lock(client_mutex_);
+    if (client_ != nullptr) {
+      client_->config_savelocalaudio = 0;
+      client_->SetLogFile(nullptr);
+      client_->SetWorkDir(nullptr);
+    }
+  }
+  multitrack_capture_active_ = false;
+  multitrack_capture_directory_.clear();
+  std::error_code raw_error;
+  if (preserve_multitrack_directory && !completed_multitrack_directory.empty() &&
+      std::filesystem::is_regular_file(
+          std::filesystem::path(completed_multitrack_directory) / "clipsort.log", raw_error))
+    saved_raw_directory_ = completed_multitrack_directory;
+  multitrack_capture_status_text_ =
+      (preserve_multitrack_directory || wav_stem_export_enabled) ? "Ready" : "Idle";
+  if (wav_stem_export_enabled && !completed_multitrack_directory.empty()) {
+    RemixStemExportOptions options;
+    options.output_directory = local_stem_capture_directory_;
+    options.filename_scope = "remote";
+    options.filename_timestamp =
+        CaptureTimestampFromStemDirectory(local_stem_capture_directory_);
+    options.include_local_tracks = false;
+    options.include_remote_tracks = true;
+    options.preserve_session_directory = preserve_multitrack_directory;
+    options.use_output_directory_directly = true;
+    options.track_number_offset = take_local_stem_count_;
+    options.bits_per_sample =
+        session_capture_bits_per_sample_.load(std::memory_order_acquire);
+    if (remix_stem_exporter_.Start(completed_multitrack_directory, options)) {
+      take_started_stem_export_ = true;
+      DebugLogf("bridge",
+                "Remote WAV stem export started source=%s output=%s preserve=%d",
+                completed_multitrack_directory.c_str(),
+                options.output_directory.c_str(),
+                preserve_multitrack_directory ? 1 : 0);
+    } else {
+      DebugLogf("bridge",
+                "WAV stem export unavailable source=%s status=%s",
+                completed_multitrack_directory.c_str(),
+                remix_stem_exporter_.GetStatusText().c_str());
+    }
+  }
+  DebugLog("bridge", "Multitrack capture disarmed");
+#endif
+}
+
 void NinjamBridge::FinishLifecycleWorkers() {
   session_capture_recorder_.Stop();
   StopLocalStemCaptureRecorders();
+  if (multitrack_capture_active_) {
+    recording_requested_.store(false, std::memory_order_release);
+    FinishMultitrackCapture();
+  }
   remix_stem_exporter_.Wait();
 }
 
@@ -515,6 +574,7 @@ void NinjamBridge::KeepaliveThreadLoop() {
     DebugLog("bridge", "Keepalive socket library initialization failed");
     return;
   }
+  auto next_capture_flush = std::chrono::steady_clock::now();
   while (!keepalive_thread_stop_.load(std::memory_order_acquire)) {
     const bool should_pump =
         connect_requested_.load(std::memory_order_acquire) && !connection_host_.empty();
@@ -523,6 +583,13 @@ void NinjamBridge::KeepaliveThreadLoop() {
       if (client_ != nullptr) {
         // Keep network/ping handling alive when host callbacks are throttled.
         client_->Run();
+        if (recording_requested_.load(std::memory_order_acquire)) {
+          const auto now = std::chrono::steady_clock::now();
+          if (now >= next_capture_flush) {
+            client_->FlushLogFile();
+            next_capture_flush = now + std::chrono::seconds(1);
+          }
+        }
       }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -640,7 +707,7 @@ NinjamBridge::~NinjamBridge() {
   DebugLog("bridge", "Destroy complete");
 }
 
-bool NinjamBridge::Initialize(const double sample_rate) {
+bool NinjamBridge::Initialize(const double sample_rate, bool load_connection_defaults) {
   if (!std::isfinite(sample_rate) || sample_rate <= 0.0) {
     return false;
   }
@@ -663,7 +730,7 @@ bool NinjamBridge::Initialize(const double sample_rate) {
 
   if (!connection_config_loaded_) {
     ConnectionSettings connection_settings;
-    if (LoadEffectiveConnectionSettings(&connection_settings)) {
+    if (load_connection_defaults && LoadEffectiveConnectionSettings(&connection_settings)) {
       connection_host_ = connection_settings.host;
       connection_user_ = connection_settings.user;
       connection_pass_ = connection_settings.pass;
@@ -1067,58 +1134,7 @@ void NinjamBridge::MainThreadTick() {
     }
   } else if ((!should_prepare_multitrack || multitrack_capture_directory_.empty()) &&
              multitrack_capture_active_) {
-    const std::string completed_multitrack_directory = multitrack_capture_directory_;
-    const bool preserve_multitrack_directory = multitrack_capture_enabled;
-    std::lock_guard<std::mutex> lock(client_mutex_);
-    if (client_ != nullptr) {
-      client_->config_savelocalaudio = 0;
-      client_->SetLogFile(nullptr);
-      client_->SetWorkDir(nullptr);
-    }
-    multitrack_capture_active_ = false;
-    multitrack_capture_directory_.clear();
-    std::error_code raw_error;
-    if (preserve_multitrack_directory && !completed_multitrack_directory.empty() &&
-        std::filesystem::is_regular_file(
-            std::filesystem::path(completed_multitrack_directory) / "clipsort.log", raw_error))
-      saved_raw_directory_ = completed_multitrack_directory;
-    multitrack_capture_status_text_ =
-        (multitrack_capture_enabled || wav_stem_export_enabled) ? "Ready" : "Idle";
-    if (wav_stem_export_enabled && !completed_multitrack_directory.empty()) {
-      RemixStemExportOptions options;
-      options.output_directory = local_stem_capture_directory_;
-      options.filename_scope = "remote";
-      options.filename_timestamp =
-          CaptureTimestampFromStemDirectory(local_stem_capture_directory_);
-      options.include_local_tracks = false;
-      options.include_remote_tracks = true;
-      options.preserve_session_directory = preserve_multitrack_directory;
-      options.use_output_directory_directly = true;
-      options.track_number_offset = 0;
-      for (int route_index = 0; route_index < kMaxSupportedLocalInputPairs;
-           ++route_index) {
-        const auto route = GetLocalInputRouteConfig(route_index);
-        if (route.configured && route.enabled) {
-          ++options.track_number_offset;
-        }
-      }
-      options.bits_per_sample =
-          session_capture_bits_per_sample_.load(std::memory_order_acquire);
-      if (remix_stem_exporter_.Start(completed_multitrack_directory, options)) {
-        take_started_stem_export_ = true;
-        DebugLogf("bridge",
-                  "Remote WAV stem export started source=%s output=%s preserve=%d",
-                  completed_multitrack_directory.c_str(),
-                  options.output_directory.c_str(),
-                  preserve_multitrack_directory ? 1 : 0);
-      } else {
-        DebugLogf("bridge",
-                  "WAV stem export unavailable source=%s status=%s",
-                  completed_multitrack_directory.c_str(),
-                  remix_stem_exporter_.GetStatusText().c_str());
-      }
-    }
-    DebugLog("bridge", "Multitrack capture disarmed");
+    FinishMultitrackCapture();
   } else if (!multitrack_capture_enabled && !wav_stem_export_enabled) {
     multitrack_capture_status_text_ = "Idle";
   }
@@ -1532,6 +1548,13 @@ void NinjamBridge::MainThreadTick() {
 #endif
   ServiceSessionCaptureRecorder();
   ServiceLocalStemCaptureRecorders();
+  if (multitrack_capture_active_ && !local_stem_capture_directory_.empty()) {
+    SaveStemRecoveryInfo(multitrack_capture_directory_, local_stem_capture_directory_,
+                         session_capture_recorder_.GetActiveFilePath(),
+                         static_cast<int>(sample_rate_),
+                         session_capture_bits_per_sample_.load(std::memory_order_acquire),
+                         take_local_stem_count_);
+  }
 }
 
 void NinjamBridge::ServiceSessionCaptureRecorder() {
@@ -1616,8 +1639,6 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
   if (local_stem_capture_start_attempted_) {
     return;
   }
-  local_stem_capture_start_attempted_ = true;
-
   std::array<LocalInputRouteConfig, kMaxSupportedLocalInputPairs> routes{};
   bool has_enabled_route = false;
   for (int route_index = 0; route_index < kMaxSupportedLocalInputPairs;
@@ -1626,12 +1647,13 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
     route = GetLocalInputRouteConfig(route_index);
     has_enabled_route = has_enabled_route || (route.configured && route.enabled);
   }
-  if (!has_enabled_route) {
+  if (!has_enabled_route && !multitrack_capture_active_) {
     multitrack_capture_status_text_ =
         "WAV stems unavailable: no enabled inputs";
     return;
   }
 
+  local_stem_capture_start_attempted_ = true;
   const std::string recordings_root =
       session_capture_directory_.empty() ? GetDefaultSessionCaptureDirectory()
                                          : session_capture_directory_;
@@ -1665,6 +1687,7 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
       started_any = true;
     }
   }
+  take_local_stem_count_ = stem_number;
   local_stem_capture_active_.store(started_any, std::memory_order_release);
   multitrack_capture_status_text_ =
       started_any ? "Writing local WAV stems"
@@ -2538,6 +2561,8 @@ void NinjamBridge::SetRecordingRequested(const bool value) {
   }
   if (value && !IsRecordingRequested()) {
     take_started_mix_ = false;
+    take_local_stem_count_ = 0;
+    local_stem_capture_directory_.clear();
     take_started_stem_export_ = false;
     saved_local_stems_directory_.clear();
     saved_raw_directory_.clear();
