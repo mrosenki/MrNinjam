@@ -38,7 +38,7 @@ inline constexpr Step kGettingStarted[] = {
 inline constexpr Step kInputs[] = {
     {"Choose DAW inputs and outputs", "Use DAW I/O in the header to choose how many channels MrNinjam exposes. Route your instrument or microphone to a plugin input in the DAW.", Target::Io, "Show DAW I/O"},
     {"Add and route a send", "In the Local Sends panel, choose Add Send. Open the settings overlays with the gear button. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings"},
-    {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally.", Target::None, {}, ChapterId::FaderColours},
+    {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally. All Sends shows the highest outgoing peak on each side across the separate sends, after the All Sends gain and pan. For example, two sends that both peak at −12 dBFS on the left give an All Sends left reading of −12 dBFS.", Target::None, {}, ChapterId::FaderColours},
 };
 inline constexpr Step kMonitors[] = {
     {"Balance the room and your instrument", "In the Monitor Masters panel, adjust Local Monitor and Remote Return independently. These controls change your listening mix.", Target::Masters, "Show Monitor Masters", ChapterId::FaderColours},

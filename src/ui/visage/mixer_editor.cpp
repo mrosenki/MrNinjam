@@ -1984,8 +1984,11 @@ private:
     if (point.y >= lane.bottom - 67 && point.y <= lane.bottom - 33)
       return "Adjust the stereo balance. Double-click the slider to center it.";
     const bool meter = primary || rack_monitor_.mode == RackMonitorMode::Fader;
-    if (meter && rackMeter(lane).hit(point, rackPeakReadout(lane)))
+    if (meter && rackMeter(lane).hit(point, rackPeakReadout(lane))) {
+      if (all_sends_group_ && primary)
+        return "Highest outgoing peak per side across separate sends. Click to reset PK and OVER.";
       return "Click to reset the maximum peak and OVER indicator.";
+    }
     if (rackGainBounds(primary).contains(point))
       return "Double-click the gain value to enter a level.";
     if (point.y >= lane.top + 36 && point.y < lane.bottom - 70)
