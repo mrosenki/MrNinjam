@@ -222,14 +222,12 @@ Use v61 as the visual baseline and retain the later native design decisions:
 - [x] Complete the unified recording recovery workflow. REAPER testing approved
   single-recording recovery, checkbox selection, and the wider dialog at fixed
   scale in 0.3.69.
-- [ ] Run a connected recording through session mix, stems and RAW in Bitwig.
-  Check manual RAW export and the saved-take folder action. Verify file
-  manager integration on Linux.
-- [ ] Verify tutorial search, Back, and target highlighting at both pinned
-  edges. Use live links and highlights for control guidance.
-- [ ] Recheck Bitwig focus recovery and nested scrolling in both hosts.
-  Compare REAPER trackpad scrolling with mouse-wheel scrolling using the
-  host's mouse-event throttling setting as a test variable.
+- [x] Verify Bitwig mix, stems, RAW capture and shutdown finalization.
+  Manual RAW export and the result layout passed in Bitwig and REAPER
+  on 0.3.70.
+- [x] Verify Bitwig focus, scrolling, and pinned tutorial links in use.
+  Use live links and highlights for control guidance.
+- [ ] Verify the export and recovery folder actions on Linux.
 - [x] Retire the superseded editor and build the native rack by default.
 - [ ] Verify Windows and Linux builds and run the final supported-host smoke
   tests.
