@@ -898,3 +898,46 @@ diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
      child->parent_ = nullptr;
      child->setEventHandler(nullptr);
      region_.removeRegion(child->region());
+diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
+--- a/visage_ui/popup_menu.cpp
++++ b/visage_ui/popup_menu.cpp
+@@ -53,9 +53,11 @@
+   float PopupList::renderWidth() const {
+     float width = paletteValue(PopupMinWidth);
+     float x_padding = paletteValue(PopupSelectionPadding) + paletteValue(PopupTextPadding);
++    const auto font = font_.withDpiScale(dpiScale());
+     for (const PopupMenu& option : options_) {
+-      float string_width = font_.stringWidth(option.name().c_str(), option.name().size()) + 2 * x_padding;
+-      width = std::max(width, string_width);
++      const float accessory = option.hasOptions() || option.selected() ? 14.0f : 0.0f;
++      const float string_width = font.stringWidth(option.name().c_str(), option.name().size());
++      width = std::max(width, string_width + 2 * x_padding + accessory);
+     }
+ 
+     return width;
+@@ -139,13 +141,22 @@
+ 
+           int popup_font_size = paletteValue(PopupFontSize);
+           Font font = font_.withSize(popup_font_size);
+-          canvas.text(options_[i].name(), font, Font::kLeft, x_padding, y, width(), option_height);
+-
+-          if (options_[i].hasOptions()) {
++          const bool submenu = options_[i].hasOptions();
++          const bool checked = options_[i].selected() && !submenu;
++          const float accessory = submenu || checked ? 14.0f : 0.0f;
++          canvas.text(options_[i].name(), font, Font::kLeft, x_padding, y,
++                      width() - 2 * x_padding - accessory, option_height);
++
++          if (submenu) {
+             int triangle_width = popup_font_size * kTriangleWidthRatio;
+             int triangle_x = width() - x_padding - triangle_width;
+             int triangle_y = y + option_height / 2 - triangle_width;
+             canvas.triangleRight(triangle_x, triangle_y, triangle_width);
++          } else if (checked) {
++            const float check_x = width() - x_padding - 9.0f;
++            const float mid = y + option_height * 0.5f;
++            canvas.segment(check_x, mid, check_x + 3, mid + 3, 1.4f, true);
++            canvas.segment(check_x + 3, mid + 3, check_x + 9, mid - 4, 1.4f, true);
+           }
+         }
+       }

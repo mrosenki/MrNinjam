@@ -2779,8 +2779,12 @@ private:
       DrawHeading(canvas, "MrNinjam", narrow ? 15 : 23, kText, narrow ? 0 : 25,
                b.y, narrow ? 84 : 106, b.size);
     }
-    if (!narrow)
-      DrawText(canvas, state_.version_text, 10, kTextMuted, 133, b.y, 33, b.size);
+    if (!narrow) {
+      const auto version = visage::String(state_.version_text).toUtf32();
+      const float version_width = Font(10).withDpiScale(dpiScale()).stringWidth(version);
+      if (version_width <= b.connection.x() - 136)
+        DrawText(canvas, state_.version_text, 10, kTextMuted, 133, b.y, version_width + 2, b.size);
+    }
     if (!compact_ && interval_.isVisible()) {
       canvas.setColor(kBorder);
       canvas.fill(b.connection.right() + 3, b.y + 2, 1, b.size - 4);
@@ -2795,9 +2799,18 @@ private:
     canvas.setColor(BlendColor(kBorder, status_color, 0.35f));
     canvas.roundedRectangleBorder(pill.x(), pill.y(), pill.width(), pill.height(), pill.height() / 2, 1);
     canvas.setColor(status_color);
-    canvas.circle(pill.x() + 10, pill.yCenter() - 4, 8);
-    DrawHeading(canvas, connectionButtonLabel(), narrow ? 10 : 12, status_color,
-             pill.x() + 24, pill.y(), pill.width() - 28, pill.height());
+    const bool tight = width() < 630;
+    const float inset = tight ? 18 : 24;
+    canvas.circle(pill.x() + (tight ? 7 : 10), pill.yCenter() - 4, 8);
+    const std::string label = connectionButtonLabel();
+    const auto characters = visage::String(label).toUtf32();
+    const float available = pill.width() - inset - 5;
+    float font_size = narrow ? 10 : 12;
+    while (font_size > 7 &&
+           Font(font_size, TextWeight::Bold).withDpiScale(dpiScale()).stringWidth(characters) > available)
+      font_size -= 0.5f;
+    DrawHeading(canvas, label, font_size, status_color,
+                pill.x() + inset, pill.y(), available, pill.height());
     const auto io = std::to_string(state_.active_daw_input_channel_count) + " in / " +
                     std::to_string(state_.active_daw_output_channel_count) + " out";
     DrawButton(canvas, narrow ? io : "DAW I/O · " + io, b.io, b.y, b.io_width, b.size);
@@ -8448,21 +8461,22 @@ private:
   bool enabled_ = false;
 };
 
-class ChatVotePanel : public visage::Frame {
+class ChatVotePanel : public RackVerticalScroll {
 public:
   enum View : std::size_t { Beat, Vote, Chat };
 
-  ChatVotePanel() : Frame("chat-vote") {
+  ChatVotePanel() : RackVerticalScroll("chat-vote") {
+    addScrolledChild(body_);
     beat_.setBeatGuide();
-    addChild(beat_);
-    addChild(vote);
+    body_.addChild(beat_);
+    body_.addChild(vote);
     divider_.onCommit = [this](float share) { if (onSplitChanged) onSplitChanged(share); };
-    addChild(divider_);
+    body_.addChild(divider_);
   }
 
   void attachChat(ChatPanel& chat) {
     chat_ = &chat;
-    addChild(chat);
+    body_.addChild(chat);
   }
 
   std::function<void(float)> onSplitChanged;
@@ -8483,8 +8497,9 @@ public:
 
   bool validLayout() const {
     if (!isVisible() || height() <= 0) return true;
-    return (!views_[Vote] || vote.bottom() <= height() + 0.5f) &&
-           (!views_[Chat] || !chat_ || chat_->bottom() <= height() + 0.5f) &&
+    return (!views_[Vote] || vote.bottom() <= body_.height() + 0.5f) &&
+           (!views_[Chat] || !chat_ || (chat_->bottom() <= body_.height() + 0.5f &&
+                                      chat_->height() >= 48.0f)) &&
            viewMask() != 0;
   }
 
@@ -8507,18 +8522,25 @@ public:
   }
 
   void resized() override {
+    RackVerticalScroll::resized();
     if (!chat_) return;
     constexpr float padding = 9;
     constexpr float gap = 5;
     const float width = std::max(0.0f, this->width() - 2 * padding);
-    const float room = std::max(0.0f, height() - 2 * padding);
+    const float viewport_room = std::max(0.0f, height() - 2 * padding);
     const bool beat = views_[Beat];
     const bool voting = views_[Vote];
     const bool chat = views_[Chat];
     const bool show_divider = chat && (beat || voting);
-    const float vote_height = voting ? (room < 225 ? 64.0f : 86.0f) : 0.0f;
+    const float vote_height = voting ? (viewport_room < 225 ? 64.0f : 86.0f) : 0.0f;
     const float vote_gap = voting && (beat || chat) ? gap : 0.0f;
     const float divider_height = show_divider ? 9.0f : 0.0f;
+    const float minimum = vote_height + vote_gap + divider_height +
+                          (beat ? 20.0f : 0.0f) + (chat ? 48.0f : 0.0f);
+    const float room = std::max(viewport_room, minimum);
+    const float content_height = room + 2 * padding;
+    body_.setBounds(0, 0, this->width(), content_height);
+    setScrollableHeight(content_height, height());
     const float flexible = std::max(0.0f, room - vote_height - vote_gap - divider_height);
     const float beat_height = !beat ? 0.0f : !chat ? flexible :
         std::clamp(flexible * fraction_, std::min(20.0f, flexible),
@@ -8542,6 +8564,7 @@ public:
   TimingVotePane vote;
 
 private:
+  visage::Frame body_{"chat-vote-content"};
   IntervalDisplay beat_;
   float fraction_ = 0.55f;
   VerticalSplitGrip divider_{"beat-chat-divider", *this, fraction_, 0.15f, 0.80f};

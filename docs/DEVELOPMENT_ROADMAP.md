@@ -191,6 +191,24 @@ The native rack, per-channel settings, tutorial navigation, compact chrome,
 Monitor Masters split, Server Browser split, licence dialog, and Add Send
 workflow are implemented. The following checks remain before parity sign-off.
 
+Use v61 as the visual baseline and retain the later native design decisions:
+
+- The Tutorials body stays at a fixed reading scale. It has a Getting
+  Started shortcut, grouped concept pages, and native display-aware wrapping.
+- The compact header slides in, and compact notices use a small muted
+  overlay above the scrollbar. The licence dialog also stays at host scale.
+- Opening a panel at the rack edge scrolls with the animation and preserves
+  previously visible trailing content when it would otherwise move offscreen.
+- Monitor Masters keeps the faders and audition list in independent views,
+  with its divider constrained to the usable fader heights.
+- Add Send chooses a free stereo pair, then a free mono input, and visibly
+  reports input or send exhaustion.
+- Server Browser remembers its divider and highlights the selected address.
+  Record presents real capture, recovery and export state, including the
+  saved-take action and the current export destination.
+- Active icons share their button border colour. Native controls retain
+  host routing, capabilities and disabled states.
+
 - [ ] Compare remaining visual details against v61 in REAPER and Bitwig,
   including typography, control states, spacing, dropdowns and menus.
   Check minimum and typical window sizes and several zoom levels.
