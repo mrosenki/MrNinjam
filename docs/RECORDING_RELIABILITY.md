@@ -61,8 +61,9 @@ not eligibility requirements.
 
 ## Recover an interrupted take
 
-1. In the Record panel, confirm that **Recording Folder** points to the folder
-   used for the take. Open **Recover Incomplete Recordings**.
+1. Open **Recover Incomplete Recordings** in the Record panel. If the take was
+   saved elsewhere, use **Scan folder…** on macOS or Windows and select the
+   folder that contains the take. On Linux, enter that path in **Recording Folder**.
 2. Choose **Finalize Take** for one take or **Recover All** for the whole list.
    The same action repairs unfinished session mix and local stem WAVs and
    rebuilds missing remote stems from the saved `.ninjam` clips.

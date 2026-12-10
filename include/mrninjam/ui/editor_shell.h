@@ -255,7 +255,7 @@ class ConnectionEditorDelegate {
   virtual void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings&) {}
   virtual bool ChatMessageSendRequested(const std::string& text) = 0;
   virtual void RecordingsPathChanged(const std::string& value) = 0;
-  virtual void RecordingRecoveryRefreshRequested() = 0;
+  virtual void RecordingRecoveryRefreshRequested(const std::string& folder) = 0;
   virtual void RecordingRecoveryFinalizeRequested(
       const std::string& partial_file_path) = 0;
   virtual void RawSessionFolderSelected(const std::string& session_directory) = 0;

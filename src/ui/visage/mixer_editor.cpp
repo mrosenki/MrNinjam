@@ -5891,6 +5891,7 @@ public:
   }
 
   std::function<void(const std::string&)> onFinalizeRecovery;
+  std::function<void()> onScanRecoveryFolder;
   std::function<void(const std::string&)> onRevealFile;
   std::function<void(const std::string&)> onRawSessionSelected;
   std::function<std::string()> onBrowseRawSession;
@@ -6090,7 +6091,8 @@ private:
     const float available_width = std::max(1.0f, width() - 2 * inset_x);
     const float available_height = std::max(1.0f, height() - 2 * inset_y);
     const float card_width = std::min(available_width, 680.0f);
-    const float minimum_height = canViewLastRecovery() && captures_.empty() ? 174.0f : 140.0f;
+    const bool empty_scan = !show_recovery_results_ && captures_.empty();
+    const float minimum_height = empty_scan ? 174.0f : 140.0f;
     const float ideal_height = std::clamp(140.0f + recoveryContentHeight(), minimum_height, 546.0f);
     const float card_height = std::min(available_height, ideal_height);
     return {(width() - card_width) / 2, (height() - card_height) / 2, card_width, card_height};
@@ -6194,10 +6196,16 @@ private:
                     float w, float h) {
     const visage::Bounds card{x, y, w, h};
     if (!show_recovery_results_ && captures_.empty()) {
-      DrawText(canvas, "Nothing to recover in the recording folder.",
+      DrawText(canvas, "No incomplete recordings found.",
                12.0f, kText, x + 24.0f, y + 62.0f, w - 48.0f, 24.0f);
-      DrawText(canvas, "Recovery checks for unfinished WAVs and remote stems it can rebuild.",
+      DrawText(canvas, onScanRecoveryFolder
+                           ? "If the take is in a different folder, scan that folder."
+                           : "Check that Recording Folder points to the folder used for the take.",
                10.0f, kTextMuted, x + 24.0f, y + 94.0f, w - 48.0f, 20.0f);
+      if (onScanRecoveryFolder) {
+        const auto scan = recoveryFooterButton(card);
+        DrawButton(canvas, "Scan folder…", scan.x(), scan.y(), scan.width(), scan.height());
+      }
       if (canViewLastRecovery()) {
         const auto history = recoveryHistoryButton(card);
         DrawButton(canvas, "View last recovery", history.x(), history.y(),
@@ -6405,6 +6413,10 @@ private:
       return;
     }
     if (recoveryFooterButton(card).contains(point)) {
+      if (!show_recovery_results_ && captures_.empty() && onScanRecoveryFolder) {
+        onScanRecoveryFolder();
+        return;
+      }
       if (show_recovery_results_ && !recovery_running_) {
         show_recovery_results_ = false;
         show_recovery_history_ = false;
@@ -7067,7 +7079,7 @@ private:
   float fraction_ = 0.55f;
   VerticalSplitGrip divider_{"beat-chat-divider", *this, fraction_, 0.15f, 0.80f};
   ChatPanel* chat_ = nullptr;
-  std::array<bool, 3> views_{false, true, true};
+  std::array<bool, 3> views_{true, true, true};
 };
 
 bool Contains(const visage::Frame& parent, const visage::Frame& child) {
@@ -8097,6 +8109,7 @@ public:
     }
     workspace_.addChild(recovery_export_overlay_);
     addChild(server_license_overlay_, false);
+    recovery_export_overlay_.onScanRecoveryFolder = ui_callbacks_.on_recovery_folder_scan_requested;
     recovery_export_overlay_.onFinalizeRecovery = [this](const std::string& path) {
       if (ui_callbacks_.on_recovery_finalize_requested)
         ui_callbacks_.on_recovery_finalize_requested(path);

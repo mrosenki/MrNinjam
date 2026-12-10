@@ -6,6 +6,12 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.66 - Native rack preview
+
+- Enable Beat in Chat / Vote for new instances.
+- Let recovery scan another folder on macOS and Windows without changing the
+  instance’s recording destination.
+
 ## 0.3.65 - Native rack preview
 
 - Save rack layout and connection identity per plug-in instance. New instances

@@ -296,7 +296,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings& settings) override;
   bool ChatMessageSendRequested(const std::string& text) override;
   void RecordingsPathChanged(const std::string& value) override;
-  void RecordingRecoveryRefreshRequested() override;
+  void RecordingRecoveryRefreshRequested(const std::string& folder) override;
   void RecordingRecoveryFinalizeRequested(
       const std::string& partial_file_path) override;
   void RawSessionFolderSelected(const std::string& session_directory) override;
@@ -362,6 +362,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   std::vector<RemoteMixerRowViewState> last_remote_mixer_rows_;
   bool expand_selected_remote_user_pending_ = false;
   std::string recovery_directory_;
+  std::string manual_recovery_directory_;
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures_;
   mrninjam::core::RemixSessionPreflight raw_session_preflight_;

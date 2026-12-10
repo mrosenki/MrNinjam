@@ -60,6 +60,7 @@ int main() {
       .show_session_panel = false,
       .show_recording_panel = false,
       .chat_font_size = 2,
+      .chat_views = 6,
       .monitor_views = 3,
       .monitor_split = 0.86f,
       .server_split = 0.37f,
@@ -120,7 +121,8 @@ int main() {
   if (!native.tutorial_open || native.tutorial_side != -1 || native.rack_order.front() != 6 ||
       native.rack_zoom_percent != 100 || native.show_session_panel || native.show_recording_panel ||
       !native.input_collapsed || !native.remote_collapsed || !native.chat_collapsed ||
-      !native.masters_collapsed || restored != standard_preferences) {
+      !native.masters_collapsed || native.chat_views != 7 ||
+      restored != standard_preferences) {
     std::cerr << "Native rack defaults or saved preferences did not load correctly\n";
     fs::remove_all(root, error);
     return 5;

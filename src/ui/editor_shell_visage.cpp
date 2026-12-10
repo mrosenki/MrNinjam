@@ -519,8 +519,15 @@ public:
           if (delegate_ != nullptr) delegate_->MultitrackCaptureEnabledChanged(value);
         },
         .on_recovery_refresh_requested = [this]() {
-          if (delegate_ != nullptr) delegate_->RecordingRecoveryRefreshRequested();
+          if (delegate_ != nullptr) delegate_->RecordingRecoveryRefreshRequested({});
         },
+#if defined(__APPLE__) || defined(_WIN32)
+        .on_recovery_folder_scan_requested = [this]() {
+          const auto folder = BrowseForFolder({}, "Select the folder containing the interrupted take", false);
+          if (!folder.empty() && delegate_ != nullptr)
+            delegate_->RecordingRecoveryRefreshRequested(folder);
+        },
+#endif
         .on_recovery_finalize_requested = [this](const std::string& path) {
           if (delegate_ != nullptr)
             delegate_->RecordingRecoveryFinalizeRequested(path);

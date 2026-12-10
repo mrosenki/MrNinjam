@@ -1240,6 +1240,7 @@ void ConnectionEditorController::RecordingsPathChanged(const std::string& value)
     return;
   }
 
+  manual_recovery_directory_.clear();
   draft_settings_.recordings_path = value;
   draft_settings_initialized_ = true;
   recovery_directory_ = value.empty()
@@ -1261,7 +1262,8 @@ void ConnectionEditorController::RefreshRecoveryCache() {
                               ? mrninjam::core::GetDefaultSessionCaptureDirectory()
                               : draft_settings_.recordings_path;
   }
-  interrupted_takes_ = mrninjam::core::ScanInterruptedTakes(recovery_directory_);
+  interrupted_takes_ = mrninjam::core::ScanInterruptedTakes(
+      manual_recovery_directory_.empty() ? recovery_directory_ : manual_recovery_directory_);
   incomplete_session_captures_.clear();
   for (const auto& take : interrupted_takes_) {
     for (auto item : take.partials) {
@@ -1284,11 +1286,12 @@ void ConnectionEditorController::RefreshRecoveryCache() {
   }
 }
 
-void ConnectionEditorController::RecordingRecoveryRefreshRequested() {
+void ConnectionEditorController::RecordingRecoveryRefreshRequested(const std::string& folder) {
   if (recovery_export_pending_) return;
+  manual_recovery_directory_ = folder;
   RefreshRecoveryCache();
   notice_text_ = incomplete_session_captures_.empty()
-                     ? "Nothing to recover in the recording folder."
+                     ? "No incomplete recordings found."
                      : std::to_string(incomplete_session_captures_.size()) +
                            " incomplete recording(s) found.";
   if (host_ != nullptr) {

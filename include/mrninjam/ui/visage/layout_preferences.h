@@ -16,7 +16,7 @@ struct LayoutPreferences {
   bool chat_collapsed = false;
   bool masters_collapsed = true;
   int chat_font_size = 1;
-  int chat_views = 6;
+  int chat_views = 7;
   float beat_chat_split = 0.55f;
   int monitor_views = 1;
   float monitor_split = 0.50f;
