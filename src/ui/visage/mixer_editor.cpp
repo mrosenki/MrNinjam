@@ -6840,6 +6840,21 @@ private:
   bool requested_ = false;
 };
 
+void DrawRecordingCard(visage::Canvas& canvas, const visage::Bounds& bounds,
+                       bool round_top = true, bool round_bottom = true) {
+  constexpr float radius = 8;
+  const float top = bounds.y() - (round_top ? 0 : radius);
+  const float height = bounds.bottom() - top + (round_bottom ? 0 : radius);
+  canvas.saveState();
+  canvas.trimClampBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+  canvas.setColor(0xff192e37);
+  canvas.roundedRectangle(bounds.x(), top, bounds.width(), height, radius);
+  canvas.setColor(0xff354f5b);
+  canvas.roundedRectangleBorder(bounds.x() + 0.5f, top + 0.5f,
+                                bounds.width() - 1, height - 1, radius, 1);
+  canvas.restoreState();
+}
+
 class NotesPanel : public visage::Frame, public ControlHelp {
 public:
   explicit NotesPanel(std::string name = "notes-panel") : Frame(std::move(name)) {
@@ -7127,14 +7142,10 @@ private:
   visage::Bounds revealBounds() const { return control(368, 298, 32, 34); }
 
   void drawNative(visage::Canvas& canvas) {
-    const auto card = [&](float y, float h) {
-      canvas.setColor(0xff192e37);
-      canvas.roundedRectangle(14, y, width() - 28, h, 8);
-      canvas.setColor(0xff354f5b);
-      canvas.roundedRectangleBorder(14.5f, y + 0.5f, width() - 29, h - 1, 8, 1);
-    };
-    card(14, 360 + revealSpace());
-    card(383 + revealSpace(), height() - 383 - revealSpace() + 1);
+    DrawRecordingCard(canvas, {14, 14, width() - 28, 360 + revealSpace()});
+    const float recovery_top = 383 + revealSpace();
+    DrawRecordingCard(canvas, {14, recovery_top, width() - 28, height() - recovery_top},
+                      true, false);
     DrawHeading(canvas, "Capture outputs", 13, kText, 26, 24, width() - 52, 18);
     DrawHeading(canvas, "Recovery & export", 13, kText, 26, 393 + revealSpace(), width() - 52, 19);
 
@@ -7178,9 +7189,14 @@ private:
     canvas.setColor(record_enabled_ ? 0xffe5767e : kBorder);
     canvas.roundedRectangleBorder(record.x() + 0.5f, record.y() + 0.5f,
                                   record.width() - 1, record.height() - 1, 7, 1);
-    DrawHeading(canvas, recording_ ? "● STOP RECORDING" : "● START RECORDING", 13,
-                record_enabled_ ? 0xffffdadb : kTextMuted, record.x(), record.y(),
-                record.width(), record.height(), visage::Font::kCenter);
+    const std::string label = recording_ ? "STOP RECORDING" : "START RECORDING";
+    const auto label_font = Font(13, TextWeight::Bold).withDpiScale(dpiScale());
+    const float label_width = label_font.stringWidth(visage::String(label).toUtf32());
+    const float start = record.xCenter() - (label_width + 15) / 2;
+    canvas.setColor(0xfff66e79);
+    canvas.circle(start, record.yCenter() - 4, 8);
+    DrawHeading(canvas, label, 13, record_enabled_ ? 0xffffdadb : kTextMuted,
+                start + 15, record.y(), label_width + 2, record.height());
     DrawText(canvas, status_.empty() ? "Ready to capture" : status_, 11,
              recording_active_ ? kRed : 0xff9db7bf, 26, 346, width() - 52, 18);
     if (!saved_path_.empty()) {
@@ -7416,7 +7432,7 @@ public:
   std::function<void(const RawExportUiOptions&)> onExportRaw;
 
   static constexpr float kInlineHeight = 524.0f;
-  visage::Bounds guideBrowseBounds() const { return {width() / 2 - 56, 66, 112, 27}; }
+  visage::Bounds guideBrowseBounds() const { return {width() / 2 - 56, 72, 112, 27}; }
 
   void configureInline() {
     inline_raw_ = true;
@@ -7455,21 +7471,23 @@ public:
 
   void draw(visage::Canvas& canvas) override {
     if (inline_raw_) {
-      canvas.setColor(0xff192e37);
-      canvas.roundedRectangle(14, 0, width() - 28, height(), 8);
+      DrawRecordingCard(canvas, {14, 0, width() - 28, height()}, false, true);
       canvas.setColor(0xff20343e);
-      canvas.roundedRectangle(18, 0, width() - 36, height() - 5, 8);
+      canvas.roundedRectangle(26, 8, width() - 52, height() - 18, 8);
+      canvas.setColor(0xff486675);
+      canvas.roundedRectangleBorder(26.5f, 8.5f, width() - 53, height() - 19, 8, 1);
       canvas.setColor(kTrack);
-      canvas.roundedRectangle(23, 12, width() - 46, 92, 6);
+      canvas.roundedRectangle(35, 18, width() - 70, 92, 6);
       canvas.setColor(raw_drag_active_ ? kCyan : kBorder);
-      canvas.roundedRectangleBorder(23, 12, width() - 46, 92, 6, 1);
-      DrawHeading(canvas, "RAW NINJAM SESSION", 11, kCyan, 26, 21, width() - 52, 18,
+      canvas.roundedRectangleBorder(35.5f, 18.5f, width() - 71, 91, 6, 1);
+      DrawHeading(canvas, "RAW NINJAM SESSION", 11, kCyan, 26, 27, width() - 52, 18,
                   visage::Font::kCenter);
       DrawText(canvas, "Drop a .ninjam session folder here or browse", 10, kTextMuted,
-               26, 42, width() - 52, 17, visage::Font::kCenter);
+               26, 48, width() - 52, 17, visage::Font::kCenter);
       const auto browse = guideBrowseBounds();
       DrawButton(canvas, "Browse session…", browse.x(), browse.y(), browse.width(), browse.height());
-      drawRawImport(canvas, -2, -12, width() + 4, kInlineHeight);
+      const auto raw = inlineRawLayout();
+      drawRawImport(canvas, raw.x(), raw.y(), raw.width(), raw.height());
       return;
     }
     canvas.setColor(kOverlay);
@@ -7508,18 +7526,22 @@ public:
     }
   }
 
+  visage::Bounds inlineRawLayout() const { return {8, -6, width() - 16, kInlineHeight}; }
+
   std::string_view helpAt(visage::Point point) const override {
     if (!inline_raw_) return {};
-    const float export_y = raw_.active || raw_.succeeded ? 466.0f : 386.0f;
-    const float content_width = width() - 52;
+    const auto raw = inlineRawLayout();
+    const float left = raw.x() + 28;
+    const float content_width = raw.width() - 56;
+    const float export_y = raw.y() + (raw_.active || raw_.succeeded ? 478 : 398);
     return HelpAt(point, {
         {guideBrowseBounds(), "Choose a RAW NINJAM session folder to export."},
-        {{23, 12, width() - 46, 92}, "Drop a RAW NINJAM session folder here."},
-        {{14, 162, width() - 28, 38}, "Include tracks recorded from your local sends."},
-        {{14, 200, width() - 28, 36}, "Include tracks recorded from remote participants."},
-        {rawFormatBounds(26, -12, content_width), "Choose the bit depth of the exported WAV tracks."},
-        {rawFolderBounds(26, -12, content_width), "Choose a destination folder for the exported tracks."},
-        {{14, export_y, width() - 28, 38}, "Export the selected tracks as WAV files."},
+        {{35, 18, width() - 70, 92}, "Drop a RAW NINJAM session folder here."},
+        {{left, raw.y() + 174, content_width, 38}, "Include tracks recorded from your local sends."},
+        {{left, raw.y() + 212, content_width, 36}, "Include tracks recorded from remote participants."},
+        {rawFormatBounds(left, raw.y(), content_width), "Choose the bit depth of the exported WAV tracks."},
+        {rawFolderBounds(left, raw.y(), content_width), "Choose a destination folder for the exported tracks."},
+        {{left, export_y, content_width, 38}, "Export the selected tracks as WAV files."},
     });
   }
 
@@ -7529,9 +7551,10 @@ public:
     if (inline_raw_) {
       if (guideBrowseBounds().contains(event.position))
         browseRawSession();
-      else
-        handleRawClick(event.position.x, event.position.y,
-                       -2, -12, width() + 4, kInlineHeight);
+      else {
+        const auto raw = inlineRawLayout();
+        handleRawClick(event.position.x, event.position.y, raw.x(), raw.y(), raw.width(), raw.height());
+      }
       return;
     }
     const float card_x = std::max(12.0f, width() * 0.06f);
@@ -8605,6 +8628,7 @@ public:
     search_.setDefaultText("Search tutorials");
     StyleTextField(search_, 11);
     search_.onTextChange() += [this] { rebuild(true); };
+    document_.onDpiChange() += [this] { rebuild(false); };
     document_.onDraw() += [this](visage::Canvas& canvas) { drawDocument(canvas); };
     document_.onMouseDown() += [this](const visage::MouseEvent& event) {
       if (!event.isLeftButton()) return;
@@ -8671,6 +8695,19 @@ public:
     passed = followsConceptLink(tutorial::ChapterId::Inputs, tutorial::ChapterId::FaderColours) &&
              followsConceptLink(tutorial::ChapterId::Record, tutorial::ChapterId::CaptureOutputs) &&
              passed;
+    for (std::size_t index = 0; index < tutorial::kChapters.size(); ++index) {
+      showChapter(index);
+      for (const auto& link : links_) {
+        if (!link.text_link) continue;
+        if (link.bounds.right() > width() - 23)
+          passed = false;
+        for (const auto& line : lines_) {
+          if (line.y >= link.bounds.bottom() || line.y + line.height <= link.bounds.y()) continue;
+          if (link.bounds.x() + 0.01f < 12 + line.width)
+            passed = false;
+        }
+      }
+    }
     history_ = history;
     showChapter(chapter);
     scrollTo(previous_scroll);
@@ -8771,6 +8808,7 @@ private:
     visage::Text text;
     float y;
     float height;
+    float width;
     unsigned int color;
   };
   struct Link {
@@ -8779,6 +8817,7 @@ private:
     unsigned int color;
     std::function<void()> action;
     bool text_link = false;
+    std::string row_label;
   };
 
   static std::string lower(std::string_view value) {
@@ -8793,20 +8832,38 @@ private:
         std::max(0.0f, scroll_.scrollableHeight() - scroll_.height())));
   }
 
+  // Measure at the document's actual DPI, then draw these exact rows.
+  // Letting Canvas wrap the paragraph again can create an extra line after
+  // font hinting, leaving its last words underneath the next inline link.
+  static std::vector<std::u32string> wrapRows(const visage::Font& font,
+                                            const std::u32string& text, float width) {
+    auto boundaries = font.lineBreaks(text.data(), static_cast<int>(text.size()), width);
+    boundaries.push_back(static_cast<int>(text.size()));
+    std::vector<std::u32string> rows;
+    int start = 0;
+    for (int end : boundaries) {
+      auto row = text.substr(start, end - start);
+      while (!row.empty() && (row.back() == U' ' || row.back() == U'\n')) row.pop_back();
+      if (!row.empty()) rows.push_back(std::move(row));
+      start = end;
+    }
+    return rows;
+  }
+
   visage::Point addText(std::string_view value, float size, unsigned int color, float& y,
                         TextWeight weight = TextWeight::Regular) {
     const auto font = Font(size, weight);
+    const auto measured = font.withDpiScale(document_.dpiScale());
     const visage::String text{std::string(value)};
-    const auto& characters = text.toUtf32();
-    const auto breaks = font.lineBreaks(characters.data(), static_cast<int>(characters.size()),
-                                         std::max(16.0f, width() - 36));
-    const float height = (breaks.size() + 1) * (font.lineHeight() + 2);
-    lines_.push_back({visage::Text(text, font, visage::Font::kTopLeft, true), y, height, color});
-    const auto last_line = breaks.empty() ? 0 : breaks.back();
-    const visage::Point end{12 + font.stringWidth(characters.data() + last_line,
-                                        static_cast<int>(characters.size()) - last_line),
-                            y + breaks.size() * font.lineHeight()};
-    y += height;
+    const float row_height = measured.lineHeight() + 2;
+    visage::Point end{12, y};
+    for (auto& row : wrapRows(measured, text.toUtf32(), std::max(16.0f, width() - 36))) {
+      const float row_width = measured.stringWidth(row);
+      end = {12 + row_width, y};
+      lines_.push_back({visage::Text(visage::String(std::move(row)), font, visage::Font::kTopLeft, false),
+                        y, row_height, row_width, color});
+      y += row_height;
+    }
     return end;
   }
 
@@ -8819,19 +8876,25 @@ private:
 
   void addTextLink(std::string_view label, visage::Point& end, float& y, unsigned int color,
                    std::function<void()> action) {
-    const auto font = Font(12);
+    const auto font = Font(12).withDpiScale(document_.dpiScale());
     const auto characters = visage::String(std::string(label)).toUtf32();
-    const float text_width = font.stringWidth(characters.data(), static_cast<int>(characters.size()));
-    const float line_height = font.lineHeight() + 2;
+    const float row_height = font.lineHeight() + 2;
     constexpr float gap = 5;
-    if (end.x + gap + text_width > width() - 24)
+    const float max_width = std::max(16.0f, width() - 36);
+    auto rows = wrapRows(font, characters, max_width);
+    if (rows.empty()) return;
+    if (rows.size() > 1 || end.x + gap + font.stringWidth(rows.front()) > width() - 24)
       end = {12 - gap, y};
-    end.x += gap;
-    const float link_width = std::min(width() - end.x - 24, text_width);
-    links_.push_back({std::string(label), {end.x, end.y, link_width, line_height},
-                      color, std::move(action), true});
-    end.x += link_width;
-    y = std::max(y, end.y + line_height);
+    for (auto& row : rows) {
+      const float x = end.x + gap;
+      const float text_width = font.stringWidth(row);
+      links_.push_back({std::string(label), {x, end.y, text_width, row_height},
+                        color, action, true, visage::String(std::move(row)).toUtf8()});
+      end = {12 - gap, end.y + row_height};
+      y = std::max(y, end.y);
+    }
+    const auto& last = links_.back().bounds;
+    end = {last.right(), last.y()};
   }
 
   void rebuild(bool reset_scroll) {
@@ -8914,7 +8977,7 @@ private:
     for (const auto& link : links_) {
       const auto& b = link.bounds;
       if (link.text_link) {
-        DrawText(canvas, link.label, 12, link.color, b.x(), b.y(), b.width(), b.height(),
+        DrawText(canvas, link.row_label, 12, link.color, b.x(), b.y(), b.width() + 1, b.height(),
                  visage::Font::kTopLeft);
         canvas.setColor(link.color);
         canvas.fill(b.x(), b.bottom() - 2, b.width(), 1);
@@ -11361,7 +11424,7 @@ public:
       setWorkspaceZoom(95);
       openTutorial();
       if (!tutorial_panel_.validateNavigation())
-        errors.emplace_back("tutorial article link or Back failed to restore its starting position");
+        errors.emplace_back("tutorial links overlapped the article, or navigation failed");
       jumpFromTutorial(tutorial::Target::Record);
       if (!tutorial_overlay_.isVisible() || tutorial_section_.parent() != &tutorial_overlay_ ||
           tutorial_highlight_.outline().width() <= 0)
