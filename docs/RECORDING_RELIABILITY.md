@@ -61,7 +61,9 @@ not eligibility requirements.
 
 ## Recover an interrupted take
 
-1. Open **Recover Incomplete Recordings** in the Record panel. If the take was
+1. Open **Recover Incomplete Recordings** in the Record panel. The initial scan
+   uses the instance’s recording folder, shown as **Recording Folder (Default)**
+   when you haven’t chosen a custom location. If the take was
    saved elsewhere, use **Scan folder…** on macOS or Windows and select the
    folder that contains the take. On Linux, enter that path in **Recording Folder**.
 2. Choose **Finalize Take** for one take or **Recover All** for the whole list.

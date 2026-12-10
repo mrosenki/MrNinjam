@@ -654,14 +654,18 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.save_enabled = true;
   state.reload_enabled = true;
   state.replace_form_fields = replace_form_fields;
+  state.default_recordings_directory = mrninjam::core::GetDefaultSessionCaptureDirectory();
   const std::string recordings_directory =
       draft_settings_.recordings_path.empty()
-          ? mrninjam::core::GetDefaultSessionCaptureDirectory()
+          ? state.default_recordings_directory
           : draft_settings_.recordings_path;
   if (recovery_directory_ != recordings_directory) {
     recovery_directory_ = recordings_directory;
     RefreshRecoveryCache();
   }
+  state.recovery_scan_directory = manual_recovery_directory_.empty()
+                                      ? recovery_directory_
+                                      : manual_recovery_directory_;
   state.incomplete_session_captures = incomplete_session_captures_;
   state.raw_session_preflight = raw_session_preflight_;
   state.raw_export_progress = raw_session_exporter_.GetProgress();

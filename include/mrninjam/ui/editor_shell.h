@@ -194,6 +194,8 @@ struct ConnectionEditorViewState {
   bool replace_form_fields = false;
   bool session_interval_progress_valid = false;
   bool session_proposal_synced = false;
+  std::string default_recordings_directory;
+  std::string recovery_scan_directory;
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures;
   std::vector<std::string> recovered_files;

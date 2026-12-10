@@ -99,6 +99,8 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.wav_stem_export_enabled = state.wav_stem_export_enabled;
   session.multitrack_capture_enabled = state.multitrack_capture_enabled;
   session.recordings_path = state.settings.recordings_path;
+  session.default_recordings_directory = state.default_recordings_directory;
+  session.recovery_scan_directory = state.recovery_scan_directory;
   session.recovered_files = state.recovered_files;
   session.recovery_gaps = state.recovery_gaps;
   session.recovery_status = state.recovery_status;

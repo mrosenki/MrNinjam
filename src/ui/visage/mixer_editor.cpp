@@ -5456,6 +5456,10 @@ public:
       if (parent()) parent()->computeLayout();
     }
     path_ = state.recordings_path;
+    default_recordings_directory_ = state.default_recordings_directory;
+    path_editor_.setDefaultText(default_recordings_directory_.empty()
+                                    ? "Default recordings folder"
+                                    : default_recordings_directory_);
     if (!path_editor_.hasKeyboardFocus())
       path_editor_.setText(path_);
     bits_per_sample_ = state.session_capture_bits_per_sample;
@@ -5526,7 +5530,9 @@ public:
       return;
     if (browseBounds().contains(event.position)) {
       if (onBrowsePathRequested) {
-        const std::string selected = onBrowsePathRequested(path_editor_.text().toUtf8());
+        const auto entered = path_editor_.text().toUtf8();
+        const std::string selected = onBrowsePathRequested(
+            entered.empty() ? default_recordings_directory_ : entered);
         if (!selected.empty()) {
           path_editor_.setText(selected);
           if (onPathChanged) onPathChanged(selected);
@@ -5646,7 +5652,7 @@ private:
     DrawDropdown(canvas, std::to_string(bits_per_sample_) +
                  (bits_per_sample_ == 32 ? "-bit float" : "-bit PCM"),
                  format.x(), format.y(), format.width(), format.height());
-    DrawHeading(canvas, "RECORDING FOLDER", 9, kTextMuted, 26, 235, width() - 52, 14);
+    DrawHeading(canvas, path_.empty() ? "RECORDING FOLDER (DEFAULT)" : "RECORDING FOLDER", 9, kTextMuted, 26, 235, width() - 52, 14);
     const auto browse = browseBounds();
     DrawFolderButton(canvas, browse.x(), browse.y(), browse.width(), browse.height(), true);
 
@@ -5694,6 +5700,7 @@ private:
   bool record_enabled_ = true;
   std::string status_;
   std::string path_;
+  std::string default_recordings_directory_;
   std::string saved_path_;
   int bits_per_sample_ = 32;
   double project_sample_rate_ = 0.0;
@@ -5891,7 +5898,12 @@ public:
   }
 
   std::function<void(const std::string&)> onFinalizeRecovery;
-  std::function<void()> onScanRecoveryFolder;
+  void setRecoveryFolderScan(std::function<void()> scan) {
+    on_scan_recovery_folder_ = std::move(scan);
+    redraw();
+  }
+  bool hasRecoveryFolderScan() const { return static_cast<bool>(on_scan_recovery_folder_); }
+
   std::function<void(const std::string&)> onRevealFile;
   std::function<void(const std::string&)> onRawSessionSelected;
   std::function<std::string()> onBrowseRawSession;
@@ -5920,6 +5932,7 @@ public:
 
   void setState(const SessionUiState& state) {
     captures_ = state.incomplete_session_captures;
+    recovery_scan_directory_ = state.recovery_scan_directory;
     if (recovery_status_ != state.recovery_status || recovery_running_ != state.recovery_running ||
         recovered_files_ != state.recovered_files || recovery_gaps_ != state.recovery_gaps) {
       if (!show_recovery_results_ || (recovery_running_ && !state.recovery_running))
@@ -6176,6 +6189,9 @@ private:
     redraw();
   }
 
+  std::function<void()> on_scan_recovery_folder_;
+  std::string recovery_scan_directory_;
+
   const std::vector<RecoveryResult>& visibleRecoveryResults() const {
     return show_recovery_history_ ? last_successful_results_ : recovery_results_;
   }
@@ -6198,11 +6214,12 @@ private:
     if (!show_recovery_results_ && captures_.empty()) {
       DrawText(canvas, "No incomplete recordings found.",
                12.0f, kText, x + 24.0f, y + 62.0f, w - 48.0f, 24.0f);
-      DrawText(canvas, onScanRecoveryFolder
-                           ? "If the take is in a different folder, scan that folder."
-                           : "Check that Recording Folder points to the folder used for the take.",
-               10.0f, kTextMuted, x + 24.0f, y + 94.0f, w - 48.0f, 20.0f);
-      if (onScanRecoveryFolder) {
+      const auto scanned = !on_scan_recovery_folder_
+                               ? "Check that Recording Folder points to the folder used for the take."
+                               : "Scanned " + recovery_scan_directory_;
+      DrawText(canvas, scanned, 10.0f, kTextMuted,
+               x + 24.0f, y + 94.0f, w - 48.0f, 20.0f);
+      if (on_scan_recovery_folder_) {
         const auto scan = recoveryFooterButton(card);
         DrawButton(canvas, "Scan folder…", scan.x(), scan.y(), scan.width(), scan.height());
       }
@@ -6413,8 +6430,8 @@ private:
       return;
     }
     if (recoveryFooterButton(card).contains(point)) {
-      if (!show_recovery_results_ && captures_.empty() && onScanRecoveryFolder) {
-        onScanRecoveryFolder();
+      if (!show_recovery_results_ && captures_.empty() && on_scan_recovery_folder_) {
+        on_scan_recovery_folder_();
         return;
       }
       if (show_recovery_results_ && !recovery_running_) {
@@ -8109,7 +8126,6 @@ public:
     }
     workspace_.addChild(recovery_export_overlay_);
     addChild(server_license_overlay_, false);
-    recovery_export_overlay_.onScanRecoveryFolder = ui_callbacks_.on_recovery_folder_scan_requested;
     recovery_export_overlay_.onFinalizeRecovery = [this](const std::string& path) {
       if (ui_callbacks_.on_recovery_finalize_requested)
         ui_callbacks_.on_recovery_finalize_requested(path);
@@ -8568,6 +8584,7 @@ public:
 
   void setUiCallbacks(MixerUiCallbacks callbacks) {
     ui_callbacks_ = std::move(callbacks);
+    recovery_export_overlay_.setRecoveryFolderScan(ui_callbacks_.on_recovery_folder_scan_requested);
   }
 
   void openRawSession(const std::string& path) {
@@ -9839,6 +9856,12 @@ public:
     event.button_id = visage::kMouseButtonLeft;
     event.button_state = visage::kMouseButtonLeft;
     const auto original_callbacks = ui_callbacks_;
+    auto recovery_callbacks = original_callbacks;
+    recovery_callbacks.on_recovery_folder_scan_requested = [] {};
+    setUiCallbacks(std::move(recovery_callbacks));
+    if (!recovery_export_overlay_.hasRecoveryFolderScan())
+      errors.emplace_back("Recovery folder scan is unavailable after callbacks are installed");
+    setUiCallbacks(original_callbacks);
     int connect_requests = 0;
     int disconnect_requests = 0;
     int save_requests = 0;

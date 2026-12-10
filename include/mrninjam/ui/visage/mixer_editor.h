@@ -201,6 +201,8 @@ struct SessionUiState {
   bool wav_stem_export_enabled = false;
   bool multitrack_capture_enabled = false;
   std::string recordings_path;
+  std::string default_recordings_directory;
+  std::string recovery_scan_directory;
   std::vector<IncompleteCaptureUiState> incomplete_session_captures;
   std::vector<std::string> recovered_files;
   std::vector<mrninjam::core::StemGap> recovery_gaps;

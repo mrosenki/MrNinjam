@@ -6,6 +6,11 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.67 - Native rack preview
+
+- Fix the missing Scan folder action in the recovery dialog.
+- Show the default recording location and identify the folder recovery scanned.
+
 ## 0.3.66 - Native rack preview
 
 - Enable Beat in Chat / Vote for new instances.
