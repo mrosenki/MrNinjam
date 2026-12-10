@@ -38,6 +38,8 @@ target_link_libraries(mrninjam_visage_ui
 if(APPLE)
   target_link_libraries(mrninjam_visage_ui PUBLIC curl)
   target_compile_definitions(mrninjam_visage_ui PRIVATE MRNINJAM_SERVER_DIRECTORY_CURL=1)
+elseif(WIN32)
+  target_link_libraries(mrninjam_visage_ui PUBLIC winhttp)
 else()
   find_package(CURL QUIET)
   if(CURL_FOUND AND NOT CURL_LIBRARIES MATCHES "\\.a$")

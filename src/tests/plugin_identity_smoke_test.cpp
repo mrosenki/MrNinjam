@@ -24,7 +24,7 @@ static_assert(std::string_view(mrninjam::format::clap::kPluginName) ==
 static_assert(std::string_view(mrninjam::format::clap::kPluginDescription) ==
               "MrNinjam independent NINJAM client and multitrack recording effect");
 static_assert(std::string_view(mrninjam::format::clap::kPluginVendor) ==
-              "MrNinjam");
+              "MrOsenki");
 static_assert(std::string_view(mrninjam::format::clap::kPluginUrl) ==
               "https://github.com/mrosenki/MrNinjam");
 static_assert(std::string_view(mrninjam::format::clap::kPluginVersion) ==

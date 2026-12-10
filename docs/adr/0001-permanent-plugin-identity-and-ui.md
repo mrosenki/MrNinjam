@@ -23,7 +23,7 @@ Beginning with version 0.2.1:
 - the bundle filenames are `MrNinjam.clap` and `MrNinjam.vst3`;
 - the CLAP ID is `io.github.mrosenki.mrninjam`;
 - the VST3 CID is `CF3108E94031432BAEC75E1A03E0978F`;
-- the vendor is `MrNinjam`;
+- the vendor is `MrOsenki`;
 - the Visage-backed editor is the sole production editor on macOS, Windows,
   and Linux;
 - production UI sources live under `include/mrninjam/ui/visage/` and

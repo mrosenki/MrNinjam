@@ -10,7 +10,14 @@
 #include <thread>
 #include <utility>
 
-#if MRNINJAM_SERVER_DIRECTORY_CURL
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winhttp.h>
+#include <chrono>
+#elif MRNINJAM_SERVER_DIRECTORY_CURL
 #include <curl/curl.h>
 #endif
 
@@ -51,7 +58,52 @@ int CancelDirectory(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off
 #endif
 
 ServerDirectoryResult FetchServerDirectory(const std::atomic<bool>& cancelled) {
-#if MRNINJAM_SERVER_DIRECTORY_CURL
+#if defined(_WIN32)
+  using InternetHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+  const ServerDirectoryResult failed{{}, "Could not load public rooms. Try Refresh."};
+  const InternetHandle session(
+      WinHttpOpen(L"MrNinjam", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0),
+      WinHttpCloseHandle);
+  if (!session || !WinHttpSetTimeouts(session.get(), 2500, 2500, 2500, 2500))
+    return failed;
+  const InternetHandle connection(
+      WinHttpConnect(session.get(), L"autosong.ninjam.com", INTERNET_DEFAULT_HTTP_PORT, 0),
+      WinHttpCloseHandle);
+  if (!connection) return failed;
+  const InternetHandle request(
+      WinHttpOpenRequest(connection.get(), L"GET", L"/serverlist.php", nullptr,
+                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0),
+      WinHttpCloseHandle);
+  if (!request) return failed;
+  DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+  if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
+      cancelled.load(std::memory_order_relaxed) ||
+      !WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+      !WinHttpReceiveResponse(request.get(), nullptr))
+    return failed;
+
+  DWORD status = 0;
+  DWORD status_size = sizeof(status);
+  if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                           WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX) ||
+      status != HTTP_STATUS_OK)
+    return failed;
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+  std::string body;
+  char buffer[8192];
+  while (!cancelled.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < deadline) {
+    DWORD count = 0;
+    if (!WinHttpReadData(request.get(), buffer, sizeof(buffer), &count) ||
+        count > kMaximumResponse - body.size())
+      return failed;
+    if (count == 0) return {ParseServerDirectory(body), {}};
+    body.append(buffer, count);
+  }
+  return failed;
+#elif MRNINJAM_SERVER_DIRECTORY_CURL
   static const bool ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
   if (!ready) return {{}, "Public rooms are unavailable."};
   const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);

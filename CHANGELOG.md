@@ -8,7 +8,8 @@ independently of the package version.
 
 ## 0.3.71 - Native rack preview
 
-- Use MrNinjam as the host-visible vendor for CLAP and VST3.
+- Use MrOsenki as the host-visible vendor for CLAP and VST3.
+- Enable public room lookup in the Windows build through system WinHTTP.
 
 ## 0.3.70 - Native rack preview
 
