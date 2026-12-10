@@ -1461,8 +1461,8 @@ private:
     const float mode_width = std::floor((w - gap) * 0.57f);
     return {{inset, 8, w, 16}, {inset, 39, w, 25},
             local ? visage::Bounds(inset, 81, w, 24) : visage::Bounds{},
-            {inset, local ? 122.0f : 81.0f, w, 24},
-            {inset, 163, mode_width, 23}, {inset + mode_width + gap, 163, w - mode_width - gap, 23},
+            {inset, local ? 163.0f : 81.0f, w, 24},
+            {inset, 122, mode_width, 23}, {inset + mode_width + gap, 122, w - mode_width - gap, 23},
             {inset, 194, w, 25}, local ? 229.0f : 115.0f};
   }
 
@@ -1498,8 +1498,6 @@ private:
       DrawDropdown(canvas, text, bounds.x(), bounds.y(), bounds.width(), bounds.height());
     };
     label("CUSTOM TRACK NAME", geometry.name);
-    label("MON OUT", geometry.output);
-    selector(outputRouteLabel(), geometry.output);
     if (local) {
       label("DAW INPUT", geometry.input);
       selector(InputRouteLabel(source_channel_index_, source_channel_count_), geometry.input);
@@ -1507,6 +1505,10 @@ private:
       label("BITRATE", geometry.bitrate);
       selector(channelModeLabel(), geometry.mode);
       selector(bitrateLabel(), geometry.bitrate);
+    }
+    label("MON OUT", geometry.output);
+    selector(outputRouteLabel(), geometry.output);
+    if (local) {
       const auto& remove = geometry.remove;
       DrawButton(canvas, "REMOVE SEND", remove.x(), remove.y(), remove.width(), remove.height());
     }
@@ -1885,9 +1887,9 @@ private:
       }
       if (primary || rack_monitor_.mode == RackMonitorMode::Fader) {
         const bool mono = source_channel_count_ == 1;
-        const std::array<float, 2> held{uses_live_meter_ ? left.held() : meter_left,
-                                        uses_live_meter_ ? right.held() : meter_right};
-        const float peak = mono ? held[0] : std::max(held[0], held[1]);
+        const float left_peak = uses_live_meter_ ? left.maximum() : meter_left;
+        const float right_peak = uses_live_meter_ ? right.maximum() : meter_right;
+        const float peak = mono ? left_peak : std::max(left_peak, right_peak);
         const bool clipped = (primary && clip_latched_) || peak >= 1.0f;
         const auto readout = rackPeakReadout(lane);
         DrawText(canvas, clipped ? "CLIP" : FormatRackPeak(peak), 8,
@@ -1895,7 +1897,9 @@ private:
                  readout.width(), readout.height(), visage::Font::kRight);
         DrawRackFader(canvas, 36.5f, top, lane.faderBottom(), gain, accent);
         DrawRackMeter(canvas, rackMeter(lane), mono ? 1 : 2,
-                      {meter_left, meter_right}, held);
+                      {meter_left, meter_right},
+                      {uses_live_meter_ ? left.marker() : meter_left,
+                       uses_live_meter_ ? right.marker() : meter_right});
       } else {
         drawRackMonitorControl(canvas);
       }
@@ -1983,8 +1987,8 @@ private:
     const auto lane = rackLane(primary);
     if ((primary || rack_monitor_.mode == RackMonitorMode::Fader) &&
         rackMeter(lane).hit(event.position, rackPeakReadout(lane))) {
-      (primary ? meter_left_ : monitor_meter_left_).ResetHold();
-      (primary ? meter_right_ : monitor_meter_right_).ResetHold();
+      (primary ? meter_left_ : monitor_meter_left_).ResetPeak();
+      (primary ? meter_right_ : monitor_meter_right_).ResetPeak();
       if (primary && clip_latched_) {
         clip_latched_ = false;
         if (onClipResetRequested) onClipResetRequested(index_);
@@ -4090,8 +4094,8 @@ public:
                   audible_ ? kCyan : BlendColor(kTrack, kCyan, 0.40f));
     const bool mono = click_ && output_route_ >= 8;
     DrawRackMeter(canvas, rackMeter(), mono ? 1 : 2,
-                  {left_.level(), right_.level()}, {left_.held(), right_.held()});
-    const float peak = mono ? left_.held() : std::max(left_.held(), right_.held());
+                  {left_.level(), right_.level()}, {left_.marker(), right_.marker()});
+    const float peak = mono ? left_.maximum() : std::max(left_.maximum(), right_.maximum());
     const auto readout = peakReadout();
     DrawText(canvas, peak >= 1.0f ? "CLIP" : FormatRackPeak(peak), 8,
              peak >= 1.0f ? kRed : kTextMuted, readout.x(), readout.y(),
@@ -4137,8 +4141,8 @@ public:
       drag_ = Drag::Pan;
       updateDrag(point, event.repeatClickCount() == 2);
     } else if (rackMeter().hit(point, peakReadout())) {
-      left_.ResetHold();
-      right_.ResetHold();
+      left_.ResetPeak();
+      right_.ResetPeak();
     } else if (std::abs(point.x - 36) <= 21 &&
                point.y >= kFaderTop - 7 && point.y <= faderBottom() + 7) {
       drag_ = Drag::Gain;
@@ -4151,9 +4155,12 @@ public:
   void mouseUp(const visage::MouseEvent&) override { drag_ = Drag::None; }
 
   void timerCallback() override {
-    const bool active = left_.level() >= 0.001f || right_.level() >= 0.001f;
-    left_.Advance(0.033f);
-    right_.Advance(0.033f);
+    const auto now = std::chrono::steady_clock::now();
+    const float seconds = std::chrono::duration<float>(now - last_meter_advance_).count();
+    last_meter_advance_ = now;
+    const bool active = left_.marker() >= 0.001f || right_.marker() >= 0.001f;
+    left_.Advance(seconds);
+    right_.Advance(seconds);
     if (active && CanPaintMeter(*this)) redraw();
   }
 
@@ -4215,6 +4222,7 @@ private:
   int output_count_ = 2;
   PeakMeterBallistics left_;
   PeakMeterBallistics right_;
+  std::chrono::steady_clock::time_point last_meter_advance_ = std::chrono::steady_clock::now();
 };
 
 class VerticalSplitGrip : public visage::Frame {
