@@ -614,6 +614,10 @@ void DrawMonoMeter(visage::Canvas& canvas, float x, float y, float width, float 
 
 constexpr float kRackStripWidth = 135.0f;
 constexpr float kRackStripMinHeight = 380.0f;
+constexpr float kRackStripRadius = 10.0f;
+constexpr float kRackStripBorderInset = 1.5f;
+constexpr float kSettingsTabHeight = 16.0f;
+constexpr float kSettingsButtonGap = 7.0f;
 constexpr float kRackFaderMaxLength = 323.0f;
 enum class RackMonitorMode { Slider, Rotary, Fader };
 
@@ -1044,10 +1048,10 @@ public:
   void draw(visage::Canvas& canvas) override {
     canvas.setColor(rack_accent_ ? BlendColor(kPanelRaised, rack_accent_, 0.10f)
                                 : kPanelRaised);
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 10.0f);
+    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), kRackStripRadius);
     canvas.setColor(rack_accent_ ? BlendColor(kBorder, rack_accent_, 0.46f) : kBorder);
     canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                  12.0f, 1.0f);
+                                  kNativeRack ? kRackStripRadius : 12.0f, 1.0f);
 
     if (kNativeRack) {
       drawRackStrip(canvas);
@@ -1055,6 +1059,11 @@ public:
         const float edge = settings_tab_.y();
         canvas.setColor(visage::Brush::vertical(0x00101e27, 0xb0101e27));
         canvas.fill(2, edge - 17, width() - 4, 17);
+        canvas.saveState();
+        canvas.trimClampBounds(0, settings_tab_.bottom(), width(), height() - settings_tab_.bottom());
+        canvas.setColor(visage::Brush::vertical(0xff2b4953, 0xff1c333d));
+        drawRackStripInterior(canvas);
+        canvas.restoreState();
       }
       return;
     }
@@ -1238,6 +1247,22 @@ public:
       if (settings_refresh_pending_) refreshStripVisuals();
       else redraw();
     }
+  }
+
+  std::array<float, 6> rackControlYInWindow() const {
+    const auto primary = rackLane(true);
+    const auto monitor = rackLane(false);
+    const auto y = [&](float position) {
+      return positionInWindow().y + position * windowScale();
+    };
+    return {y(primary.faderTop()), y(primary.faderBottom()), y(primary.bottom - 28),
+            y(monitor.top), y(monitor.bottom - 44), y(monitor.bottom - 28)};
+  }
+
+  bool settingsFooterHasClearance() const {
+    const float gap = std::round(height() - kSettingsTabHeight) -
+                      (rackLane(false).bottom - 6);
+    return gap + 0.5f >= kSettingsButtonGap;
   }
 
   std::vector<std::string> validateSettingsOverlay() {
@@ -1507,8 +1532,6 @@ private:
     redraw();
   }
 
-  static constexpr float kSettingsTabHeight = 16;
-
   struct SettingsLayout {
     visage::Bounds name;
     visage::Bounds input;
@@ -1542,13 +1565,19 @@ private:
     const float view_height = std::clamp(available - kSettingsTabHeight, 0.0f, geometry.height);
     const float tab_top = std::round(height() - kSettingsTabHeight -
                                      view_height * settings_progress_);
-    settings_tab_.setBounds(2, tab_top, std::max(0.0f, width() - 4), kSettingsTabHeight);
+    settings_tab_.setBounds(0, tab_top, width(), kSettingsTabHeight);
     if (view_height <= 0) return;
     settings_scroll_.setBounds(0, tab_top + kSettingsTabHeight, width(), view_height);
     settings_board_.setBounds(0, 0, width(), geometry.height);
     settings_scroll_.setScrollableHeight(geometry.height, view_height);
-    settings_scroll_.setScrollBarBounds(width() - 7, 0, 7, view_height);
+    settings_scroll_.setScrollBarBounds(width() - 8, 1, 5, std::max(0.0f, view_height - 9));
     name_editor_.setBounds(geometry.name);
+  }
+
+  void drawRackStripInterior(visage::Canvas& canvas, float y_offset = 0) const {
+    constexpr float inset = kRackStripBorderInset;
+    canvas.roundedRectangle(inset, inset - y_offset, width() - 2 * inset,
+                            height() - 2 * inset, kRackStripRadius - inset);
   }
 
   void drawSettingsTab(visage::Canvas& canvas) {
@@ -1557,13 +1586,13 @@ private:
     const bool hovered = canvas.pointerHoveredIn(bounds);
     const bool pressed = canvas.pointerPressedIn(bounds);
     canvas.setColor(BlendColor(kPanelRaised, kCyan, pressed ? 0.26f : hovered ? 0.16f : 0.06f));
-    canvas.roundedRectangle(0, 0, w, kSettingsTabHeight, 4);
+    drawRackStripInterior(canvas, settings_tab_.y());
     canvas.setColor(hovered || rack_settings_visible_ ? ActiveButtonBorder(kCyan) : kBorder);
-    canvas.roundedRectangleBorder(0.5f, 0.5f, w - 1, kSettingsTabHeight - 1, 4, 1);
+    canvas.fill(kRackStripBorderInset, 0, w - 2 * kRackStripBorderInset, 1);
     if (w < 24) return;
     const char* label = rack_settings_visible_ || settings_progress_ > 0
         ? (kind_ == Kind::Local ? "SEND SETTINGS" : "REMOTE CHANNEL SETTINGS")
-        : "SETTINGS";
+        : (kind_ == Kind::Local ? "SEND SETTINGS" : "REMOTE SETTINGS");
     DrawFittedHeading(canvas, label, 8, 7, dpiScale(), hovered ? kText : 0xffa6cbd1,
                       {6, 0, w - 21, kSettingsTabHeight});
     const float x = w - 9;
@@ -1577,8 +1606,6 @@ private:
   void drawSettingsBoard(visage::Canvas& canvas) {
     const bool local = kind_ == Kind::Local;
     const auto geometry = settingsLayout();
-    canvas.setColor(visage::Brush::vertical(0xff2b4953, 0xff1c333d));
-    canvas.roundedRectangle(1, -4, width() - 2, geometry.height + 4, 7);
     const auto label = [&](const char* text, const visage::Bounds& field) {
       DrawText(canvas, text, 9, kTextMuted, field.x(), field.y() - 15, field.width(), 14);
     };
@@ -1847,7 +1874,10 @@ private:
     constexpr float start = 55.0f;
     // Leave the extra vertical space available to the settings overlay.
     constexpr float band_height = 43.0f + kRackFaderMaxLength + 77.0f;
-    const float end = std::clamp(height() - 12, kRackStripMinHeight - 12,
+    // The lowest button ends six units above the lane bottom.
+    constexpr float footer_clearance = kSettingsTabHeight + kSettingsButtonGap - 6;
+    const float end = std::clamp(height() - footer_clearance,
+                                 kRackStripMinHeight - footer_clearance,
                                  start + 2 * band_height);
     if (presentation.mode == RackMonitorMode::Fader)
       return {(start + end) / 2, end};
@@ -11435,6 +11465,36 @@ public:
     return errors;
   }
 
+  std::vector<std::string> validateSettingsZoomLayout() {
+    std::vector<std::string> errors;
+    if (!kNativeRack || input_panel_.rows().empty() || remote_panel_.rows().empty()) return errors;
+    const int original_zoom = zoom_percent_;
+    for (const int zoom : {50, 150}) {
+      setWorkspaceZoom(zoom);
+      for (auto* panel : {&input_panel_, &remote_panel_})
+        for (const auto& row : panel->rows()) row->advanceMeterAnimation(0.25f);
+      auto& send = *input_panel_.rows().front();
+      auto& receive = *remote_panel_.rows().front();
+      const auto send_y = send.rackControlYInWindow();
+      const auto receive_y = receive.rackControlYInWindow();
+      const auto at_zoom = " at " + std::to_string(zoom) + "% zoom";
+      if (!send.settingsFooterHasClearance() || !receive.settingsFooterHasClearance())
+        errors.emplace_back("Settings tab is too close to the channel buttons" + at_zoom);
+      for (std::size_t i = 0; i < send_y.size(); ++i) {
+        if (std::abs(send_y[i] - receive_y[i]) > 1.0f) {
+          errors.emplace_back("Send and Receive controls are vertically misaligned" + at_zoom);
+          break;
+        }
+      }
+      for (auto* row : {&send, &receive}) {
+        auto overlay_errors = row->validateSettingsOverlay();
+        for (auto& error : overlay_errors) errors.push_back(std::move(error) + at_zoom);
+      }
+    }
+    setWorkspaceZoom(original_zoom);
+    return errors;
+  }
+
   std::vector<std::string> validateInteractions() {
     std::vector<std::string> errors;
     const LayoutPreferences original_layout_preferences = layout_preferences_;
@@ -12190,6 +12250,10 @@ MixerEditor::~MixerEditor() = default;
 
 std::vector<std::string> MixerEditor::validateLayout() const {
   return content_->validateLayout();
+}
+
+std::vector<std::string> MixerEditor::validateSettingsZoomLayout() {
+  return content_->validateSettingsZoomLayout();
 }
 
 std::vector<std::string> MixerEditor::validateInteractions() {

@@ -302,6 +302,7 @@ public:
   ~MixerEditor() override;
 
   std::vector<std::string> validateLayout() const;
+  std::vector<std::string> validateSettingsZoomLayout();
   std::vector<std::string> validateInteractions();
   void setPanelVisibility(bool show_session, bool show_recording);
   void setRowsCollapsed(bool send, bool receive, bool chat);

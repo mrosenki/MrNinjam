@@ -264,6 +264,13 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
     screenshot.save(path.string());
     std::cout << "Rendered " << path << '\n';
 
+    if (test.height == 270 || std::string_view(test.name) == "large") {
+      for (const auto& error : editor.validateSettingsZoomLayout()) {
+        std::cerr << test.name << ": " << error << '\n';
+        ++failures;
+      }
+    }
+
     if (!test.rows_collapsed && !test.remote_focus && test.height >= 460) {
       const auto interaction_errors = editor.validateInteractions();
       for (const auto& error : interaction_errors) {
