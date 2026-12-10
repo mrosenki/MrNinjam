@@ -219,18 +219,20 @@ Use v61 as the visual baseline and retain the later native design decisions:
   transitions, and Monitor Masters divider limits at short and tall sizes.
 - [ ] Run connected checks for ALL SENDS broadcast and audition, per-channel
   state, routing, public server selection and licence, and Chat / Vote.
-- [ ] Run a connected recording through session mix, stems and RAW. Check
-  recovery, RAW export and saved-take reveal. Verify file manager integration
-  on Linux.
+- [x] Complete the unified recording recovery workflow. REAPER testing approved
+  single-recording recovery, checkbox selection, and the wider dialog at fixed
+  scale in 0.3.69.
+- [ ] Run a connected recording through session mix, stems and RAW in Bitwig.
+  Check manual RAW export and the saved-take folder action. Verify file
+  manager integration on Linux.
 - [ ] Verify tutorial search, Back, and target highlighting at both pinned
-  edges. Capture native tutorial screenshots using synthetic data after
-  visual sign-off. Use example paths for recording and recovery views. Check
-  screenshots for real user names and home directory paths before publishing.
+  edges. Use live links and highlights for control guidance.
 - [ ] Recheck Bitwig focus recovery and nested scrolling in both hosts.
   Compare REAPER trackpad scrolling with mouse-wheel scrolling using the
   host's mouse-event throttling setting as a test variable.
-- [ ] Remove superseded UI paths once their native replacements are verified.
-  Rerun local tests and host checks, and verify Windows and Linux builds.
+- [x] Retire the superseded editor and build the native rack by default.
+- [ ] Verify Windows and Linux builds and run the final supported-host smoke
+  tests.
 
 ### `0.4.x` onward — Session-driven reliability and interoperability
 
