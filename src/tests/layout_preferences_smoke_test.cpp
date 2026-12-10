@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -81,6 +82,18 @@ int main() {
     std::cerr << "Standard MrNinjam preferences did not round-trip\n";
     fs::remove_all(root, error);
     return 2;
+  }
+
+  {
+    std::ofstream older_layout(standard_path, std::ios::app);
+    older_layout << "input_row_weight=0.35\n"
+                    "remote_row_weight=0.45\n"
+                    "chat_row_weight=0.20\n";
+  }
+  if (LoadLayoutPreferences(standard_path) != standard_preferences) {
+    std::cerr << "Obsolete stacked-editor keys changed restored rack preferences\n";
+    fs::remove_all(root, error);
+    return 6;
   }
 
   const fs::path missing_override = root / "custom" / "missing-layout.conf";

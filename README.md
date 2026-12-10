@@ -6,9 +6,8 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The local native UI preview is version `0.3.65` and uses the
-`MRNINJAM_EXPERIMENTAL_NATIVE_RACK` CMake option. It is a development-stage
-source-code preview, not a production-ready release. The GPL-licensed source is
+The native rack is the editor in all builds. This is a development-stage
+source-code preview. The GPL-licensed source is
 available for inspection, building, testing, and contribution, but the project
 does not provide official CLAP or VST3 binaries. Binary packaging,
 representative host testing, release notices, reproducible codec resolution,

@@ -7,8 +7,8 @@ MrNinjam has one CLAP-native implementation and two packaged formats:
 - CLAP
 - VST3 through clap-wrapper
 
-`MRNINJAM_ENABLE_VST3` defaults to `ON`. The Visage-backed editor is the
-single production editor on every platform. `MRNINJAM_BUILD_UI_HARNESS`
+`MRNINJAM_ENABLE_VST3` defaults to `ON`. The Visage native rack is the
+editor on every platform and needs no CMake editor option. `MRNINJAM_BUILD_UI_HARNESS`
 optionally builds its standalone test harness; it does not select a different
 production UI.
 

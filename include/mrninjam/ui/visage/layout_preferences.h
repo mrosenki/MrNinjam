@@ -21,9 +21,6 @@ struct LayoutPreferences {
   int monitor_views = 1;
   float monitor_split = 0.50f;
   float server_split = 0.50f;
-  float input_row_weight = 0.34f;
-  float remote_row_weight = 0.46f;
-  float chat_row_weight = 0.20f;
 
   std::array<int, 7> rack_order{6, 0, 1, 2, 3, 4, 5};
   std::vector<int> local_send_order;

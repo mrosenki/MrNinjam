@@ -30,8 +30,6 @@ namespace {
 
 using namespace visage::dimension;
 
-constexpr bool kNativeRack = MRNINJAM_EXPERIMENTAL_NATIVE_RACK;
-
 float EaseOut(float fraction) {
   const float remaining = 1.0f - std::clamp(fraction, 0.0f, 1.0f);
   return 1.0f - remaining * remaining * remaining;
@@ -73,21 +71,19 @@ void TrackSurfaceHover(visage::Frame& frame, bool& hovered) {
 
 unsigned int BlendColor(unsigned int from, unsigned int to, float amount);
 
-constexpr unsigned int kPage = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff0b1319 : 0xff111820;
-constexpr unsigned int kPageGlow = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff14232c : 0xff182731;
-constexpr unsigned int kPanel = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff14232c : 0xff1d2832;
-constexpr unsigned int kPanelRaised = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff1c303b : 0xff24333e;
-constexpr unsigned int kBorder = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff46646e : 0xff3b4b56;
-constexpr unsigned int kText = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xffeaf2f4 : 0xfff2f0e9;
-constexpr unsigned int kTextMuted = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xffa5bbc3 : 0xffaab5bb;
-constexpr unsigned int kCyan = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff56c7d0 : 0xff45c2d3;
-constexpr unsigned int kAmber = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xfff2aa4d : 0xfff2ad4f;
-constexpr unsigned int kTrack = MRNINJAM_EXPERIMENTAL_NATIVE_RACK ? 0xff102029 : 0xff10171d;
+constexpr unsigned int kPage = 0xff0b1319;
+constexpr unsigned int kPageGlow = 0xff14232c;
+constexpr unsigned int kPanel = 0xff14232c;
+constexpr unsigned int kPanelRaised = 0xff1c303b;
+constexpr unsigned int kBorder = 0xff46646e;
+constexpr unsigned int kText = 0xffeaf2f4;
+constexpr unsigned int kTextMuted = 0xffa5bbc3;
+constexpr unsigned int kCyan = 0xff56c7d0;
+constexpr unsigned int kAmber = 0xfff2aa4d;
+constexpr unsigned int kTrack = 0xff102029;
 constexpr unsigned int kGreen = 0xff54c58a;
 constexpr unsigned int kRed = 0xffef6262;
 constexpr unsigned int kYellow = 0xffe5cf62;
-constexpr unsigned int kMeterBlue = 0xff3188c8;
-constexpr unsigned int kMeterGreen = 0xff4fca78;
 constexpr unsigned int kMeterOrange = 0xfff28a3c;
 constexpr unsigned int kOverlay = 0xee121a21;
 constexpr float kMaximumFaderDb = 6.0f;
@@ -193,28 +189,15 @@ void DrawPanSlider(visage::Canvas& canvas, float x, float y, float width, float 
   const float clamped = std::clamp(pan, -1.0f, 1.0f);
   const float center = x + width * 0.5f;
   const float knob = center + width * 0.5f * clamped;
-  if (kNativeRack) {
-    canvas.setColor(0xff243d47);
-    canvas.roundedRectangle(x, y, width, 7, 3.5f);
-    canvas.setColor(kBorder);
-    canvas.roundedRectangleBorder(x, y, width, 7, 3.5f, 1);
-    canvas.setColor(accent);
-    canvas.circle(knob - 7, y - 3.5f, 14);
-    canvas.setColor(BlendColor(accent, kText, 0.56f));
-    canvas.roundedRectangleBorder(knob - 7, y - 3.5f, 14, 14, 7, 1);
-    return;
-  }
-  canvas.setColor(kTrack);
-  canvas.roundedRectangle(x, y, width, 6.0f, 3.0f);
-  if (std::abs(knob - center) > 0.5f) {
-    canvas.setColor(accent);
-    canvas.roundedRectangle(std::min(center, knob), y,
-                            std::abs(knob - center), 6.0f, 3.0f);
-  }
-  canvas.setColor(kTextMuted);
-  canvas.roundedRectangle(center - 1.0f, y - 3.0f, 2.0f, 12.0f, 1.0f);
-  canvas.setColor(kText);
-  canvas.circle(knob - 7.0f, y - 4.0f, 14.0f);
+  canvas.setColor(0xff243d47);
+  canvas.roundedRectangle(x, y, width, 7, 3.5f);
+  canvas.setColor(kBorder);
+  canvas.roundedRectangleBorder(x, y, width, 7, 3.5f, 1);
+  canvas.setColor(accent);
+  canvas.circle(knob - 7, y - 3.5f, 14);
+  canvas.setColor(BlendColor(accent, kText, 0.56f));
+  canvas.roundedRectangleBorder(knob - 7, y - 3.5f, 14, 14, 7, 1);
+  return;
 }
 
 void DrawRackFader(visage::Canvas& canvas, float x, float top, float bottom,
@@ -302,8 +285,6 @@ std::optional<float> ParsePan(const std::string& value) {
   return std::clamp(amount, -100.0f, 100.0f) / 100.0f;
 }
 
-enum class DisclosureDirection { Left, Right, Down };
-
 class InlineEditorCoordinator {
  public:
   void begin(const void* owner, std::function<void()> commit) {
@@ -341,34 +322,6 @@ class InlineEditorCoordinator {
   const void* active_owner_ = nullptr;
   std::function<void()> active_commit_;
 };
-
-void DrawDisclosureArrow(visage::Canvas& canvas, float center_x, float center_y,
-                         DisclosureDirection direction, float extent = 5.5f) {
-  const float half = extent * 0.58f;
-  if (direction == DisclosureDirection::Down) {
-    canvas.roundedTriangle(center_x - extent, center_y - half,
-                           center_x + extent, center_y - half,
-                           center_x, center_y + extent, 0.8f);
-  }
-  else if (direction == DisclosureDirection::Right) {
-    canvas.roundedTriangle(center_x - half, center_y - extent,
-                           center_x - half, center_y + extent,
-                           center_x + extent, center_y, 0.8f);
-  }
-  else {
-    canvas.roundedTriangle(center_x + half, center_y - extent,
-                           center_x + half, center_y + extent,
-                           center_x - extent, center_y, 0.8f);
-  }
-}
-
-void DrawDisclosureTriangle(visage::Canvas& canvas, float center_x, float center_y,
-                            bool expanded, float extent = 5.5f) {
-  DrawDisclosureArrow(canvas, center_x, center_y,
-                      expanded ? DisclosureDirection::Down
-                               : DisclosureDirection::Right,
-                      extent);
-}
 
 std::string FormatSampleRate(double sample_rate) {
   if (!std::isfinite(sample_rate) || sample_rate <= 0.0)
@@ -415,11 +368,11 @@ void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float
                 float width, float height, bool active = false,
                 unsigned int accent = kCyan, bool enabled = true,
                 bool accent_outline = false) {
-  const float radius = kNativeRack ? 6.0f : 8.0f;
-  const auto fill = active ? (kNativeRack ? BlendColor(kPanelRaised, accent, 0.20f) : accent)
+  const float radius = 6.0f;
+  const auto fill = active ? (BlendColor(kPanelRaised, accent, 0.20f))
                            : kPanelRaised;
-  const bool pressed = kNativeRack && enabled && canvas.pointerPressedIn({x, y, width, height});
-  const bool hovered = kNativeRack && enabled && canvas.pointerHoveredIn({x, y, width, height});
+  const bool pressed = enabled && canvas.pointerPressedIn({x, y, width, height});
+  const bool hovered = enabled && canvas.pointerHoveredIn({x, y, width, height});
   canvas.setColor(enabled ? BlendColor(fill, accent, pressed ? 0.32f : hovered ? 0.14f : 0.0f)
                           : kTrack);
   canvas.roundedRectangle(x, y, width, height, radius);
@@ -427,7 +380,7 @@ void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float
                           : kPanelRaised);
   canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f,
                                 radius, 1.0f);
-  const auto text = active ? (kNativeRack ? BlendColor(accent, kText, 0.28f) : kPage) : kText;
+  const auto text = active ? (BlendColor(accent, kText, 0.28f)) : kText;
   DrawText(canvas, label, 11.0f, enabled ? text : kTextMuted, x, y, width, height,
            visage::Font::kCenter);
 }
@@ -510,12 +463,6 @@ void DrawFolderButton(visage::Canvas& canvas, float x, float y, float width, flo
   }
 }
 
-float MeterPosition(float amplitude) {
-  if (amplitude <= 0.00001f)
-    return 0.0f;
-  const float db = 20.0f * std::log10(amplitude);
-  return std::clamp((db + 54.0f) / 54.0f, 0.0f, 1.0f);
-}
 
 unsigned int BlendColor(unsigned int from, unsigned int to, float amount) {
   const float t = std::clamp(amount, 0.0f, 1.0f);
@@ -528,88 +475,6 @@ unsigned int BlendColor(unsigned int from, unsigned int to, float amount) {
   const unsigned int green = channel((from >> 8U) & 0xffU, (to >> 8U) & 0xffU);
   const unsigned int blue = channel(from & 0xffU, to & 0xffU);
   return (alpha << 24U) | (red << 16U) | (green << 8U) | blue;
-}
-
-unsigned int MeterColor(float position) {
-  struct Stop {
-    float position;
-    unsigned int color;
-  };
-  static constexpr Stop stops[] = {
-      {0.0f, kMeterBlue},
-      {0.78f, kCyan},
-      {0.89f, kMeterGreen},
-      {0.945f, kMeterGreen},
-      {0.982f, kYellow},
-      {0.997f, kMeterOrange},
-      {1.0f, kRed},
-  };
-  const float clamped = std::clamp(position, 0.0f, 1.0f);
-  for (std::size_t index = 1; index < std::size(stops); ++index) {
-    if (clamped <= stops[index].position) {
-      const float span = stops[index].position - stops[index - 1].position;
-      return BlendColor(stops[index - 1].color, stops[index].color,
-                        span > 0.0f ? (clamped - stops[index - 1].position) / span : 1.0f);
-    }
-  }
-  return kRed;
-}
-
-void DrawMeterFill(visage::Canvas& canvas, float x, float y, float width, float height,
-                   float level, bool vertical) {
-  const float clamped = std::clamp(level, 0.0f, 1.0f);
-  if (clamped <= 0.0f) return;
-  canvas.setColor(MeterColor(clamped));
-  if (vertical)
-    canvas.roundedRectangle(x, y + height * (1.0f - clamped), width,
-                            std::max(1.0f, height * clamped), 1.0f);
-  else
-    canvas.roundedRectangle(x, y, std::max(1.0f, width * clamped),
-                            height, 1.0f);
-}
-
-void DrawStereoMeter(visage::Canvas& canvas, float x, float y, float width, float height,
-                     float left, float right, bool vertical) {
-  const float levels[2] = { MeterPosition(left), MeterPosition(right) };
-  canvas.setColor(kTrack);
-  canvas.roundedRectangle(x, y, width, height, 3.0f);
-  for (int channel = 0; channel < 2; ++channel) {
-    const float level = levels[channel];
-    if (vertical) {
-      const float lane_width = (width - 3.0f) * 0.5f;
-      const float lane_x = x + 1.0f + channel * (lane_width + 1.0f);
-      DrawMeterFill(canvas, lane_x, y + 1.0f, lane_width, height - 2.0f, level, true);
-    }
-    else {
-      const float lane_height = (height - 3.0f) * 0.5f;
-      const float lane_y = y + 1.0f + channel * (lane_height + 1.0f);
-      DrawMeterFill(canvas, x + 1.0f, lane_y, width - 2.0f, lane_height, level, false);
-    }
-  }
-  canvas.setColor(BlendColor(kTextMuted, kRed, 0.55f));
-  if (vertical)
-    canvas.roundedRectangle(x + 1.0f, y + 1.0f, width - 2.0f, 1.0f, 0.5f);
-  else
-    canvas.roundedRectangle(x + width - 2.0f, y + 1.0f, 1.0f, height - 2.0f, 0.5f);
-}
-
-void DrawMonoMeter(visage::Canvas& canvas, float x, float y, float width, float height,
-                   float level, bool vertical) {
-  const float position = MeterPosition(level);
-  canvas.setColor(kTrack);
-  canvas.roundedRectangle(x, y, width, height, 3.0f);
-  if (vertical) {
-    DrawMeterFill(canvas, x + 1.0f, y + 1.0f, width - 2.0f, height - 2.0f,
-                  position, true);
-  } else {
-    DrawMeterFill(canvas, x + 1.0f, y + 1.0f, width - 2.0f, height - 2.0f,
-                  position, false);
-  }
-  canvas.setColor(BlendColor(kTextMuted, kRed, 0.55f));
-  if (vertical)
-    canvas.roundedRectangle(x + 1.0f, y + 1.0f, width - 2.0f, 1.0f, 0.5f);
-  else
-    canvas.roundedRectangle(x + width - 2.0f, y + 1.0f, 1.0f, height - 2.0f, 0.5f);
 }
 
 constexpr float kRackStripWidth = 135.0f;
@@ -763,7 +628,7 @@ public:
 
   void resized() override {
     ScrollableFrame::resized();
-    if (kNativeRack) {
+    {
       constexpr float inset = 8;
       constexpr float bar_width = 8;
       setScrollBarBounds(std::max(0.0f, width() - bar_width - 1), inset, bar_width,
@@ -772,7 +637,7 @@ public:
   }
 
   bool mouseWheel(const visage::MouseEvent& event) override {
-    if (kNativeRack && IsHorizontalWheel(event))
+    if (IsHorizontalWheel(event))
       return false;
     return ScrollableFrame::mouseWheel(event);
   }
@@ -844,7 +709,7 @@ public:
         monitor_meter_left_(state.monitor_activity_left),
         monitor_meter_right_(state.monitor_activity_right) {
     configureLayout();
-    if (kNativeRack) configureTrackNameEditor({});
+    configureTrackNameEditor({});
     configureValueEditors();
   }
 
@@ -1003,10 +868,6 @@ public:
     monitor_meter_left_.Push(state.monitor_activity_left);
     monitor_meter_right_.Push(state.monitor_activity_right);
     if (isVisible() != available_) setVisible(available_);
-    if (!kNativeRack) {
-      layout().setHeight(available_ ? 178_px : 0_px);
-      layout().setMarginBottom(available_ ? 10_px : 0_px);
-    }
     refreshStripVisuals();
   }
 
@@ -1040,7 +901,7 @@ public:
   }
 
   void refreshStripVisuals() {
-    if (kNativeRack && !CanPaintMeter(*this)) {
+    if (!CanPaintMeter(*this)) {
       settings_refresh_pending_ = true;
       return;
     }
@@ -1055,84 +916,20 @@ public:
     canvas.roundedRectangle(0.0f, 0.0f, width(), height(), kRackStripRadius);
     canvas.setColor(rack_accent_ ? BlendColor(kBorder, rack_accent_, 0.46f) : kBorder);
     canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                  kNativeRack ? kRackStripRadius : 12.0f, 1.0f);
+                                  kRackStripRadius, 1.0f);
 
-    if (kNativeRack) {
-      drawRackStrip(canvas);
-      if (settings_scroll_.isVisible() && settings_progress_ > 0) {
-        const float edge = settings_tab_.y();
-        canvas.setColor(visage::Brush::vertical(0x00101e27, 0xb0101e27));
-        canvas.fill(2, edge - 17, width() - 4, 17);
-        canvas.saveState();
-        canvas.trimClampBounds(0, settings_tab_.bottom(), width(), height() - settings_tab_.bottom());
-        canvas.setColor(visage::Brush::vertical(0xff2b4953, 0xff1c333d));
-        drawRackStripInterior(canvas);
-        canvas.restoreState();
-      }
-      return;
+    drawRackStrip(canvas);
+    if (settings_scroll_.isVisible() && settings_progress_ > 0) {
+      const float edge = settings_tab_.y();
+      canvas.setColor(visage::Brush::vertical(0x00101e27, 0xb0101e27));
+      canvas.fill(2, edge - 17, width() - 4, 17);
+      canvas.saveState();
+      canvas.trimClampBounds(0, settings_tab_.bottom(), width(), height() - settings_tab_.bottom());
+      canvas.setColor(visage::Brush::vertical(0xff2b4953, 0xff1c333d));
+      drawRackStripInterior(canvas);
+      canvas.restoreState();
     }
-
-    if (kind_ == Kind::Local) {
-      std::string source_label = "Choose DAW input  ▾";
-      for (const auto& choice : source_menu_choices_)
-        if (choice.selected) { source_label = choice.label + "  ▾"; break; }
-      DrawButton(canvas, source_label, 16.0f, 42.0f, 142.0f, 20.0f);
-      DrawButton(canvas, channelModeLabel() + "  ▾", 16.0f, 68.0f, 86.0f, 20.0f);
-      DrawButton(canvas, bitrateLabel() + "  ▾", 106.0f, 68.0f, 52.0f, 20.0f);
-    }
-    else {
-      DrawText(canvas, title_, 17.0f, kText, 16.0f, 13.0f, 150.0f, 24.0f);
-      DrawText(canvas, detail_, 12.0f, kTextMuted, 16.0f, 36.0f, 150.0f, 18.0f);
-    }
-    const float action_y = 140.0f;
-    DrawToggle(canvas, enabled_, 16.0f, action_y);
-    DrawText(canvas, server_limited_ ? "SERVER LIMIT" : (enabled_ ? "ON" : "OFF"),
-             11.0f, server_limited_ ? kAmber : kTextMuted, 57.0f, action_y - 1.0f,
-             server_limited_ ? 100.0f : 45.0f, 20.0f);
-    if (kind_ == Kind::Local)
-      DrawButton(canvas, "REMOVE", 98.0f, 138.0f, 60.0f, 24.0f);
-
-    const float control_x = kind_ == Kind::Remote ? 172.0f : 190.0f;
-    const float available = std::max(0.0f, width() - control_x - 18.0f);
-    constexpr float lane_gap = 42.0f;
-    const float group_width = (available - lane_gap) * 0.5f;
-    const float monitor_x = control_x + group_width + lane_gap;
-    const float pulse = 0.58f + 0.28f * std::sin(activity_phase_);
-    const float meter_left =
-        uses_live_meter_ ? meter_left_.level() : primary_level_ * pulse;
-    const float meter_right = uses_live_meter_
-                                  ? meter_right_.level()
-                                  : primary_level_ *
-                                        (0.72f + 0.20f * std::sin(activity_phase_ + 1.3f));
-    const float meter_height = 140.0f;
-    if (source_channel_count_ == 1)
-      DrawMonoMeter(canvas, control_x - 22.0f, 18.0f, 8.0f, meter_height, meter_left, true);
-    else
-      DrawStereoMeter(canvas, control_x - 25.0f, 18.0f, 12.0f, meter_height,
-                      meter_left, meter_right, true);
-    if (kind_ == Kind::Local && overload_.any()) {
-      canvas.setColor(kRed);
-      canvas.roundedRectangle(control_x - 27.0f, 8.0f, 16.0f, 7.0f, 2.0f);
-    }
-    const float monitor_meter_left =
-        uses_live_meter_ ? monitor_meter_left_.level() : monitor_level_ * pulse;
-    const float monitor_meter_right =
-        uses_live_meter_
-            ? monitor_meter_right_.level()
-            : monitor_level_ *
-                  (0.72f + 0.20f * std::sin(activity_phase_ + 1.3f));
-    if (source_channel_count_ == 1)
-      DrawMonoMeter(canvas, monitor_x - 22.0f, 18.0f, 8.0f,
-                    meter_height, monitor_meter_left, true);
-    else
-      DrawStereoMeter(canvas, monitor_x - 25.0f, 18.0f, 12.0f,
-                      meter_height, monitor_meter_left,
-                      monitor_meter_right, true);
-    drawControlGroup(canvas, kind_ == Kind::Remote ? "RECORD" : "SEND",
-                     primary_level_, control_x, group_width, kAmber);
-    drawControlGroup(canvas, "MONITOR", monitor_level_, monitor_x,
-                     group_width, kCyan);
-    drawLocalPanMuteSoloAndRouting(canvas, control_x, group_width);
+    return;
   }
 
   void mouseDown(const visage::MouseEvent& event) override {
@@ -1146,59 +943,13 @@ public:
       return;
     if (inline_editor_coordinator_)
       inline_editor_coordinator_->commitActive();
-    if (kNativeRack) {
-      rackMouseDown(event);
-      return;
-    }
-    if (event.repeatClickCount() == 2 && resetContinuousControl(event.position))
-      return;
-
-    if (kind_ == Kind::Local && event.position.x >= 155.0f &&
-        event.position.x <= 184.0f && event.position.y >= 4.0f &&
-        event.position.y <= 166.0f) {
-      if (onClipResetRequested) onClipResetRequested(index_);
-      overload_ = {};
-      redraw();
-      return;
-    }
-
-    if (kind_ == Kind::Local && event.position.x < 170.0f &&
-        event.position.y >= 38.0f && event.position.y < 65.0f) {
-      showSourceMenu(16.0f, 45.0f);
-      return;
-    }
-    if (kind_ == Kind::Local && event.position.x < 170.0f &&
-        event.position.y >= 65.0f && event.position.y < 96.0f) {
-      if (event.position.x < 104.0f)
-        showModeMenu();
-      else
-        showBitrateMenu();
-      return;
-    }
-    if (kind_ == Kind::Local && event.position.x >= 92.0f &&
-        event.position.x < 170.0f && event.position.y > 132.0f) {
-      if (onRemoveRequested) onRemoveRequested(index_);
-      return;
-    }
-    if (event.position.x < 92.0f && event.position.y > 132.0f) {
-      enabled_ = !enabled_;
-      if (onEnabledChanged)
-        onEnabledChanged(index_, enabled_);
-      redraw();
-      return;
-    }
-    if (handleLowerControls(event.position)) return;
-    updateLevels(event.position);
+    rackMouseDown(event);
+    return;
   }
 
   void mouseDrag(const visage::MouseEvent& event) override {
-    if (kNativeRack) {
-      if (rack_drag_)
-        updateRackControl(*rack_drag_, event.position, false);
-    } else if (primary_drag_active_ || monitor_drag_active_ || pan_drag_active_ ||
-               send_pan_drag_active_) {
-      updateLevels(event.position);
-    }
+    if (rack_drag_)
+      updateRackControl(*rack_drag_, event.position, false);
   }
 
   void mouseUp(const visage::MouseEvent&) override {
@@ -1222,7 +973,7 @@ public:
   }
 
   void advanceMeterAnimation(float seconds) {
-    if (kNativeRack) {
+    {
       if (monitor_transition_ < 1) {
         monitor_transition_ = std::min(1.0f, monitor_transition_ + seconds / 0.16f);
         positionValueEditors();
@@ -1247,7 +998,7 @@ public:
       monitor_meter_left_.Advance(seconds);
       monitor_meter_right_.Advance(seconds);
     }
-    if (!kNativeRack || CanPaintMeter(*this)) {
+    if (CanPaintMeter(*this)) {
       if (settings_refresh_pending_) refreshStripVisuals();
       else redraw();
     }
@@ -1271,7 +1022,7 @@ public:
 
   std::vector<std::string> validateSettingsOverlay() {
     std::vector<std::string> errors;
-    if (!kNativeRack || width() <= 0 || height() <= 0)
+    if (width() <= 0 || height() <= 0)
       return errors;
     advanceMeterAnimation(0.25f);
     const auto original_name = rack_track_name_;
@@ -1383,9 +1134,7 @@ public:
     // Source selection now opens an explicit popup; it intentionally does not
     // mutate until a menu item is selected.
 
-    const auto faderPoint = [this](bool primary, float fraction, float legacy_x) {
-      if (!kNativeRack)
-        return visage::Point{legacy_x, 50.0f};
+    const auto faderPoint = [this](bool primary, float fraction) {
       const auto lane = rackLane(primary);
       if (!primary && rack_monitor_.mode != RackMonitorMode::Fader) {
         const float x = rack_monitor_.mode == RackMonitorMode::Slider
@@ -1395,31 +1144,23 @@ public:
       }
       return visage::Point{36.0f, std::lerp(lane.faderBottom(), lane.faderTop(), fraction)};
     };
-    const auto panPoint = [this](bool primary, float legacy_x) {
-      if (!kNativeRack)
-        return visage::Point{legacy_x, 108.0f};
+    const auto panPoint = [this](bool primary) {
       return visage::Point{41.25f, rackLane(primary).bottom - 42.0f};
     };
-    event.position = kNativeRack ? visage::Point{105.0f, rackLane(true).bottom - 17.0f}
-                                 : visage::Point{30.0f, 146.0f};
+    event.position = visage::Point{105.0f, rackLane(true).bottom - 17.0f};
     mouseDown(event);
     if (enabled_ == original_enabled)
       errors.emplace_back(name() + " does not respond to a zero-delta toggle click");
 
-    const float control_x = kind_ == Kind::Remote ? 172.0f : 190.0f;
-    const float available = std::max(0.0f, width() - control_x - 18.0f);
-    const float group_width = (available - 42.0f) * 0.5f;
-
-    const float primary_width = group_width;
-    event.position = faderPoint(true, 0.25f, control_x + primary_width * 0.25f);
+    event.position = faderPoint(true, 0.25f);
     mouseDown(event);
     const float expected_primary = GainForSliderPosition(0.25f, kMaximumFaderDb);
     if (std::abs(primary_level_ - expected_primary) > 0.001f)
       errors.emplace_back(name() + " primary fader does not respond to a zero-delta click");
 
     {
-      const float monitor_x = control_x + group_width + 42.0f;
-      const bool rotary = kNativeRack && rack_monitor_.mode == RackMonitorMode::Rotary;
+
+      const bool rotary = rack_monitor_.mode == RackMonitorMode::Rotary;
       if (rotary) {
         mouseUp(event);
         monitor_level_ = GainForSliderPosition(0.25f, kMaximumFaderDb);
@@ -1431,7 +1172,7 @@ public:
         mouseDrag(event);
         mouseUp(event);
       } else {
-        event.position = faderPoint(false, 0.75f, monitor_x + group_width * 0.75f);
+        event.position = faderPoint(false, 0.75f);
         mouseDown(event);
       }
       if (std::abs(monitor_level_ -
@@ -1440,31 +1181,31 @@ public:
     }
 
     event.repeat_click_count = 2;
-    event.position = faderPoint(true, 0.35f, control_x + primary_width * 0.35f);
+    event.position = faderPoint(true, 0.35f);
     mouseDown(event);
     if (std::abs(primary_level_ - 1.0f) > 0.001f)
       errors.emplace_back(name() + " primary fader does not reset to 0 dB on double click");
 
     {
       monitor_level_ = 0.25f;
-      const float monitor_x = control_x + group_width + 42.0f;
-      event.position = faderPoint(false, 0.35f, monitor_x + group_width * 0.35f);
+
+      event.position = faderPoint(false, 0.35f);
       mouseDown(event);
       if (std::abs(monitor_level_ - 1.0f) > 0.001f)
         errors.emplace_back(name() + " monitor fader does not reset to 0 dB on double click");
     }
 
     {
-      const float local_pan_width = std::max(20.0f, group_width - 70.0f);
+
       send_pan_ = 0.75f;
-      event.position = panPoint(true, control_x + local_pan_width * 0.25f);
+      event.position = panPoint(true);
       mouseDown(event);
       if (std::abs(send_pan_) > 0.001f)
         errors.emplace_back(name() + " send pan fader does not reset to center on double click");
 
       pan_ = 0.75f;
-      const float monitor_x = control_x + group_width + 42.0f;
-      event.position = panPoint(false, monitor_x + local_pan_width * 0.25f);
+
+      event.position = panPoint(false);
       mouseDown(event);
       if (std::abs(pan_) > 0.001f)
         errors.emplace_back(name() + " monitor pan fader does not reset to center on double click");
@@ -1485,8 +1226,7 @@ public:
 
 private:
   void resized() override {
-    if (kNativeRack) layoutSettingsBoard();
-    else if (kind_ == Kind::Local) name_editor_.setBounds(16.0f, 8.0f, 142.0f, 30.0f);
+    layoutSettingsBoard();
     positionValueEditors();
   }
 
@@ -1502,10 +1242,6 @@ private:
     name_editor_.onFocusChange() += [this](bool focused, bool) {
       if (!focused) commitTrackName();
     };
-    if (!kNativeRack) {
-      addChild(name_editor_);
-      return;
-    }
     addChild(settings_scroll_, false);
     settings_scroll_.setOnTop(true);
     addChild(settings_tab_);
@@ -1650,12 +1386,12 @@ private:
       onRemoveRequested(index_);
   }
 
-  visage::Point settingsPopupAnchor(const visage::Bounds& field, visage::Point legacy) const {
-    return kNativeRack ? visage::Point{field.x(), field.bottom()} : legacy;
+  visage::Point settingsPopupAnchor(const visage::Bounds& field) const {
+    return visage::Point{field.x(), field.bottom()};
   }
 
   visage::Frame* settingsMenuAnchor() {
-    return kNativeRack && rack_settings_visible_ ? &settings_board_ : this;
+    return rack_settings_visible_ ? &settings_board_ : this;
   }
 
   void configureValueEditors() {
@@ -1667,7 +1403,7 @@ private:
 
   void configureValueEditor(visage::TextEditor& editor, Readout readout) {
     editor.setFont(Font(10.0f));
-    editor.setJustification(kNativeRack ? visage::Font::kLeft : visage::Font::kRight);
+    editor.setJustification(visage::Font::kLeft);
     editor.setMargin(4.0f, 2.0f);
     editor.setMultiLine(false);
     editor.setSelectOnFocus(true);
@@ -1701,59 +1437,22 @@ private:
   }
 
   void positionValueEditors() {
-    if (kNativeRack) {
-      for (bool primary : {true, false}) {
-        const auto lane = rackLane(primary);
-        editorFor(primary ? Readout::PrimaryGain : Readout::MonitorGain)
-            .setBounds(rackGainBounds(primary));
-        editorFor(primary ? Readout::PrimaryPan : Readout::MonitorPan)
-            .setBounds(72.0f, lane.bottom - 67.0f, 55.0f, 16.0f);
-      }
-      return;
+    for (bool primary : {true, false}) {
+      const auto lane = rackLane(primary);
+      editorFor(primary ? Readout::PrimaryGain : Readout::MonitorGain)
+          .setBounds(rackGainBounds(primary));
+      editorFor(primary ? Readout::PrimaryPan : Readout::MonitorPan)
+          .setBounds(72.0f, lane.bottom - 67.0f, 55.0f, 16.0f);
     }
-    const float control_x = kind_ == Kind::Remote ? 172.0f : 190.0f;
-    const float available = std::max(0.0f, width() - control_x - 18.0f);
-    const float group_width = std::max(0.0f, (available - 42.0f) * 0.5f);
-    const float monitor_x = control_x + group_width + 42.0f;
-    const float pan_width = std::max(20.0f, group_width - 70.0f);
-    primary_gain_editor_.setBounds(control_x + group_width * 0.5f, 11.0f,
-                                   group_width * 0.5f, 24.0f);
-    monitor_gain_editor_.setBounds(monitor_x + group_width * 0.5f, 11.0f,
-                                   group_width * 0.5f, 24.0f);
-    primary_pan_editor_.setBounds(control_x + pan_width * 0.5f, 74.0f,
-                                  pan_width * 0.5f, 24.0f);
-    monitor_pan_editor_.setBounds(monitor_x + pan_width * 0.5f, 74.0f,
-                                  pan_width * 0.5f, 24.0f);
+    return;
   }
 
   bool openReadoutEditor(visage::Point position) {
-    const float control_x = kind_ == Kind::Remote ? 172.0f : 190.0f;
-    const float available = std::max(0.0f, width() - control_x - 18.0f);
-    const float group_width = std::max(0.0f, (available - 42.0f) * 0.5f);
-    const float monitor_x = control_x + group_width + 42.0f;
-    const float pan_width = std::max(20.0f, group_width - 70.0f);
     std::optional<Readout> readout;
-    if (kNativeRack) {
-      for (Readout control : {Readout::PrimaryGain, Readout::MonitorGain,
-                              Readout::PrimaryPan, Readout::MonitorPan}) {
-        if (editorFor(control).bounds().contains(position))
-          readout = control;
-      }
-    } else if (position.y >= 8.0f && position.y <= 36.0f) {
-      if (position.x >= control_x + group_width * 0.5f &&
-          position.x <= control_x + group_width)
-        readout = Readout::PrimaryGain;
-      else if (position.x >= monitor_x + group_width * 0.5f &&
-               position.x <= monitor_x + group_width)
-        readout = Readout::MonitorGain;
-    }
-    else if (position.y >= 72.0f && position.y <= 101.0f) {
-      if (position.x >= control_x + pan_width * 0.5f &&
-          position.x <= control_x + pan_width)
-        readout = Readout::PrimaryPan;
-      else if (position.x >= monitor_x + pan_width * 0.5f &&
-               position.x <= monitor_x + pan_width)
-        readout = Readout::MonitorPan;
+    for (Readout control : {Readout::PrimaryGain, Readout::MonitorGain,
+                            Readout::PrimaryPan, Readout::MonitorPan}) {
+      if (editorFor(control).bounds().contains(position))
+        readout = control;
     }
     if (!readout)
       return false;
@@ -2189,11 +1888,7 @@ private:
   }
 
   void configureLayout() {
-    if (kNativeRack)
-      return;
-    layout().setHeight(178_px);
-    layout().setFlexShrink(0.0f);
-    layout().setMarginBottom(10_px);
+    return;
   }
 
   void drawControlGroup(visage::Canvas& canvas, const std::string& label, float value,
@@ -2231,7 +1926,7 @@ private:
         redraw();
       }
     };
-    confirm.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode, {16, 91}));
+    confirm.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode));
   }
 
   void showModeMenu() {
@@ -2249,7 +1944,7 @@ private:
       }
       redraw();
     };
-    menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode, {16, 91}));
+    menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode));
   }
 
   void showBitrateMenu() {
@@ -2267,102 +1962,10 @@ private:
       if (onBitrateChanged) onBitrateChanged(index_, bitrate_);
       redraw();
     };
-    menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().bitrate, {106, 91}));
+    menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().bitrate));
   }
 
   std::string outputRouteLabel() const { return OutputRouteLabel(output_pair_index_); }
-
-  void drawPanAndRouting(visage::Canvas& canvas, float control_x, float available) {
-    const float pan_width = std::max(90.0f, available * 0.38f);
-    DrawText(canvas, "PAN", 10.0f, kTextMuted, control_x, 87.0f, pan_width * 0.5f, 16.0f);
-    DrawText(canvas, FormatPan(pan_), 10.0f, kText, control_x + pan_width * 0.5f,
-             87.0f, pan_width * 0.5f, 16.0f, visage::Font::kRight);
-    DrawPanSlider(canvas, control_x, 116.0f, pan_width, pan_, kCyan);
-    const float output_x = control_x + pan_width + 12.0f;
-    const float output_width = std::max(100.0f, available - pan_width - 104.0f);
-    DrawButton(canvas, outputRouteLabel() + "  ▾", output_x, 102.0f, output_width, 28.0f);
-    const float mute_x = output_x + output_width + 8.0f;
-    DrawButton(canvas, "M", mute_x, 102.0f, 38.0f, 28.0f, muted_, kRed);
-    DrawButton(canvas, "S", mute_x + 42.0f, 102.0f, 38.0f, 28.0f, solo_, kAmber);
-    if (kind_ == Kind::Remote && channel_mode_ != 0)
-      DrawText(canvas, channel_mode_ == 1 ? "VOICE CHAT" : "SESSION MODE", 9.0f, kAmber,
-               16.0f, 58.0f, 142.0f, 16.0f);
-  }
-
-  void drawLocalLaneLowerControls(visage::Canvas& canvas, float x, float group_width,
-                                  float pan, bool muted, bool solo, unsigned int accent) {
-    constexpr float button_width = 30.0f;
-    constexpr float button_gap = 4.0f;
-    constexpr float control_gap = 6.0f;
-    const float pan_width =
-        std::max(20.0f, group_width - button_width * 2.0f - button_gap - control_gap);
-    DrawText(canvas, "PAN", 10.0f, kTextMuted, x, 78.0f, pan_width * 0.5f, 16.0f);
-    const bool primary = x < (kind_ == Kind::Remote ? 190.0f : 208.0f);
-    if (!isEditing(primary ? Readout::PrimaryPan : Readout::MonitorPan))
-      DrawText(canvas, FormatPan(pan), 10.0f, kText, x + pan_width * 0.5f,
-               78.0f, pan_width * 0.5f, 16.0f, visage::Font::kRight);
-    DrawPanSlider(canvas, x, 108.0f, pan_width, pan, accent);
-    const float button_x = x + pan_width + control_gap;
-    DrawButton(canvas, "M", button_x, 94.0f, button_width, 28.0f, muted, kRed);
-    DrawButton(canvas, "S", button_x + button_width + button_gap, 94.0f,
-               button_width, 28.0f, solo, kAmber);
-  }
-
-  void drawLocalPanMuteSoloAndRouting(visage::Canvas& canvas, float control_x,
-                                      float group_width) {
-    const float monitor_x = control_x + group_width + 42.0f;
-    drawLocalLaneLowerControls(canvas, control_x, group_width, send_pan_,
-                               send_muted_, send_solo_, kAmber);
-    drawLocalLaneLowerControls(canvas, monitor_x, group_width, pan_, muted_, solo_, kCyan);
-    const char* audition_off =
-        kind_ == Kind::Remote ? "AUDITION RECORD" : "AUDITION SEND";
-    const char* audition_on =
-        kind_ == Kind::Remote ? "AUDITIONING RECORD" : "AUDITIONING SEND";
-    DrawButton(canvas, audition_send_ ? audition_on : audition_off,
-               control_x, 136.0f, group_width, 28.0f,
-               audition_send_, kAmber);
-    DrawButton(canvas, outputRouteLabel() + "  ▾", monitor_x, 136.0f, group_width, 28.0f);
-  }
-
-  bool resetContinuousControl(visage::Point position) {
-    const float control_x = kind_ == Kind::Remote ? 172.0f : 190.0f;
-    const float available = std::max(0.0f, width() - control_x - 18.0f);
-    const float group_width = (available - 42.0f) * 0.5f;
-    const float primary_width = group_width;
-    if (position.y >= 35.0f && position.y <= 75.0f &&
-        position.x >= control_x && position.x <= control_x + primary_width) {
-      primary_level_ = 1.0f;
-      if (onPrimaryLevelChanged) onPrimaryLevelChanged(index_, 1.0);
-      redraw();
-      return true;
-    }
-    const float monitor_x = control_x + group_width + 42.0f;
-    if (position.y >= 35.0f && position.y <= 75.0f &&
-        position.x >= monitor_x && position.x <= monitor_x + group_width) {
-      monitor_level_ = 1.0f;
-      if (onMonitorLevelChanged) onMonitorLevelChanged(index_, 1.0);
-      redraw();
-      return true;
-    }
-    {
-      const float local_pan_width = std::max(20.0f, group_width - 70.0f);
-      if (position.y >= 88.0f && position.y <= 128.0f &&
-          position.x >= control_x && position.x <= control_x + local_pan_width) {
-        send_pan_ = 0.0f;
-        if (onSendPanChanged) onSendPanChanged(index_, 0.0);
-        redraw();
-        return true;
-      }
-      if (position.y >= 88.0f && position.y <= 128.0f &&
-          position.x >= monitor_x && position.x <= monitor_x + local_pan_width) {
-        pan_ = 0.0f;
-        if (onPanChanged) onPanChanged(index_, 0.0);
-        redraw();
-        return true;
-      }
-      return false;
-    }
-  }
 
   void showOutputMenu(float x, float y) {
     visage::PopupMenu menu;
@@ -2630,7 +2233,7 @@ public:
                10, kTextMuted, 4, height() - 20, width() - 8, 18, visage::Font::kCenter);
       return;
     }
-    if (kNativeRack) {
+    {
       constexpr float diameter = 42;
       constexpr float circle = 6.2831853f;
       const float y = (height() - diameter) * 0.5f;
@@ -2650,43 +2253,6 @@ public:
                13, kText, 51, y + 18, width() - 51, 22);
       return;
     }
-    const float diameter = std::min(height() - 8.0f, 70.0f);
-    const float x = 4.0f;
-    const float y = (height() - diameter) * 0.5f;
-    const bool dense = height() < 68.0f;
-    const int beats = std::max(1, bpi_);
-    constexpr float two_pi = 6.2831853f;
-    const int current_beat = std::min(beats - 1, static_cast<int>(progress_ * beats));
-    for (int beat = 0; beat < beats; ++beat) {
-      if (beat == current_beat)
-        continue;
-      const float start = -1.5707963f + two_pi * static_cast<float>(beat) / beats;
-      canvas.setColor(beat < current_beat ? kCyan : kBorder);
-      canvas.arc(x, y, diameter, 5.0f, start + 0.04f,
-                 two_pi / beats - 0.08f, true);
-    }
-    const float current_start =
-        -1.5707963f + two_pi * static_cast<float>(current_beat) / beats;
-    canvas.setColor(kAmber);
-    canvas.arc(x, y, diameter, 5.0f, current_start + 0.025f,
-               two_pi / beats - 0.05f, true);
-    DrawText(canvas, std::to_string(current_beat + 1), dense ? 17.0f : 20.0f,
-             kText, x, y + (dense ? 9.0f : 16.0f),
-             diameter, 24.0f, visage::Font::kCenter);
-    DrawText(canvas, "OF " + std::to_string(beats), 8.0f, kTextMuted,
-             x, y + (dense ? 32.0f : 39.0f), diameter, 13.0f,
-             visage::Font::kCenter);
-
-    const float text_x = x + diameter + 12.0f;
-    DrawText(canvas, "INTERVAL", dense ? 8.0f : 9.0f, kTextMuted,
-             text_x, y + (dense ? 4.0f : 8.0f),
-             width() - text_x, 14.0f);
-    DrawText(canvas, bpm_text_ + " BPM", dense ? 13.0f : 15.0f, kText,
-             text_x, y + (dense ? 19.0f : 24.0f),
-             width() - text_x, 20.0f);
-    DrawText(canvas, std::to_string(beats) + " BPI", dense ? 10.0f : 11.0f,
-             kCyan, text_x, y + (dense ? 39.0f : 46.0f),
-             width() - text_x, 16.0f);
   }
 
   void timerCallback() override {
@@ -2694,7 +2260,7 @@ public:
                                        !uses_live_backend_ || progress_valid_);
     if (next == progress_) return;
     progress_ = next;
-    if (!kNativeRack || CanPaintMeter(*this)) redraw();
+    if (CanPaintMeter(*this)) redraw();
   }
 
   float progress() const { return progress_; }
@@ -2777,7 +2343,7 @@ public:
   }
 
   void resized() override {
-    if (kNativeRack) {
+    {
       const auto buttons = rackButtons();
       const float available = buttons.io - buttons.connection.right() - 26.0f;
       interval_.setVisible(!compact_ && available >= 132.0f);
@@ -2785,87 +2351,23 @@ public:
                           std::max(0.0f, std::min(170.0f, available)), height());
       return;
     }
-    const float interval_width = std::min(235.0f, width() * 0.34f);
-    const float button_width = std::clamp(width() * 0.18f, 94.0f, 150.0f);
-    const float centered_interval_x =
-        width() < 700.0f ? button_width + 12.0f
-                         : (width() - interval_width) * 0.5f;
-    const float interval_x = std::clamp(
-        centered_interval_x, button_width + 12.0f,
-        std::max(button_width + 12.0f,
-                 metronomeButtonX() - interval_width - 4.0f));
-    interval_.setBounds(interval_x, 0.0f, interval_width,
-                        std::min(height(), 60.0f));
   }
 
   bool metronomeButtonVisible() const {
-    if (kNativeRack) {
+    {
       const auto b = rackButtons();
       return b.io >= b.connection.right() && b.metronome >= b.io + b.io_width;
     }
-    return metronomeButtonX() >= interval_.right() + 3.5f &&
-           metronomeButtonX() > buttonWidth() + 8.0f;
   }
 
   void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) {
-      drawRackBar(canvas);
-      return;
-    }
-    const float button_width = buttonWidth();
-    const float io_width = 76.0f;
-    const float io_x = width() - button_width - io_width - 10.0f;
-    DrawText(canvas, "MrNinjam  " + state_.version_text, 8.0f, kTextMuted,
-             0.0f, 0.0f, button_width + 30.0f, 14.0f);
-    const std::string connection_label = connectionButtonLabel();
-    const bool connection_error =
-        state_.connection_state_text == "InvalidAuth" ||
-        state_.connection_state_text == "CantConnect" ||
-        state_.connection_state_text == "Unavailable";
-    DrawButton(canvas, connection_label, 0.0f, 15.0f, button_width, 36.0f,
-               session_open_ || state_.connection_state_text == "Connected" ||
-                   connection_error,
-               connection_error ? kRed : kCyan, true, true);
-    DrawButton(canvas, "I/O " + std::to_string(state_.active_daw_input_channel_count) +
-                           "x" + std::to_string(state_.active_daw_output_channel_count),
-               io_x, 15.0f, io_width, 36.0f);
-    DrawButton(canvas, state_.recording_active ? "RECORDING" : "RECORD",
-               width() - button_width, 15.0f, button_width, 36.0f,
-               recording_open_ || state_.recording_active,
-               state_.recording_active ? kRed : kAmber, true, true);
-    const float metronome_x = metronomeButtonX();
-    if (metronomeButtonVisible()) {
-      DrawButton(canvas, state_.metronome_enabled ? "MET ON" : "MET OFF",
-                 metronome_x, 20.0f, 54.0f, 26.0f,
-                 state_.metronome_enabled, kCyan);
-    }
+    drawRackBar(canvas);
+    return;
   }
 
   void mouseDown(const visage::MouseEvent& event) override {
-    if (kNativeRack) {
-      rackMouseDown(event);
-      return;
-    }
-    if (!event.isLeftButton() || event.position.y < 10.0f || event.position.y > 58.0f)
-      return;
-    const float button_width = buttonWidth();
-    const float io_width = 76.0f;
-    const float io_x = width() - button_width - io_width - 10.0f;
-    const float metronome_x = metronomeButtonX();
-    if (event.position.x <= button_width && onSession)
-      onSession();
-    else if (metronomeButtonVisible() &&
-             event.position.x >= metronome_x &&
-             event.position.x <= metronome_x + 54.0f) {
-      state_.metronome_enabled = !state_.metronome_enabled;
-      redraw();
-      if (onMetronomeEnabledChanged)
-        onMetronomeEnabledChanged(state_.metronome_enabled);
-    }
-    else if (event.position.x >= io_x && event.position.x <= io_x + io_width && onIo)
-      onIo();
-    else if (event.position.x >= width() - button_width && onRecord)
-      onRecord();
+    rackMouseDown(event);
+    return;
   }
 
   visage::Bounds guideIoBounds() const {
@@ -2874,14 +2376,8 @@ public:
   }
 
   void showIoPopup(visage::PopupMenu menu) {
-    if (kNativeRack) {
-      menu.show(this, {rackButtons().io, height()});
-      return;
-    }
-    const float button_width = std::clamp(width() * 0.18f, 94.0f, 150.0f);
-    const float io_width = 76.0f;
-    const float io_x = width() - button_width - io_width - 10.0f;
-    menu.show(this, {io_x, 54.0f});
+    menu.show(this, {rackButtons().io, height()});
+    return;
   }
 
   void mouseEnter(const visage::MouseEvent&) override {
@@ -3092,16 +2588,6 @@ private:
     else if (hit(b.compact, b.size) && onCompact) onCompact();
   }
 
-  float buttonWidth() const {
-    return std::clamp(width() * 0.18f, 94.0f, 150.0f);
-  }
-
-  float metronomeButtonX() const {
-    constexpr float io_width = 76.0f;
-    const float io_x = width() - buttonWidth() - io_width - 10.0f;
-    return io_x - 58.0f;
-  }
-
   std::string connectionButtonLabel() const {
     if (state_.connection_state_text == "Connected") return "CONNECTED";
     if (state_.connection_state_text == "Connecting") return "CONNECTING";
@@ -3119,124 +2605,11 @@ private:
   bool recording_open_ = false;
 };
 
-class AudioProcessingWarning : public visage::Frame {
-public:
-  AudioProcessingWarning() : Frame("audio-processing-warning") {
-    setIgnoresMouseEvents(true, true);
-  }
-
-  void draw(visage::Canvas& canvas) override {
-    canvas.setColor(kPanelRaised);
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 8.0f);
-    canvas.setColor(kAmber);
-    canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f,
-                                  height() - 1.0f, 8.0f, 1.0f);
-    DrawText(canvas, "Audio processing paused", 11.0f, kAmber,
-             12.0f, 5.0f, width() - 24.0f, 16.0f);
-    DrawText(canvas,
-             "The DAW audio engine may be stopped. Audio and metronome are inactive.",
-             9.0f, kTextMuted, 12.0f, 22.0f, width() - 24.0f, 16.0f);
-  }
-};
-
 class SidePanelColumn : public visage::Frame {
 public:
-  SidePanelColumn(std::string name, unsigned int accent)
-      : Frame(std::move(name)), accent_(accent) {
+  explicit SidePanelColumn(std::string name) : Frame(std::move(name)) {
     setFlexLayout(true);
     layout().setPadding(2_px);
-  }
-
-  void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) return;
-    canvas.setColor(kPanel);
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
-    canvas.setColor(accent_);
-    canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                  16.0f, 1.5f);
-  }
-
-private:
-  unsigned int accent_;
-};
-
-class PanelTab : public visage::Frame {
-public:
-  enum class Side { Left, Right };
-
-  PanelTab(std::string name, Side side, unsigned int accent)
-      : Frame(std::move(name)), side_(side), accent_(accent) {
-    setOnTop(true);
-  }
-
-  std::function<void()> onPressed;
-
-  void setActive(bool active) {
-    active_ = active;
-    redraw();
-  }
-
-  void draw(visage::Canvas& canvas) override {
-    canvas.setColor(active_ ? accent_ : BlendColor(accent_, kPanel, 0.12f));
-    const float rail_x = side_ == Side::Left ? 0.0f : width() - 7.0f;
-    canvas.rectangle(rail_x, 0.0f, 7.0f, height());
-    const float tab_y = height() * 0.5f - 24.0f;
-    canvas.roundedRectangle(0.0f, tab_y, width(), 48.0f, 6.0f);
-    canvas.setColor(kPage);
-    const bool points_outward =
-        (side_ == Side::Left && active_) || (side_ == Side::Right && active_);
-    const float arrow_x = side_ == Side::Left ? width() - 8.0f : 8.0f;
-    const bool points_left =
-        (side_ == Side::Left && points_outward) ||
-        (side_ == Side::Right && !points_outward);
-    DrawDisclosureArrow(canvas, arrow_x, height() * 0.5f,
-                        points_left ? DisclosureDirection::Left
-                                    : DisclosureDirection::Right,
-                        4.5f);
-  }
-
-  void mouseDown(const visage::MouseEvent& event) override {
-    if (event.isLeftButton() && onPressed)
-      onPressed();
-  }
-
-  void mouseEnter(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::Pointing);
-  }
-
-  void mouseExit(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::Arrow);
-  }
-
-private:
-  Side side_;
-  unsigned int accent_;
-  bool active_ = true;
-};
-
-class RowDivider : public visage::Frame {
-public:
-  explicit RowDivider(std::string name) : Frame(std::move(name)) { setOnTop(true); }
-
-  std::function<void(float)> onDragged;
-
-  void draw(visage::Canvas& canvas) override {
-    canvas.setColor(kBorder);
-    canvas.roundedRectangle(width() * 0.5f - 24.0f, height() * 0.5f - 1.5f,
-                            48.0f, 3.0f, 1.5f);
-  }
-
-  void mouseDrag(const visage::MouseEvent& event) override {
-    if (onDragged)
-      onDragged(event.relativePosition().y);
-  }
-
-  void mouseEnter(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::VerticalResize);
-  }
-
-  void mouseExit(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::Arrow);
   }
 };
 
@@ -3315,386 +2688,6 @@ private:
   bool dragging_ = false;
   float start_width_ = 0;
   float start_x_ = 0;
-};
-
-class GroupControlStrip {
-public:
-  using Settings = mrninjam::core::MixerGroupSettings;
-  Settings settings;
-  std::function<void(const Settings&)> changed;
-  void pushPeaks(float left, float right) {
-    peak_left_.Push(left);
-    peak_right_.Push(right);
-  }
-
-  void advanceMeters(float seconds) {
-    peak_left_.Advance(seconds);
-    peak_right_.Advance(seconds);
-  }
-
-  void draw(visage::Canvas& canvas, float width, float top, bool remote) const {
-    const float cell = (width - 20.0f) / 5.0f;
-    DrawText(canvas, remote ? "RECORD" : "SEND", 10.0f, kAmber,
-             10, top, cell, 15);
-    DrawText(canvas, FormatLevelCompact(static_cast<float>(settings.gain)),
-             10.0f, kText, 10, top, cell, 15, visage::Font::kRight);
-    DrawSlider(canvas, 10, top + 23, cell,
-               SliderPositionForGain(static_cast<float>(settings.gain), kMaximumFaderDb),
-               kAmber, SliderPositionForGain(1.0f, kMaximumFaderDb));
-    DrawStereoMeter(canvas, 18 + cell, top + 11, std::max(1.0f, cell - 16),
-                    16, peak_left_.level(), peak_right_.level(),
-                    std::max(peak_left_.level(), peak_right_.level()) >= 1.0f);
-    drawPan(canvas, 10 + 2 * cell, cell - 8, top, "PAN", settings.pan, kAmber);
-    drawPan(canvas, 10 + 3 * cell, cell - 8, top, "MON PAN", settings.monitor_pan, kCyan);
-    if (remote) {
-      DrawButton(canvas, "M", 10 + 4 * cell, top + 4, cell * 0.46f, 25,
-                 settings.muted, kRed);
-      DrawButton(canvas, "S", 10 + 4.5f * cell, top + 4, cell * 0.46f, 25,
-                 settings.solo, kAmber);
-      DrawButton(canvas, settings.receive ? "Receive ON" : "Receive OFF",
-                 10, top + 37, 2 * cell - 6, 24, settings.receive, kCyan);
-      DrawButton(canvas, "Audition Record", 10 + 2 * cell, top + 37,
-                 3 * cell - 6, 24, settings.receive && settings.audition, kAmber);
-    }
-  }
-
-  bool mouseDown(const visage::MouseEvent& event, float width, float top, bool remote) {
-    drag_cell_ = -1;
-    if (event.position.y < top || !event.isLeftButton()) return false;
-    const float cell = (width - 20.0f) / 5.0f;
-    if (cell <= 0.0f) return true;
-    const float column = (event.position.x - 10) / cell;
-    if (column < 0 || column >= 5) return true;
-    if (remote && event.position.y >= top + 37) {
-      if (column < 2) settings.receive = !settings.receive;
-      else if (settings.receive) settings.audition = !settings.audition;
-      else return true;
-    } else if (remote && column >= 4) {
-      if (column < 4.5f) settings.muted = !settings.muted;
-      else settings.solo = !settings.solo;
-    } else {
-      drag_cell_ = static_cast<int>(column);
-      if (drag_cell_ == 1 || drag_cell_ == 4) {
-        drag_cell_ = -1;
-        return true;
-      }
-      update(event.position.x, width, event.repeatClickCount() == 2);
-      return true;
-    }
-    if (changed) changed(settings);
-    return true;
-  }
-
-  bool mouseDrag(float x, float width) {
-    if (drag_cell_ < 0) return false;
-    update(x, width, false);
-    return true;
-  }
-
-  void mouseUp() { drag_cell_ = -1; }
-
-private:
-  static void drawPan(visage::Canvas& canvas, float x, float width, float top,
-                      const char* label, double pan, unsigned int accent) {
-    DrawText(canvas, label, 9, kTextMuted, x, top, width, 15);
-    DrawPanSlider(canvas, x, top + 23, width, static_cast<float>(pan), accent);
-  }
-
-  void update(float x, float width, bool reset) {
-    const float cell = (width - 20.0f) / 5.0f;
-    const float position = std::clamp((x - 10) / cell - drag_cell_, 0.0f, 1.0f);
-    if (drag_cell_ == 0)
-      settings.gain = reset ? 1.0 : GainForSliderPosition(position, kMaximumFaderDb);
-    else if (drag_cell_ == 2)
-      settings.pan = reset ? 0.0 : 2.0 * position - 1.0;
-    else
-      settings.monitor_pan = reset ? 0.0 : 2.0 * position - 1.0;
-    if (changed) changed(settings);
-  }
-
-  PeakMeterBallistics peak_left_;
-  PeakMeterBallistics peak_right_;
-  int drag_cell_ = -1;
-};
-
-class ParticipantHeader : public visage::Frame {
-public:
-  struct MonitorControlLayout {
-    float slider_x = 0.0f;
-    float slider_width = 0.0f;
-    float meter_x = 0.0f;
-    float meter_width = 0.0f;
-    float mute_x = 0.0f;
-    float mute_width = 0.0f;
-    bool visible = false;
-  };
-
-  explicit ParticipantHeader(std::string participant)
-      : Frame("participant-" + participant), participant_(std::move(participant)) {
-    if (!kNativeRack) {
-      layout().setHeight(116_px);
-      layout().setFlexShrink(0.0f);
-      layout().setMarginBottom(6_px);
-    }
-    level_editor_.setFont(Font(9.0f));
-    level_editor_.setJustification(kNativeRack ? visage::Font::kLeft : visage::Font::kRight);
-    level_editor_.setMargin(2.0f, 1.0f);
-    level_editor_.setMultiLine(false);
-    level_editor_.setSelectOnFocus(true);
-    level_editor_.setVisible(false);
-    level_editor_.setActive(false);
-    level_editor_.onEnterKey() += [this] { commitLevelEditor(); };
-    level_editor_.onEscapeKey() += [this] { closeLevelEditor(); };
-    level_editor_.onFocusChange() += [this](bool focused, bool) {
-      if (!focused && level_editor_.isVisible() && !closing_level_editor_)
-        commitLevelEditor();
-    };
-    addChild(level_editor_);
-  }
-
-  std::function<void(bool)> onCollapsedChanged;
-  std::function<void(int, bool)> onMutedChanged;
-  std::function<void(int, double)> onLevelChanged;
-
-  void setInlineEditorCoordinator(InlineEditorCoordinator* coordinator) {
-    inline_editor_coordinator_ = coordinator;
-  }
-
-  GroupControlStrip group_controls;
-  std::function<void(int, bool)> onSoloChanged;
-
-  void setUserState(int user_index, bool muted, bool solo, double level) {
-    participant_solo_ = solo;
-    user_index_ = user_index;
-    muted_ = muted;
-    if (!level_editor_.isVisible())
-      level_ = static_cast<float>(level);
-    redraw();
-  }
-
-  void setChannelCount(int count) {
-    channel_count_ = count;
-    redraw();
-  }
-  void setMonitorControlLayout(MonitorControlLayout layout) {
-    monitor_controls_ = layout;
-    positionLevelEditor();
-  }
-  void setActivity(float value) {
-    activity_.Push(value);
-    uses_live_meter_ = true;
-    redraw();
-  }
-
-  bool collapsed() const { return collapsed_; }
-
-  void draw(visage::Canvas& canvas) override {
-    canvas.setColor(BlendColor(kPageGlow, kCyan, collapsed_ ? 0.08f : 0.13f));
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 9.0f);
-    canvas.setColor(kCyan);
-    DrawDisclosureTriangle(canvas, 22.0f, 23.0f, !collapsed_, 5.0f);
-    const float participant_width =
-        monitor_controls_.visible
-            ? std::max(80.0f, monitor_controls_.slider_x - 48.0f)
-            : width() - 180.0f;
-    DrawText(canvas, participant_, 14.0f, kText, 38.0f, 6.0f,
-             participant_width, 21.0f);
-    DrawText(canvas, std::to_string(channel_count_) +
-                         (channel_count_ == 1 ? " channel" : " channels"),
-             10.0f, kTextMuted, 38.0f, 26.0f, participant_width, 16.0f);
-    if (monitor_controls_.visible) {
-      DrawText(canvas, "MONITOR", 9.0f, kTextMuted, monitor_controls_.slider_x,
-               5.0f, monitor_controls_.slider_width, 14.0f);
-      if (!level_editor_.isVisible())
-        DrawText(canvas, FormatLevelCompact(level_), 9.0f, kText,
-                 monitor_controls_.slider_x + monitor_controls_.slider_width * 0.56f,
-                 5.0f, monitor_controls_.slider_width * 0.44f, 14.0f,
-                 visage::Font::kRight);
-      DrawSlider(canvas, monitor_controls_.slider_x, 27.0f,
-                 monitor_controls_.slider_width,
-                 SliderPositionForGain(level_, kMaximumFaderDb), kCyan,
-                 SliderPositionForGain(1.0f, kMaximumFaderDb));
-      const float pulse =
-          uses_live_meter_ ? activity_.level()
-                           : 0.44f + 0.30f * std::sin(phase_);
-      DrawStereoMeter(canvas, monitor_controls_.meter_x, 13.0f,
-                      monitor_controls_.meter_width, 20.0f,
-                      pulse, pulse * 0.82f, false);
-    }
-    DrawButton(canvas, "M", monitor_controls_.mute_x, 10.0f,
-               monitor_controls_.mute_width, 28.0f, muted_, kRed);
-    DrawButton(canvas, "S", soloX(), 10.0f,
-               monitor_controls_.mute_width, 28.0f, participant_solo_, kAmber);
-    group_controls.draw(canvas, width(), 48.0f, true);
-  }
-
-  float soloX() const {
-    return monitor_controls_.mute_x + monitor_controls_.mute_width + 6.0f;
-  }
-
-  void mouseDown(const visage::MouseEvent& event) override {
-    if (!event.isLeftButton())
-      return;
-    if (group_controls.mouseDown(event, width(), 48.0f, true)) { redraw(); return; }
-    if (event.repeatClickCount() == 2 && isLevelValuePosition(event.position)) {
-      openLevelEditor();
-      return;
-    }
-    if (inline_editor_coordinator_)
-      inline_editor_coordinator_->commitActive();
-    if (event.position.x >= soloX() &&
-        event.position.x <= soloX() + monitor_controls_.mute_width &&
-        event.position.y >= 10.0f && event.position.y <= 38.0f) {
-      participant_solo_ = !participant_solo_;
-      if (onSoloChanged && user_index_ >= 0) onSoloChanged(user_index_, participant_solo_);
-      redraw();
-      return;
-    }
-    if (event.position.x >= monitor_controls_.mute_x - 5.0f &&
-        event.position.x <= monitor_controls_.mute_x +
-                                monitor_controls_.mute_width + 5.0f) {
-      muted_ = !muted_;
-      if (onMutedChanged && user_index_ >= 0) onMutedChanged(user_index_, muted_);
-      redraw();
-      return;
-    }
-    if (monitor_controls_.visible &&
-        event.position.y >= 21.0f && event.position.y <= 43.0f &&
-        event.position.x >= monitor_controls_.slider_x - 8.0f &&
-        event.position.x <= monitor_controls_.slider_x +
-                                monitor_controls_.slider_width + 8.0f) {
-      if (event.repeatClickCount() == 2) {
-        level_ = 1.0f;
-        if (onLevelChanged && user_index_ >= 0)
-          onLevelChanged(user_index_, static_cast<double>(level_));
-        redraw();
-        return;
-      }
-      level_drag_active_ = true;
-      updateLevel(event.position.x);
-      return;
-    }
-    toggleCollapsed();
-  }
-
-  void toggleCollapsed() {
-    collapsed_ = !collapsed_;
-    phase_ += 0.8f;
-    redraw();
-    if (onCollapsedChanged)
-      onCollapsedChanged(collapsed_);
-  }
-
-  void mouseDrag(const visage::MouseEvent& event) override {
-    if (group_controls.mouseDrag(event.position.x, width())) { redraw(); return; }
-    if (level_drag_active_)
-      updateLevel(event.position.x);
-  }
-
-  void mouseUp(const visage::MouseEvent&) override {
-    group_controls.mouseUp();
-    level_drag_active_ = false;
-  }
-
-  void mouseEnter(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::Pointing);
-  }
-
-  void mouseExit(const visage::MouseEvent&) override {
-    setCursorStyle(visage::MouseCursor::Arrow);
-  }
-
-  void advanceMeterAnimation(float seconds) {
-    phase_ += 0.24f * (seconds / 0.016f);
-    if (phase_ > 6.2831853f)
-      phase_ -= 6.2831853f;
-    if (uses_live_meter_)
-      activity_.Advance(seconds);
-    redraw();
-  }
-
-private:
-  bool isLevelValuePosition(visage::Point position) const {
-    return monitor_controls_.visible &&
-           position.y >= 2.0f && position.y <= 20.0f &&
-           position.x >= monitor_controls_.slider_x +
-                             monitor_controls_.slider_width * 0.5f &&
-           position.x <= monitor_controls_.slider_x +
-                             monitor_controls_.slider_width + 5.0f;
-  }
-
-  void positionLevelEditor() {
-    level_editor_.setBounds(
-        monitor_controls_.slider_x + monitor_controls_.slider_width * 0.5f,
-        3.0f, monitor_controls_.slider_width * 0.5f, 16.0f);
-  }
-
-  void openLevelEditor() {
-    positionLevelEditor();
-    if (inline_editor_coordinator_) {
-      inline_editor_coordinator_->begin(
-          &level_editor_, [this] { commitLevelEditor(); });
-    }
-    level_editor_.setText(FormatLevelCompact(level_));
-    level_editor_.setActive(true);
-    level_editor_.setVisible(true);
-    level_editor_.requestKeyboardFocus();
-    level_editor_.selectAll();
-    redraw();
-  }
-
-  void commitLevelEditor() {
-    if (!level_editor_.isVisible())
-      return;
-    if (const auto gain = ParseGain(level_editor_.text().toUtf8())) {
-      const bool changed = std::abs(level_ - *gain) > 0.000001f;
-      level_ = *gain;
-      if (changed && onLevelChanged && user_index_ >= 0)
-        onLevelChanged(user_index_, static_cast<double>(level_));
-    }
-    closeLevelEditor();
-  }
-
-  void closeLevelEditor() {
-    if (!level_editor_.isVisible())
-      return;
-    if (inline_editor_coordinator_)
-      inline_editor_coordinator_->end(&level_editor_);
-    closing_level_editor_ = true;
-    level_editor_.setActive(false);
-    level_editor_.setVisible(false);
-    closing_level_editor_ = false;
-    requestKeyboardFocus();
-    redraw();
-  }
-
-  void updateLevel(float mouse_x) {
-    if (!monitor_controls_.visible || monitor_controls_.slider_width <= 0.0f)
-      return;
-    level_ = GainForSliderPosition(
-        (mouse_x - monitor_controls_.slider_x) /
-            monitor_controls_.slider_width,
-        6.0f);
-    if (onLevelChanged && user_index_ >= 0)
-      onLevelChanged(user_index_, static_cast<double>(level_));
-    redraw();
-  }
-
-  std::string participant_;
-  int channel_count_ = 0;
-  bool collapsed_ = false;
-  float phase_ = 0.4f;
-  PeakMeterBallistics activity_;
-  bool uses_live_meter_ = false;
-  int user_index_ = -1;
-  bool muted_ = false;
-  float level_ = 1.0f;
-  bool level_drag_active_ = false;
-  bool closing_level_editor_ = false;
-  InlineEditorCoordinator* inline_editor_coordinator_ = nullptr;
-  visage::TextEditor level_editor_{"participant-monitor-level-value"};
-  MonitorControlLayout monitor_controls_;
-  bool participant_solo_ = false;
 };
 
 // ScrollableFrame supplies vertical clipping and scrolling. This frame adds
@@ -4819,173 +3812,22 @@ private:
 
 class MixerPanel : public visage::Frame, public visage::EventTimer {
 public:
-  struct HeaderControlLayout {
-    float label_x = 0.0f;
-    float slider_x = 0.0f;
-    float slider_width = 0.0f;
-    float meter_x = 0.0f;
-    float meter_width = 0.0f;
-    float mute_x = 0.0f;
-    float mute_width = 0.0f;
-    float add_x = 0.0f;
-    bool show_slider = false;
-    bool show_meter = false;
-  };
-
   explicit MixerPanel(std::string title)
       : Frame("panel-" + title), title_(std::move(title)), scroll_("scroll-" + title_) {
     setFlexLayout(true);
-    const float padding = kNativeRack ? (title_ == "RECEIVE" ? 2 : 5) : 10;
+    const float padding = (title_ == "RECEIVE" ? 2 : 5);
     layout().setPadding(visage::Dimension(padding));
-    layout().setFlexGap(kNativeRack ? 0_px : 6_px);
-    addChild(title_bar_);
+    layout().setFlexGap(0_px);
     addChild(scroll_);
-
-    title_bar_.setName("title-" + title_);
-    title_bar_.addChild(header_level_editor_);
-    title_bar_.layout().setHeight(title_ == "SEND" ? 70_px : 34_px);
-    title_bar_.layout().setFlexShrink(0.0f);
-    configureHeaderLevelEditor();
-    title_bar_.onDraw() = [this](visage::Canvas& canvas) {
-      const HeaderControlLayout controls = headerControlLayout();
-      const float title_width = controls.show_slider
-                                    ? std::max(100.0f, controls.slider_x - 14.0f)
-                                    : title_bar_.width() - 100.0f;
-      canvas.setColor(title_ == "SEND" ? kAmber : kCyan);
-      DrawDisclosureTriangle(canvas, 11.0f, 17.0f, !collapsed_, 5.0f);
-      DrawText(canvas, title_, 19.0f, kText, 22.0f, 0.0f,
-               std::max(70.0f, title_width - 20.0f),
-               34.0f);
-      const std::size_t channel_count = rows_.size();
-      const std::size_t published_count =
-          std::min(channel_count, static_cast<std::size_t>(std::max(0, server_max_local_channels_)));
-      const std::string count = title_ == "SEND"
-          ? (published_count < channel_count
-                 ? std::to_string(published_count) + " OF "
-                 : std::string{}) +
-                std::to_string(channel_count) + (channel_count == 1 ? " SEND" : " SENDS")
-          : std::to_string(channel_count) +
-                (channel_count == 1 ? " CHANNEL" : " CHANNELS");
-      if (title_ == "RECEIVE" && controls.show_slider) {
-        DrawText(canvas, "MONITOR", 9.0f, kTextMuted, controls.label_x,
-                 0.0f, controls.slider_width * 0.56f, 14.0f);
-        if (!header_level_editor_.isVisible())
-          DrawText(canvas, FormatLevelCompact(static_cast<float>(master_return_)),
-                   9.0f, kText, controls.slider_x + controls.slider_width * 0.56f,
-                   0.0f, controls.slider_width * 0.44f, 14.0f,
-                   visage::Font::kRight);
-        DrawSlider(canvas, controls.slider_x, 20.0f, controls.slider_width,
-                   SliderPositionForGain(static_cast<float>(master_return_),
-                                         kMaximumFaderDb),
-                   kCyan, SliderPositionForGain(1.0f, kMaximumFaderDb));
-        if (controls.show_meter) {
-          DrawStereoMeter(canvas, controls.meter_x, 8.0f, controls.meter_width, 18.0f,
-                          master_activity_.level(), master_activity_.level(), false);
-        }
-      }
-      if (title_ == "SEND")
-        DrawButton(canvas, "+ ADD", controls.add_x, 3.0f, 76.0f, 28.0f);
-      if (title_ == "SEND" && controls.show_slider) {
-        DrawText(canvas, "MONITOR", 9.0f, kTextMuted, controls.label_x,
-                 0.0f, controls.slider_width * 0.56f, 14.0f);
-        if (!header_level_editor_.isVisible())
-          DrawText(canvas, FormatLevelCompact(static_cast<float>(input_master_)),
-                   9.0f, kText, controls.slider_x + controls.slider_width * 0.56f,
-                   0.0f, controls.slider_width * 0.44f, 14.0f,
-                   visage::Font::kRight);
-        DrawSlider(canvas, controls.slider_x, 20.0f, controls.slider_width,
-                   SliderPositionForGain(static_cast<float>(input_master_),
-                                         kMaximumFaderDb),
-                   kCyan, SliderPositionForGain(1.0f, kMaximumFaderDb));
-        if (controls.show_meter) {
-          DrawStereoMeter(canvas, controls.meter_x, 8.0f, controls.meter_width,
-                          18.0f, input_activity_left_.level(),
-                          input_activity_right_.level(), false);
-        }
-      }
-      if (!kNativeRack)
-        DrawButton(canvas, "M", controls.mute_x, 3.0f, controls.mute_width,
-                   28.0f, header_muted_, kRed);
-      if (!kNativeRack || title_bar_.width() >= 440.0f)
-        DrawText(canvas, count, 10.0f, kTextMuted, title_bar_.width() - 120.0f, 0.0f,
-                 118.0f, 34.0f, visage::Font::kRight);
-      if (title_ == "SEND" && !collapsed_) send_controls.draw(canvas, title_bar_.width(), 35, false);
-    };
-    title_bar_.onMouseDown() += [this](const visage::MouseEvent& event) {
-      header_slider_drag_active_ = false;
-      if (!event.isLeftButton())
-        return;
-      if (title_ == "SEND" && !collapsed_ && send_controls.mouseDown(event, title_bar_.width(), 35, false)) {
-        title_bar_.redraw();
-        return;
-      }
-      const HeaderControlLayout controls = headerControlLayout();
-      if (event.repeatClickCount() == 2 &&
-          isHeaderValuePosition(event.position)) {
-        openHeaderLevelEditor();
-        return;
-      }
-      if (inline_editor_coordinator_)
-        inline_editor_coordinator_->commitActive();
-      if (title_ == "SEND" && event.position.x >= controls.add_x - 5.0f &&
-          event.position.x <= controls.add_x + 81.0f) {
-        if (onAddRequested) onAddRequested();
-        return;
-      }
-      if (!kNativeRack && event.position.x >= controls.mute_x - 5.0f &&
-          event.position.x <= controls.mute_x + controls.mute_width + 5.0f) {
-        header_muted_ = !header_muted_;
-        if (onMonitorMuteChanged)
-          onMonitorMuteChanged(header_muted_);
-        title_bar_.redraw();
-        return;
-      }
-      if (isHeaderSliderPosition(event.position)) {
-        if (event.repeatClickCount() == 2)
-          resetHeaderSlider();
-        else {
-          header_slider_drag_active_ = true;
-          updateHeaderSlider(event.position.x);
-        }
-        return;
-      }
-      if (event.repeatClickCount() == 2) {
-        setCollapsed(!collapsed_);
-        if (onCollapsedChanged) onCollapsedChanged(collapsed_);
-      } else if (event.position.x <= 34.0f) {
-        setCollapsed(!collapsed_);
-        if (onCollapsedChanged) onCollapsedChanged(collapsed_);
-      }
-    };
-    title_bar_.onMouseDrag() += [this](const visage::MouseEvent& event) {
-      if (send_controls.mouseDrag(event.position.x, title_bar_.width())) { title_bar_.redraw(); return; }
-      if (header_slider_drag_active_)
-        updateHeaderSlider(event.position.x);
-    };
-    title_bar_.onMouseUp() += [this](const visage::MouseEvent&) {
-      send_controls.mouseUp();
-      header_slider_drag_active_ = false;
-    };
-    title_bar_.onMouseMove() += [this](const visage::MouseEvent& event) {
-      title_bar_.setCursorStyle(isHeaderSliderPosition(event.position)
-                                    ? visage::MouseCursor::Pointing
-                                    : visage::MouseCursor::Arrow);
-    };
-    title_bar_.onMouseExit() += [this](const visage::MouseEvent&) {
-      title_bar_.setCursorStyle(visage::MouseCursor::Arrow);
-    };
-
     scroll_.layout().setFlexGrow(1.0f);
     scroll_.scrollableLayout().setFlex(true);
     scroll_.scrollableLayout().setFlexRows(true);
     scroll_.scrollableLayout().setPaddingRight(12_px);
     scroll_.setScrollBarRounding(3.0f);
-    if (kNativeRack) {
-      scroll_.addScrolledChild(rack_);
-      rack_.enableInnerScrollBar();
-      if (title_ == "SEND") configureRackSendGroup();
-      scroll_.onResize() += [this] { layoutRack(); };
-    }
+    scroll_.addScrolledChild(rack_);
+    rack_.enableInnerScrollBar();
+    if (title_ == "SEND") configureRackSendGroup();
+    scroll_.onResize() += [this] { layoutRack(); };
     startTimer(16);
   }
 
@@ -4994,204 +3836,6 @@ public:
     if (send_group_strip_) send_group_strip_->setInlineEditorCoordinator(coordinator);
     for (auto& row : rows_)
       row->setInlineEditorCoordinator(coordinator);
-    for (auto& group : remote_groups_)
-      group->header->setInlineEditorCoordinator(coordinator);
-  }
-
-  HeaderControlLayout headerControlLayout() const {
-    HeaderControlLayout result;
-    const float width = title_bar_.width();
-    if (kNativeRack) {
-      const bool local = title_ == "SEND";
-      const float count_width = width >= 440.0f ? 94.0f : 0.0f;
-      result.add_x = width - count_width - 76.0f;
-      result.mute_width = 30.0f;
-      result.mute_x = (local ? result.add_x - 8.0f : width - count_width) -
-                      result.mute_width;
-      result.slider_x = local ? 96.0f : 140.0f;
-      result.label_x = result.slider_x;
-      const float control_width = result.mute_x - result.slider_x - 8.0f;
-      result.slider_width = std::clamp(control_width * 0.62f, 0.0f, 124.0f);
-      result.meter_x = result.slider_x + result.slider_width + 8.0f;
-      result.meter_width = std::clamp(result.mute_x - result.meter_x - 8.0f,
-                                      0.0f, 72.0f);
-      result.show_slider = false;
-      result.show_meter = false;
-      return result;
-    }
-    result.add_x = width - 205.0f;
-    result.mute_width = 32.0f;
-    result.mute_x = result.add_x - result.mute_width - 8.0f;
-    const float control_end = result.mute_x - 8.0f;
-    constexpr float minimum_x = 108.0f;
-    const float available_width = control_end - minimum_x;
-    float gap = 0.0f;
-    if (available_width >= 210.0f) {
-      result.slider_width = 124.0f;
-      result.meter_width = 72.0f;
-      gap = 14.0f;
-    }
-    else if (available_width >= 168.0f) {
-      result.slider_width = 96.0f;
-      result.meter_width = 60.0f;
-      gap = 12.0f;
-    }
-    else if (available_width >= 126.0f) {
-      result.slider_width = 68.0f;
-      result.meter_width = 48.0f;
-      gap = 10.0f;
-    }
-    else {
-      result.slider_width = 48.0f;
-      result.meter_width = 34.0f;
-      gap = 6.0f;
-    }
-    const float control_width = result.slider_width + gap + result.meter_width;
-    result.show_slider = control_width > 0.0f;
-    result.show_meter = result.show_slider;
-    result.slider_x = control_end - control_width;
-    result.meter_x = result.slider_x + result.slider_width + gap;
-    result.label_x = result.slider_x;
-    return result;
-  }
-
-  void resized() override {
-    positionHeaderLevelEditor();
-  }
-
-  ParticipantHeader::MonitorControlLayout participantMonitorControlLayout() const {
-    if (kNativeRack)
-      return {140.0f, 85.0f, 233.0f, 42.0f, 283.0f, 25.0f, true};
-    const HeaderControlLayout controls = headerControlLayout();
-    return {
-        .slider_x = controls.slider_x,
-        .slider_width = controls.slider_width,
-        .meter_x = controls.meter_x,
-        .meter_width = controls.meter_width,
-        .mute_x = controls.mute_x,
-        .mute_width = controls.mute_width,
-        .visible = controls.show_slider && controls.show_meter,
-    };
-  }
-
-  bool isHeaderSliderPosition(visage::Point position) const {
-    const HeaderControlLayout controls = headerControlLayout();
-    return controls.show_slider &&
-           (title_ == "SEND" || title_ == "RECEIVE") &&
-           position.y >= 12.0f && position.y <= 34.0f &&
-           position.x >= controls.slider_x - 8.0f &&
-           position.x <= controls.slider_x + controls.slider_width + 8.0f;
-  }
-
-  bool isHeaderValuePosition(visage::Point position) const {
-    const HeaderControlLayout controls = headerControlLayout();
-    return controls.show_slider &&
-           (title_ == "SEND" || title_ == "RECEIVE") &&
-           position.y >= 0.0f && position.y <= 16.0f &&
-           position.x >= controls.slider_x + controls.slider_width * 0.5f &&
-           position.x <= controls.slider_x + controls.slider_width + 5.0f;
-  }
-
-  void configureHeaderLevelEditor() {
-    header_level_editor_.setFont(Font(9.0f));
-    header_level_editor_.setJustification(kNativeRack ? visage::Font::kLeft : visage::Font::kRight);
-    header_level_editor_.setMargin(2.0f, 1.0f);
-    header_level_editor_.setMultiLine(false);
-    header_level_editor_.setSelectOnFocus(true);
-    header_level_editor_.setVisible(false);
-    header_level_editor_.setActive(false);
-    header_level_editor_.onEnterKey() += [this] { commitHeaderLevelEditor(); };
-    header_level_editor_.onEscapeKey() += [this] { closeHeaderLevelEditor(); };
-    header_level_editor_.onFocusChange() += [this](bool focused, bool) {
-      if (!focused && header_level_editor_.isVisible() &&
-          !closing_header_level_editor_)
-        commitHeaderLevelEditor();
-    };
-  }
-
-  void positionHeaderLevelEditor() {
-    const HeaderControlLayout controls = headerControlLayout();
-    header_level_editor_.setBounds(
-        controls.slider_x + controls.slider_width * 0.5f, 0.0f,
-        controls.slider_width * 0.5f, 16.0f);
-  }
-
-  void openHeaderLevelEditor() {
-    positionHeaderLevelEditor();
-    if (inline_editor_coordinator_) {
-      inline_editor_coordinator_->begin(
-          &header_level_editor_, [this] { commitHeaderLevelEditor(); });
-    }
-    const float gain = static_cast<float>(
-        title_ == "SEND" ? input_master_ : master_return_);
-    header_level_editor_.setText(FormatLevelCompact(gain));
-    header_level_editor_.setActive(true);
-    header_level_editor_.setVisible(true);
-    header_level_editor_.requestKeyboardFocus();
-    header_level_editor_.selectAll();
-    title_bar_.redraw();
-  }
-
-  void commitHeaderLevelEditor() {
-    if (!header_level_editor_.isVisible())
-      return;
-    if (const auto gain = ParseGain(header_level_editor_.text().toUtf8())) {
-      if (title_ == "SEND") {
-        const bool changed =
-            std::abs(input_master_ - static_cast<double>(*gain)) > 0.000001;
-        input_master_ = static_cast<double>(*gain);
-        if (changed && onInputMasterChanged) onInputMasterChanged(input_master_);
-      }
-      else {
-        const bool changed =
-            std::abs(master_return_ - static_cast<double>(*gain)) > 0.000001;
-        master_return_ = static_cast<double>(*gain);
-        if (changed && onMasterReturnChanged) onMasterReturnChanged(master_return_);
-      }
-    }
-    closeHeaderLevelEditor();
-  }
-
-  void closeHeaderLevelEditor() {
-    if (!header_level_editor_.isVisible())
-      return;
-    if (inline_editor_coordinator_)
-      inline_editor_coordinator_->end(&header_level_editor_);
-    closing_header_level_editor_ = true;
-    header_level_editor_.setActive(false);
-    header_level_editor_.setVisible(false);
-    closing_header_level_editor_ = false;
-    title_bar_.requestKeyboardFocus();
-    title_bar_.redraw();
-  }
-
-  void updateHeaderSlider(float x) {
-    const HeaderControlLayout controls = headerControlLayout();
-    if (!controls.show_slider)
-      return;
-    const float normalized = std::clamp(
-        (x - controls.slider_x) / controls.slider_width, 0.0f, 1.0f);
-    if (title_ == "SEND") {
-      input_master_ = static_cast<double>(
-          GainForSliderPosition(normalized, kMaximumFaderDb));
-      if (onInputMasterChanged) onInputMasterChanged(input_master_);
-    } else if (title_ == "RECEIVE") {
-      master_return_ = static_cast<double>(
-          GainForSliderPosition(normalized, kMaximumFaderDb));
-      if (onMasterReturnChanged) onMasterReturnChanged(master_return_);
-    }
-    title_bar_.redraw();
-  }
-
-  void resetHeaderSlider() {
-    if (title_ == "SEND") {
-      input_master_ = 1.0;
-      if (onInputMasterChanged) onInputMasterChanged(input_master_);
-    } else if (title_ == "RECEIVE") {
-      master_return_ = 1.0;
-      if (onMasterReturnChanged) onMasterReturnChanged(master_return_);
-    }
-    title_bar_.redraw();
   }
 
   bool rackChildrenAnimating() const { return disclosure_animating_; }
@@ -5199,7 +3843,7 @@ public:
   bool rackChildrenCollapsed() const {
     if (send_group_strip_) return send_children_collapsed_;
     return std::all_of(remote_groups_.begin(), remote_groups_.end(),
-                       [](const auto& group) { return group->header->collapsed(); });
+                       [](const auto& group) { return group->collapsed; });
   }
 
   void toggleRackChildren() {
@@ -5210,7 +3854,7 @@ public:
     const bool collapse = !rackChildrenCollapsed();
     bulk_group_change_ = true;
     for (const auto& group : remote_groups_)
-      if (group->header->collapsed() != collapse) group->header->toggleCollapsed();
+      if (group->collapsed != collapse) group->strip->onGroupDisclosure();
     bulk_group_change_ = false;
     layoutRack();
     if (onRackExtentChanged) onRackExtentChanged();
@@ -5224,7 +3868,7 @@ public:
     rack_settings_visible_ = open;
     for (const auto& row : rows_)
       row->setRackSettingsVisible(rack_settings_visible_);
-    if (kNativeRack && rack_settings_visible_)
+    if (rack_settings_visible_)
       scroll_.setYPosition(std::max(0.0f, scroll_.scrollableHeight() - scroll_.height()));
   }
 
@@ -5260,27 +3904,25 @@ public:
 
   void addRow(std::unique_ptr<ChannelStrip> row) {
     row->setActiveOutputChannelCount(active_daw_outputs_);
-    if (kNativeRack) {
-      row->setRackSettingsVisible(rack_settings_visible_);
-      row->onSettingsTabToggled = [this] {
-        if (onSettingsTabToggled) onSettingsTabToggled();
-      };
-      if (send_group_strip_) {
-        reorder_drag_.attach(*row, rack_, [](auto point) { return point.y < 50; },
-            [this] {
-              const auto ordered = localRackRows();
-              return HorizontalRackDrag::Items(ordered.begin(), ordered.end());
-            },
-            [this](auto* source, auto* before) {
-              auto ordered = localRackRows();
-              if (!MoveRackItemBefore(ordered, [](auto* strip) { return strip; }, source, before))
-                return;
-              local_rack_order_.clear();
-              for (const auto* strip : ordered) local_rack_order_.push_back(strip->routeIndex());
-              layoutRack();
-              if (onRackOrderChanged) onRackOrderChanged();
-            }, {}, {}, [strip = row.get()] { return strip->rackDragCaption(); });
-      }
+    row->setRackSettingsVisible(rack_settings_visible_);
+    row->onSettingsTabToggled = [this] {
+      if (onSettingsTabToggled) onSettingsTabToggled();
+    };
+    if (send_group_strip_) {
+      reorder_drag_.attach(*row, rack_, [](auto point) { return point.y < 50; },
+          [this] {
+            const auto ordered = localRackRows();
+            return HorizontalRackDrag::Items(ordered.begin(), ordered.end());
+          },
+          [this](auto* source, auto* before) {
+            auto ordered = localRackRows();
+            if (!MoveRackItemBefore(ordered, [](auto* strip) { return strip; }, source, before))
+              return;
+            local_rack_order_.clear();
+            for (const auto* strip : ordered) local_rack_order_.push_back(strip->routeIndex());
+            layoutRack();
+            if (onRackOrderChanged) onRackOrderChanged();
+          }, {}, {}, [strip = row.get()] { return strip->rackDragCaption(); });
     }
     row->setInlineEditorCoordinator(inline_editor_coordinator_);
     rows_.push_back(std::move(row));
@@ -5309,26 +3951,15 @@ public:
     add_send_strip_.redraw();
   }
 
-  void setServerMaxLocalChannels(int value) {
-    server_max_local_channels_ = std::max(0, value);
-    title_bar_.redraw();
-  }
-
   void showAddPopup(visage::PopupMenu menu) {
-    if (send_group_strip_) {
-      menu.show(&add_send_strip_, {8, add_send_strip_.height() / 2});
-      return;
-    }
-    const auto controls = headerControlLayout();
-    menu.show(&title_bar_, {controls.add_x, title_bar_.height()});
+    menu.show(&add_send_strip_, {8, add_send_strip_.height() / 2});
   }
 
   std::function<void(double)> onMasterReturnChanged;
   std::function<void()> onAddRequested;
-  GroupControlStrip send_controls;
-  std::function<void(int, const GroupControlStrip::Settings&)> onGroupChanged;
+  mrninjam::core::MixerGroupSettings send_settings;
+  std::function<void(int, const mrninjam::core::MixerGroupSettings&)> onGroupChanged;
   std::function<void(double)> onInputMasterChanged;
-  std::function<void(bool)> onMonitorMuteChanged;
   std::function<void(bool)> onSendGroupMonitorMuted;
   std::function<void(bool)> onSendGroupMonitorSolo;
   std::function<void(bool)> onCollapsedChanged;
@@ -5337,9 +3968,6 @@ public:
   void setCollapsed(bool value) {
     collapsed_ = value;
     scroll_.setVisible(!collapsed_);
-    title_bar_.setVisible(!kNativeRack);
-    title_bar_.layout().setHeight(kNativeRack ? 0_px :
-                                  title_ == "SEND" && !collapsed_ ? 70_px : 34_px);
     layout().setHeight(collapsed_ ? 56_px : visage::Dimension{});
     layout().setFlexGrow(collapsed_ ? 0.0f : 1.0f);
     if (parent()) parent()->computeLayout();
@@ -5372,26 +4000,9 @@ public:
     send_group_strip_->setRemoteState(view);
   }
 
-  void setMasterReturn(double value, double activity = 0.0) {
-    master_return_ = std::clamp(value, 0.0, kMaximumFaderGain);
-    master_activity_.Push(static_cast<float>(activity));
-    title_bar_.redraw();
-  }
-  void setInputMaster(double value, double activity_left = 0.0,
-                      double activity_right = 0.0) {
-    input_master_ = std::clamp(value, 0.0, kMaximumFaderGain);
-    input_activity_left_.Push(static_cast<float>(activity_left));
-    input_activity_right_.Push(static_cast<float>(activity_right));
-    title_bar_.redraw();
-  }
-  void setHeaderMuted(bool value) {
-    header_muted_ = value;
-    title_bar_.redraw();
-  }
   void setActiveDawOutputs(int count) {
     active_daw_outputs_ = std::clamp(count, 2, 16);
     for (auto& row : rows_) row->setActiveOutputChannelCount(active_daw_outputs_);
-    title_bar_.redraw();
   }
 
   void setLocalRows(
@@ -5436,9 +4047,6 @@ public:
     // Removing the final row shrinks ScrollableFrame's internal flex
     // container to zero height. Seed its new content height before adding a
     // replacement, otherwise the new child exists but receives zero bounds.
-    if (!kNativeRack && rows_.empty() && !states.empty())
-      scroll_.setScrollableHeight(static_cast<float>(states.size()) * 188.0f,
-                                  scroll_.height());
 
     for (std::size_t state_index = 0; state_index < states.size(); ++state_index) {
       const auto& state = states[state_index];
@@ -5478,11 +4086,7 @@ public:
       extent_changed |= (*row)->isVisible() != state.available;
       (*row)->setLocalState(state);
     }
-    if (!kNativeRack) {
-      scroll_.computeLayout();
-      title_bar_.redraw();
-      scroll_.redraw();
-    } else if (extent_changed) {
+    if (extent_changed) {
       layoutRack();
       if (onRackExtentChanged) onRackExtentChanged();
     }
@@ -5494,33 +4098,8 @@ public:
     if (found == remote_groups_by_name_.end()) {
       auto next_group = std::make_unique<ParticipantGroup>();
       next_group->name = state.participant;
-      next_group->header = std::make_unique<ParticipantHeader>(state.participant);
-      next_group->header->setInlineEditorCoordinator(inline_editor_coordinator_);
       group = next_group.get();
-      group->header->onCollapsedChanged = [this, group](bool collapsed) {
-        for (ChannelStrip* row : group->rows) {
-          if (!kNativeRack) {
-            row->layout().setHeight(collapsed ? 0_px : 178_px);
-            row->layout().setMarginBottom(collapsed ? 0_px : 10_px);
-            row->setVisible(!collapsed);
-          }
-        }
-        if (kNativeRack) {
-          group->disclosure.setOpen(!collapsed);
-          disclosure_animating_ = true;
-          updateRackGroupDisclosure(*group);
-          if (!bulk_group_change_) {
-            layoutRack();
-            if (onRackExtentChanged) onRackExtentChanged();
-          }
-        } else {
-          scroll_.computeLayout();
-          updateRemoteScrollableHeight();
-          scroll_.computeLayout();
-        }
-        scroll_.redraw();
-      };
-      if (kNativeRack) {
+      {
         constexpr unsigned int colors[] = {0xffd49adc, 0xff72d9aa, 0xffedbc69,
                                             0xff87b6ef, 0xffee9c99, 0xffa3b6f6};
         group->accent = colors[remote_groups_.size() % std::size(colors)];
@@ -5540,7 +4119,17 @@ public:
         };
         addChannelFrame(&group->frame);
         group->strip->setInlineEditorCoordinator(inline_editor_coordinator_);
-        group->strip->onGroupDisclosure = [group] { group->header->toggleCollapsed(); };
+        group->strip->onGroupDisclosure = [this, group] {
+          group->collapsed = !group->collapsed;
+          group->disclosure.setOpen(!group->collapsed);
+          disclosure_animating_ = true;
+          updateRackGroupDisclosure(*group);
+          if (!bulk_group_change_) {
+            layoutRack();
+            if (onRackExtentChanged) onRackExtentChanged();
+          }
+          scroll_.redraw();
+        };
         reorder_drag_.attach(*group->strip, rack_,
             [](auto point) { return point.y < 50 && point.x < 105; },
             [this] {
@@ -5567,8 +4156,6 @@ public:
               return HorizontalRackDrag::Items{};
             }, [group] { return group->name; }, group->accent);
         addChannelFrame(group->strip.get());
-      } else {
-        addChannelFrame(next_group->header.get());
       }
       remote_groups_by_name_[state.participant] = group;
       remote_groups_.push_back(std::move(next_group));
@@ -5579,33 +4166,28 @@ public:
 
     const auto alias_key = state.participant + "\x1f" + state.channel;
     auto row = std::make_unique<ChannelStrip>(std::move(state), index);
-    if (kNativeRack) {
-      if (const auto alias = remote_aliases_.find(alias_key); alias != remote_aliases_.end())
-        row->setRackTrackName(alias->second);
-      row->onNameChanged = [this, alias_key](int, const std::string& name) {
-        if (name.empty()) remote_aliases_.erase(alias_key);
-        else remote_aliases_[alias_key] = name;
-      };
-    }
+    if (const auto alias = remote_aliases_.find(alias_key); alias != remote_aliases_.end())
+      row->setRackTrackName(alias->second);
+    row->onNameChanged = [this, alias_key](int, const std::string& name) {
+      if (name.empty()) remote_aliases_.erase(alias_key);
+      else remote_aliases_[alias_key] = name;
+    };
     group->rows.push_back(row.get());
-    if (kNativeRack) {
-      row->setRackParticipant(group->accent);
-      reorder_drag_.attach(*row, rack_, [](auto point) { return point.y < 50; },
-          [group] { return HorizontalRackDrag::Items(group->rows.begin(), group->rows.end()); },
-          [this, group](auto* source, auto* before) {
-            if (!MoveRackItemBefore(group->rows, [](auto* strip) { return strip; }, source, before))
-              return;
-            remote_channel_order_.clear();
-            for (const auto& participant : remote_groups_)
-              for (const auto* strip : participant->rows)
-                remote_channel_order_.push_back(RemoteRackOrderKey(participant->name,
-                                                                  strip->rackOrderName()));
-            layoutRack();
-            if (onRackOrderChanged) onRackOrderChanged();
-          }, {}, {}, [strip = row.get()] { return strip->rackDragCaption(); });
-      updateRackGroupDisclosure(*group);
-    }
-    group->header->setChannelCount(static_cast<int>(group->rows.size()));
+    row->setRackParticipant(group->accent);
+    reorder_drag_.attach(*row, rack_, [](auto point) { return point.y < 50; },
+        [group] { return HorizontalRackDrag::Items(group->rows.begin(), group->rows.end()); },
+        [this, group](auto* source, auto* before) {
+          if (!MoveRackItemBefore(group->rows, [](auto* strip) { return strip; }, source, before))
+            return;
+          remote_channel_order_.clear();
+          for (const auto& participant : remote_groups_)
+            for (const auto* strip : participant->rows)
+              remote_channel_order_.push_back(RemoteRackOrderKey(participant->name,
+                                                                strip->rackOrderName()));
+          layoutRack();
+          if (onRackOrderChanged) onRackOrderChanged();
+        }, {}, {}, [strip = row.get()] { return strip->rackDragCaption(); });
+    updateRackGroupDisclosure(*group);
     addRow(std::move(row));
   }
 
@@ -5632,12 +4214,8 @@ public:
       for (const auto& row : rows_)
         removeChannelFrame(row.get());
       for (const auto& group : remote_groups_) {
-        if (kNativeRack) {
-          removeChannelFrame(group->strip.get());
-          removeChannelFrame(&group->frame);
-        } else {
-          removeChannelFrame(group->header.get());
-        }
+        removeChannelFrame(group->strip.get());
+        removeChannelFrame(&group->frame);
       }
       rows_.clear();
       remote_groups_.clear();
@@ -5657,14 +4235,9 @@ public:
             participants.end())
           participants.push_back(state.participant);
       }
-      if (!kNativeRack && !states.empty()) {
-        const float content_height = static_cast<float>(states.size()) * 188.0f +
-                                     static_cast<float>(participants.size()) * 122.0f;
-        scroll_.setScrollableHeight(content_height + 10, scroll_.height());
-      }
       for (std::size_t index = 0; index < states.size(); ++index)
         addRemoteRow(states[index], static_cast<int>(index));
-      if (kNativeRack) {
+      {
         const auto rank = [](const auto& order, const auto& name) {
           return std::find(order.begin(), order.end(), name);
         };
@@ -5680,8 +4253,6 @@ public:
         }
         layoutRack();
         if (onRackExtentChanged) onRackExtentChanged();
-      } else {
-        scroll_.computeLayout();
       }
     }
     for (std::size_t index = 0; index < states.size() && index < rows_.size(); ++index) {
@@ -5699,8 +4270,6 @@ public:
       rows_[index]->setRemoteState(states[index]);
     }
     for (const auto& group : remote_groups_) {
-      float activity = 0.0f;
-      auto& controls = group->header->group_controls;
       float peak_left = 0.0f;
       float peak_right = 0.0f;
       float monitor_peak_left = 0.0f;
@@ -5708,36 +4277,27 @@ public:
       const RemoteChannelState* group_state = nullptr;
       for (const auto& state : states) {
         if (state.participant == group->name) {
-          activity = std::max(
-              activity,
-              std::max(state.monitor_activity_left,
-                       state.monitor_activity_right));
-          controls.settings = state.participant_group;
           group_state = &state;
           monitor_peak_left = std::max(monitor_peak_left, state.monitor_activity_left);
           monitor_peak_right = std::max(monitor_peak_right, state.monitor_activity_right);
           peak_left = std::max(peak_left, state.activity_left);
           peak_right = std::max(peak_right, state.activity_right);
-          controls.changed = [this, index = state.participant_user_index](const auto& settings) {
-            if (onGroupChanged) onGroupChanged(index, settings);
-          };
-          group->header->setUserState(state.participant_user_index,
-                                      state.participant_muted,
-                                      state.participant_solo,
-                                      static_cast<double>(state.participant_level));
         }
       }
-      controls.pushPeaks(peak_left, peak_right);
-      group->header->onMutedChanged = participant_muted_changed;
-      group->header->onSoloChanged = participant_solo_changed;
-      group->header->onLevelChanged = participant_level_changed;
-      group->header->setMonitorControlLayout(participantMonitorControlLayout());
-      group->header->setActivity(activity);
-      if (kNativeRack && group_state)
+      if (group_state) {
         updateRackGroupControls(*group, *group_state, peak_left, peak_right,
                                 monitor_peak_left, monitor_peak_right);
+        const auto user = group_state->participant_user_index;
+        const auto participantCallback = [user](const auto& callback) {
+          return [user, callback](int, auto value) {
+            if (user >= 0 && callback) callback(user, value);
+          };
+        };
+        group->strip->onMonitorLevelChanged = participantCallback(participant_level_changed);
+        group->strip->onMutedChanged = participantCallback(participant_muted_changed);
+        group->strip->onSoloChanged = participantCallback(participant_solo_changed);
+      }
     }
-    title_bar_.redraw();
     scroll_.redraw();
   }
 
@@ -5767,28 +4327,26 @@ public:
     visage::MouseEvent event;
     event.button_id = visage::kMouseButtonLeft;
     event.button_state = visage::kMouseButtonLeft;
-    event.position = { 12.0f, 12.0f };
+    event.position = {115.0f, 12.0f};
     const float expanded_content_height = scroll_.scrollableHeight();
     const float expanded_content_width = rack_.contentWidth();
     scroll_.setYPosition(std::max(0.0f, expanded_content_height - scroll_.height()));
-    group->header->mouseDown(event);
-    if (kNativeRack) {
-      group->disclosure.start -= kPanelAnimationDuration / 2;
-      layoutRack();
-      if (!group->rows.empty() &&
-          (rack_.contentWidth() >= expanded_content_width ||
-           group->frame.width() <= remoteGroupWidth(0)))
-        errors.emplace_back("participant collapse did not pass through an intermediate width");
-      group->disclosure.start -= kPanelAnimationDuration;
-      layoutRack();
-    }
-    if (!group->header->collapsed())
+    group->strip->mouseDown(event);
+    group->disclosure.start -= kPanelAnimationDuration / 2;
+    layoutRack();
+    if (!group->rows.empty() &&
+        (rack_.contentWidth() >= expanded_content_width ||
+         group->frame.width() <= remoteGroupWidth(0)))
+      errors.emplace_back("participant collapse did not pass through an intermediate width");
+    group->disclosure.start -= kPanelAnimationDuration;
+    layoutRack();
+    if (!group->collapsed)
       errors.emplace_back("remote participant header did not collapse");
     for (const ChannelStrip* row : group->rows) {
       if (row->isVisible())
         errors.emplace_back(row->name() + " remains visible after participant collapse");
     }
-    if (kNativeRack && remote_groups_.size() == 1 &&
+    if (remote_groups_.size() == 1 &&
         std::abs(preferredRackWidth() - (remoteGroupWidth(0) + 26.0f)) > 1.0f)
       errors.emplace_back("receive panel did not fit a single collapsed participant");
     // Remote state is refreshed continuously while connected. A refresh must
@@ -5805,40 +4363,35 @@ public:
         errors.emplace_back(row->name() +
                             " restored hidden spacing after remote state refresh");
     }
-    if (!kNativeRack && !group->rows.empty() &&
-        scroll_.scrollableHeight() >= expanded_content_height - 100.0f)
-      errors.emplace_back("collapsed participant rows did not release their scroll spacing");
     const float collapsed_max_scroll =
         std::max(0.0f, scroll_.scrollableHeight() - scroll_.height());
     if (scroll_.yPosition() > collapsed_max_scroll + 1.0f)
       errors.emplace_back("participant collapse did not clamp the receive scroll position");
     if (remote_groups_.size() > 1) {
       const auto& next = *remote_groups_[1];
-      const float expected = kNativeRack ? group->frame.right() + kRackGap
-                                         : group->header->bottom() + 6.0f;
-      const float actual = kNativeRack ? next.frame.x() : next.header->y();
+      const float expected = group->frame.right() + kRackGap;
+      const float actual = next.frame.x();
       if (std::fabs(actual - expected) > 1.0f)
         errors.emplace_back("collapsed participant left stale spacing before the next participant");
     }
-    if (kNativeRack && rack_.offset() > rack_.maximumOffset())
+    if (rack_.offset() > rack_.maximumOffset())
       errors.emplace_back("participant collapse did not clamp horizontal scrolling");
-    group->header->mouseDown(event);
-    if (kNativeRack) {
-      group->disclosure.start -= kPanelAnimationDuration;
-      layoutRack();
-    }
-    if (group->header->collapsed())
+    group->strip->mouseDown(event);
+    group->disclosure.start -= kPanelAnimationDuration;
+    layoutRack();
+    if (group->collapsed)
       errors.emplace_back("remote participant header did not expand");
     for (const ChannelStrip* row : group->rows) {
       if (!row->isVisible())
         errors.emplace_back(row->name() + " remains hidden after participant expansion");
     }
-    if (kNativeRack && group->strip->height() > 100) {
+    if (group->strip->height() > 100) {
       const float expected_right = group->rows.empty() ? group->strip->right()
                                                       : group->rows.back()->right();
       if (group->frame.right() != expected_right + kRemoteGroupSideInset)
         errors.emplace_back("participant frame does not enclose its tracks");
       if (remote_groups_.size() > 1) {
+        event.position = {12.0f, 12.0f};
         event.window_position = group->strip->positionInWindow() + event.position * group->strip->windowScale();
         group->strip->processMouseDown(event);
         event.window_position.x += 20;
@@ -5850,24 +4403,11 @@ public:
           errors.emplace_back("participant frame did not return after drag cancellation");
       }
     }
-    const float expanded_extent = kNativeRack ? expanded_content_width : expanded_content_height;
-    const float restored_extent = kNativeRack ? rack_.contentWidth() : scroll_.scrollableHeight();
+    const float expanded_extent = expanded_content_width;
+    const float restored_extent = rack_.contentWidth();
     if (std::fabs(restored_extent - expanded_extent) > 1.0f)
       errors.emplace_back("expanded participant rows did not restore their scroll spacing");
     return errors;
-  }
-
-  void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) return;  // RackSection supplies the enclosing frame.
-    const auto participant_controls = participantMonitorControlLayout();
-    for (auto& group : remote_groups_)
-      group->header->setMonitorControlLayout(participant_controls);
-    const unsigned int accent = title_ == "SEND" ? kAmber : kCyan;
-    canvas.setColor(collapsed_ ? BlendColor(kPanel, accent, 0.07f) : kPanel);
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
-    canvas.setColor(kBorder);
-    canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                  16.0f, 1.0f);
   }
 
   void timerCallback() override {
@@ -5882,18 +4422,8 @@ public:
     for (auto& row : rows_)
       row->advanceMeterAnimation(elapsed_seconds);
     if (send_group_strip_) send_group_strip_->advanceMeterAnimation(elapsed_seconds);
-    const auto participant_controls = participantMonitorControlLayout();
-    for (auto& group : remote_groups_) {
-      if (group->strip) group->strip->advanceMeterAnimation(elapsed_seconds);
-      group->header->setMonitorControlLayout(participant_controls);
-      group->header->group_controls.advanceMeters(elapsed_seconds);
-      group->header->advanceMeterAnimation(elapsed_seconds);
-    }
-    send_controls.advanceMeters(elapsed_seconds);
-    master_activity_.Advance(elapsed_seconds);
-    input_activity_left_.Advance(elapsed_seconds);
-    input_activity_right_.Advance(elapsed_seconds);
-    title_bar_.redraw();
+    for (auto& group : remote_groups_)
+      group->strip->advanceMeterAnimation(elapsed_seconds);
   }
 
 private:
@@ -5914,8 +4444,8 @@ private:
     };
     const auto change = [this](auto member) {
       return [this, member](int, auto value) {
-        send_controls.settings.*member = value;
-        if (send_controls.changed) send_controls.changed(send_controls.settings);
+        send_settings.*member = value;
+        if (onGroupChanged) onGroupChanged(-1, send_settings);
       };
     };
     using Settings = mrninjam::core::MixerGroupSettings;
@@ -5962,17 +4492,12 @@ private:
   }
 
   void addChannelFrame(visage::Frame* frame) {
-    if (kNativeRack) rack_.addStrip(frame);
-    else scroll_.addScrolledChild(frame);
+    rack_.addStrip(frame);
   }
 
   void removeChannelFrame(visage::Frame* frame) {
-    if (kNativeRack) {
-      reorder_drag_.cancelIf(frame);
-      rack_.removeStrip(frame);
-    } else {
-      scroll_.removeScrolledChild(frame);
-    }
+    reorder_drag_.cancelIf(frame);
+    rack_.removeStrip(frame);
   }
 
   void layoutRack() {
@@ -6003,7 +4528,7 @@ private:
       const float strip_height = content_height - 2 * kRemoteGroupVerticalInset;
       const float strip_top = vertical_gutter + kRemoteGroupVerticalInset;
       for (const auto& group : remote_groups_) {
-        const bool collapsed = group->header->collapsed();
+        const bool collapsed = group->collapsed;
         disclosure_animating_ |= group->disclosure.active(now);
         const float group_width = std::lerp(remoteGroupWidth(0), remoteGroupWidth(group->rows.size()),
                                             group->disclosure.value(now));
@@ -6047,16 +4572,8 @@ private:
   }
 
   void updateRemoteScrollableHeight() {
-    if (kNativeRack) {
-      layoutRack();
-      return;
-    }
-    float content_height = static_cast<float>(remote_groups_.size()) * 122.0f;
-    for (const auto& group : remote_groups_) {
-      if (!group->header->collapsed())
-        content_height += static_cast<float>(group->rows.size()) * 188.0f;
-    }
-    scroll_.setScrollableHeight(content_height, scroll_.height());
+    layoutRack();
+    return;
   }
 
   static constexpr float kRemoteGroupSideInset = 6;
@@ -6070,7 +4587,8 @@ private:
   struct ParticipantGroup {
     visage::Frame frame{"remote-participant-frame"};
     std::string name;
-    std::unique_ptr<ParticipantHeader> header;
+    mrninjam::core::MixerGroupSettings settings;
+    bool collapsed = false;
     std::unique_ptr<ChannelStrip> strip;
     unsigned int accent = 0;
     RackDisclosure disclosure;
@@ -6080,7 +4598,7 @@ private:
   void updateRackGroupDisclosure(ParticipantGroup& group) {
     group.strip->setRackGroup(std::to_string(group.rows.size()) +
                               (group.rows.size() == 1 ? " track · GROUP" : " tracks · GROUP"),
-                              group.header->collapsed());
+                              group.collapsed);
   }
 
   void updateRackGroupControls(ParticipantGroup& group, const RemoteChannelState& state,
@@ -6105,11 +4623,11 @@ private:
     view.monitor_activity_right = monitor_right;
     auto& strip = *group.strip;
     strip.setRemoteState(view);
-    const auto change = [&group](auto member) {
-      return [&group, member](int, auto value) {
-        auto& controls = group.header->group_controls;
-        controls.settings.*member = value;
-        if (controls.changed) controls.changed(controls.settings);
+    group.settings = settings;
+    const auto change = [this, &group, user = state.participant_user_index](auto member) {
+      return [this, &group, user, member](int, auto value) {
+        group.settings.*member = value;
+        if (onGroupChanged) onGroupChanged(user, group.settings);
       };
     };
     using Settings = mrninjam::core::MixerGroupSettings;
@@ -6120,21 +4638,10 @@ private:
     strip.onSendSoloChanged = change(&Settings::solo);
     strip.onPanChanged = change(&Settings::monitor_pan);
     strip.onAuditionSendChanged = change(&Settings::audition);
-    const auto user = state.participant_user_index;
-    strip.onMonitorLevelChanged = [&group, user](int, double value) {
-      if (user >= 0 && group.header->onLevelChanged) group.header->onLevelChanged(user, value);
-    };
-    strip.onMutedChanged = [&group, user](int, bool value) {
-      if (user >= 0 && group.header->onMutedChanged) group.header->onMutedChanged(user, value);
-    };
-    strip.onSoloChanged = [&group, user](int, bool value) {
-      if (user >= 0 && group.header->onSoloChanged) group.header->onSoloChanged(user, value);
-    };
+
   }
 
   std::string title_;
-  visage::Frame title_bar_;
-  visage::TextEditor header_level_editor_{"header-level-value"};
   RackVerticalScroll scroll_;
   RackViewport rack_;
   HorizontalRackDrag reorder_drag_;
@@ -6156,17 +4663,8 @@ private:
   std::unordered_map<std::string, ParticipantGroup*> remote_groups_by_name_;
   std::vector<std::string> remote_signature_;
   std::unordered_map<std::string, std::string> remote_aliases_;
-  double master_return_ = 1.0;
-  PeakMeterBallistics master_activity_;
-  double input_master_ = 1.0;
-  PeakMeterBallistics input_activity_left_;
-  PeakMeterBallistics input_activity_right_;
-  int server_max_local_channels_ = 8;
   int active_daw_outputs_ = 4;
   bool collapsed_ = false;
-  bool header_muted_ = false;
-  bool header_slider_drag_active_ = false;
-  bool closing_header_level_editor_ = false;
   InlineEditorCoordinator* inline_editor_coordinator_ = nullptr;
   std::chrono::steady_clock::time_point last_meter_advance_ =
       std::chrono::steady_clock::now();
@@ -6190,7 +4688,7 @@ public:
     addChild(user_editor_);
     addChild(password_editor_);
     metronome_level_editor_.setFont(Font(9.0f));
-    metronome_level_editor_.setJustification(kNativeRack ? visage::Font::kLeft : visage::Font::kRight);
+    metronome_level_editor_.setJustification(visage::Font::kLeft);
     metronome_level_editor_.setMargin(2.0f, 1.0f);
     metronome_level_editor_.setMultiLine(false);
     metronome_level_editor_.setSelectOnFocus(true);
@@ -6228,11 +4726,6 @@ public:
   std::function<bool(double, int)> onTimingVoteRequested;
   std::function<void(int)> onTransmitModeChanged;
   std::function<void(int)> onTransmitBitrateChanged;
-
-  void setDrawChrome(bool draw_chrome) {
-    draw_chrome_ = draw_chrome;
-    redraw();
-  }
 
   void setState(const SessionUiState& state) {
     const bool first_live_state = !state_.uses_live_backend && state.uses_live_backend;
@@ -6293,7 +4786,7 @@ public:
   }
 
   void resized() override {
-    if (kNativeRack) {
+    {
       const float field_width = width() - 48;
       host_editor_.setBounds(24, 54, field_width, 28);
       user_editor_.setBounds(24, 102, field_width, 28);
@@ -6303,16 +4796,6 @@ public:
       updateConnectionEditorVisibility();
       return;
     }
-    const float field_width = width() < 260.0f ? 52.0f
-                                               : std::max(62.0f, (width() - 54.0f) * 0.36f);
-    bpm_editor_.setBounds(18.0f, 136.0f, field_width, 34.0f);
-    bpi_editor_.setBounds(24.0f + field_width, 136.0f, field_width, 34.0f);
-    const float connection_width = std::max(90.0f, width() - 36.0f);
-    host_editor_.setBounds(18.0f, 340.0f, connection_width, 30.0f);
-    user_editor_.setBounds(18.0f, 382.0f, connection_width, 30.0f);
-    password_editor_.setBounds(18.0f, 424.0f, connection_width, 30.0f);
-    positionMetronomeLevelEditor();
-    updateConnectionEditorVisibility();
   }
 
   std::vector<std::string> validateMetronomeHitTesting() {
@@ -6394,105 +4877,8 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) {
-      drawRackConnection(canvas);
-      return;
-    }
-    if (draw_chrome_) {
-      canvas.setColor(kPanel);
-      canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
-      canvas.setColor(kCyan);
-      canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                    16.0f, 1.5f);
-    }
-    DrawText(canvas, "LIVE SESSION", 10.0f, kCyan, 18.0f, 14.0f, 120.0f, 18.0f);
-    DrawButton(canvas, "LOGS", width() - 68.0f, 10.0f, 50.0f, 24.0f,
-               state_.diagnostic_logging_enabled, kCyan);
-    DrawText(canvas, state_.connection_state_text, 22.0f, kText,
-             18.0f, 36.0f, width() - 36.0f, 30.0f);
-    DrawText(canvas, state_.session_identity_text, 11.0f, kTextMuted,
-             18.0f, 68.0f, width() - 36.0f, 18.0f);
-    DrawText(canvas, "PROPOSE SESSION TIMING", 9.0f, kTextMuted, 18.0f, 104.0f,
-             width() - 36.0f, 14.0f);
-    DrawText(canvas, "BPM", 8.0f, kAmber, 18.0f, 121.0f, 60.0f, 12.0f);
-    DrawText(canvas, "BPI", 8.0f, kCyan, width() * 0.40f, 121.0f, 60.0f, 12.0f);
-    DrawButton(canvas, vote_feedback_ticks_ > 0 ? "QUEUED" : "VOTE",
-               width() - 72.0f, 136.0f, 54.0f, 34.0f,
-               vote_feedback_ticks_ > 0, kCyan,
-               state_.timing_vote_enabled);
-    const std::string notice = vote_feedback_ticks_ > 0
-                                   ? vote_feedback_text_
-                                   : (!state_.timing_vote_enabled
-                                          ? state_.timing_vote_unavailable_text
-                                          : (state_.notice_text.empty()
-                                                 ? state_.connection_state_text
-                                                 : state_.notice_text));
-    DrawText(canvas, notice, 9.0f,
-             vote_feedback_ticks_ > 0 ? kCyan : kTextMuted,
-             18.0f, 176.0f, width() - 36.0f, 28.0f);
-
-    canvas.setColor(kBorder);
-    canvas.roundedRectangle(18.0f, 204.0f, width() - 36.0f, 1.0f, 0.5f);
-    DrawText(canvas, "CURRENT  " + state_.actual_bpm_text + " BPM  •  " +
-                         state_.actual_bpi_text + " BPI",
-             9.0f, kTextMuted, 18.0f, 214.0f, width() - 36.0f, 16.0f);
-    DrawText(canvas, "METRONOME", 9.0f, kTextMuted, 18.0f, 238.0f,
-             width() - 36.0f, 16.0f);
-    const float normalized_metronome =
-        SliderPositionForGain(static_cast<float>(state_.metronome_level),
-                              kMaximumFaderDb);
-    DrawSlider(canvas, 18.0f, 266.0f, width() - 78.0f,
-               normalized_metronome, kCyan,
-               SliderPositionForGain(1.0f, kMaximumFaderDb));
-    if (!metronome_level_editor_.isVisible())
-      DrawText(canvas, FormatLevel(static_cast<float>(state_.metronome_level)),
-               9.0f, kText, width() - 58.0f, 257.0f,
-               40.0f, 20.0f, visage::Font::kRight);
-
-    DrawText(canvas, "CONNECTION", 9.0f, kTextMuted, 18.0f, 300.0f,
-             width() - 36.0f, 20.0f);
-    canvas.setColor(kCyan);
-    DrawDisclosureArrow(canvas, 91.0f, 310.0f,
-                        connection_expanded_ ? DisclosureDirection::Down
-                                             : DisclosureDirection::Right,
-                        4.5f);
-    if (!connection_expanded_) {
-      DrawText(canvas, state_.host + "  /  " +
-                           (state_.user.empty() ? "anonymous" : state_.user),
-               10.0f, kTextMuted, 18.0f, 326.0f, width() - 36.0f, 18.0f);
-      const bool can_disconnect = state_.disconnect_enabled;
-      DrawButton(canvas, can_disconnect ? "DISCONNECT" : "CONNECT", 18.0f,
-                 352.0f, width() - 36.0f, 36.0f, true,
-                 can_disconnect ? kRed : kGreen);
-      return;
-    }
-
-    DrawText(canvas, "SERVER HOST", 8.0f, kTextMuted, 18.0f, 326.0f,
-             width() - 36.0f, 12.0f);
-    DrawText(canvas, "USERNAME", 8.0f, kTextMuted, 18.0f, 368.0f,
-             width() - 36.0f, 12.0f);
-    DrawText(canvas, "PASSWORD", 8.0f, kTextMuted, 18.0f, 410.0f,
-             width() - 36.0f, 12.0f);
-    DrawText(canvas, "NEW SEND DEFAULTS", 8.0f, kTextMuted, 18.0f, 460.0f,
-             width() - 36.0f, 12.0f);
-    const float transmission_width = (width() - 44.0f) * 0.40f;
-    DrawButton(canvas, state_.transmit_mode == 0 ? "MONO" : "STEREO",
-               18.0f, 476.0f, transmission_width, 32.0f);
-    DrawButton(canvas, state_.transmit_bitrate_text,
-               26.0f + transmission_width, 476.0f,
-               width() - 44.0f - transmission_width, 32.0f);
-    const bool can_disconnect = state_.disconnect_enabled;
-    DrawButton(canvas, can_disconnect ? "DISCONNECT" : "CONNECT", 18.0f,
-               518.0f, width() - 36.0f, 34.0f, true,
-               can_disconnect ? kRed : kGreen);
-    const float utility_width = (width() - 44.0f) * 0.5f;
-    DrawButton(canvas, save_feedback_ticks_ > 0 ? "DEFAULT SAVED" : "SAVE DEFAULT",
-               18.0f, 560.0f, utility_width, 30.0f,
-               save_feedback_ticks_ > 0, kCyan);
-    DrawButton(canvas, reload_feedback_ticks_ > 0 ? "DEFAULT LOADED" : "LOAD DEFAULT",
-               26.0f + utility_width, 560.0f,
-               width() - 44.0f - utility_width, 30.0f,
-               reload_feedback_ticks_ > 0, kCyan);
+    drawRackConnection(canvas);
+    return;
   }
 
   void timerCallback() override {
@@ -6525,84 +4911,8 @@ public:
     metronome_drag_active_ = false;
     if (!event.isLeftButton())
       return;
-    if (kNativeRack) {
-      rackConnectionMouseDown(event.position);
-      return;
-    }
-    if (isMetronomeValuePosition(event.position)) {
-      if (event.repeatClickCount() == 2)
-        openMetronomeLevelEditor();
-      return;
-    }
-    if (inline_editor_coordinator_)
-      inline_editor_coordinator_->commitActive();
-    if (event.position.x >= width() - 76.0f && event.position.y <= 42.0f) {
-      showDiagnosticsMenu();
-      return;
-    }
-    if (event.position.y >= 130.0f && event.position.y <= 178.0f &&
-        event.position.x >= width() - 92.0f) {
-      if (!state_.timing_vote_enabled)
-        return;
-      try {
-        const double bpm = std::clamp(std::stod(bpm_editor_.text().toUtf8()), 40.0, 300.0);
-        const int bpi = std::clamp(std::stoi(bpi_editor_.text().toUtf8()), 2, 64);
-        if (onTimingVoteRequested && onTimingVoteRequested(bpm, bpi)) {
-          std::ostringstream feedback;
-          feedback << "Vote queued: " << std::fixed << std::setprecision(1) << bpm
-                   << " BPM / " << bpi << " BPI";
-          vote_feedback_text_ = feedback.str();
-          vote_feedback_ticks_ = 28;
-        }
-        redraw();
-      } catch (...) {
-        vote_feedback_text_ = "Enter a BPM from 40–300 and BPI from 2–64";
-        vote_feedback_ticks_ = 28;
-      }
-      return;
-    }
-    if (event.position.y >= 248.0f && event.position.y <= 292.0f) {
-      if (event.repeatClickCount() == 2) {
-        state_.metronome_level = 1.0;
-        if (onMetronomeLevelChanged) onMetronomeLevelChanged(1.0);
-        redraw();
-        return;
-      }
-      metronome_drag_active_ = true;
-      updateMetronomeLevel(event.position.x);
-      return;
-    }
-    if (event.position.y >= 294.0f && event.position.y <= 326.0f) {
-      connection_expanded_ = !connection_expanded_;
-      updateConnectionEditorVisibility();
-      redraw();
-      return;
-    }
-    if (!connection_expanded_) {
-      if (event.position.y >= 344.0f && event.position.y <= 398.0f)
-        requestConnectionAction();
-      return;
-    }
-    if (event.position.y >= 468.0f && event.position.y <= 512.0f) {
-      showTransmissionMenu(event.position.x);
-      return;
-    }
-    if (event.position.y >= 512.0f && event.position.y <= 556.0f) {
-      requestConnectionAction();
-      return;
-    }
-    if (event.position.y >= 554.0f && event.position.y <= 600.0f) {
-      if (event.position.x < width() * 0.5f) {
-        if (state_.save_enabled && onSaveRequested) {
-          save_feedback_ticks_ = 24;
-          onSaveRequested(draft());
-        }
-      }
-      else if (state_.reload_enabled && onReloadRequested) {
-        reload_feedback_ticks_ = 24;
-        onReloadRequested();
-      }
-    }
+    rackConnectionMouseDown(event.position);
+    return;
   }
 
   void mouseDrag(const visage::MouseEvent& event) override {
@@ -6730,9 +5040,9 @@ private:
   }
 
   void updateConnectionEditorVisibility() {
-    host_editor_.setVisible(kNativeRack || connection_expanded_);
-    user_editor_.setVisible(kNativeRack || connection_expanded_);
-    password_editor_.setVisible(kNativeRack || connection_expanded_);
+    host_editor_.setVisible(true);
+    user_editor_.setVisible(true);
+    password_editor_.setVisible(true);
   }
 
   void requestConnectFromKeyboard() {
@@ -6752,7 +5062,7 @@ private:
 
   void showTransmissionMenu(float x) {
     const float transmission_width = (width() - 44.0f) * 0.40f;
-    if (x < (kNativeRack ? width() * 0.5f : 22.0f + transmission_width)) {
+    if (x < (width() * 0.5f)) {
       visage::PopupMenu menu;
       menu.addOption(0, "Mono").select(state_.transmit_mode == 0);
       menu.addOption(1, "Stereo").select(state_.transmit_mode == 1);
@@ -6761,7 +5071,7 @@ private:
         if (onTransmitModeChanged) onTransmitModeChanged(value);
         redraw();
       };
-      menu.show(this, {18.0f, kNativeRack ? 319.0f : 508.0f});
+      menu.show(this, {18.0f, 319.0f});
       return;
     }
     visage::PopupMenu menu;
@@ -6774,7 +5084,7 @@ private:
       if (onTransmitBitrateChanged) onTransmitBitrateChanged(value);
       redraw();
     };
-    menu.show(this, {26.0f + transmission_width, kNativeRack ? 319.0f : 508.0f});
+    menu.show(this, {26.0f + transmission_width, 319.0f});
   }
 
   void showDiagnosticsMenu() {
@@ -6825,7 +5135,6 @@ private:
   int save_feedback_ticks_ = 0;
   int reload_feedback_ticks_ = 0;
   std::string vote_feedback_text_;
-  bool draw_chrome_ = true;
 };
 
 class ServerBrowser : public visage::Frame, public visage::EventTimer, public ControlHelp {
@@ -7102,12 +5411,7 @@ public:
   explicit NotesPanel(std::string name = "notes-panel") : Frame(std::move(name)) {
     layout().setFlexGrow(1.0f);
     path_editor_.setDefaultText("Recordings folder");
-    if (kNativeRack) {
-      StyleTextField(path_editor_, 10);
-    } else {
-      path_editor_.setFont(Font(10));
-      path_editor_.setMultiLine(false);
-    }
+    StyleTextField(path_editor_, 10);
     path_editor_.onEnterKey() += [this] {
       if (onPathChanged) onPathChanged(path_editor_.text().toUtf8());
       requestKeyboardFocus();
@@ -7131,12 +5435,6 @@ public:
   std::function<std::string(const std::string&)> onBrowsePathRequested;
   std::function<void()> onReviewRecovery;
   std::function<void(const std::string&)> onRevealSaved;
-  std::function<void()> onImportRawSession;
-
-  void setDrawChrome(bool draw_chrome) {
-    draw_chrome_ = draw_chrome;
-    redraw();
-  }
 
   void resized() override {
     path_editor_.setBounds(folderBounds());
@@ -7153,7 +5451,7 @@ public:
     status_ = state.recording_status_text;
     const bool has_reveal = !saved_path_.empty();
     saved_path_ = state.saved_recording_path;
-    if (kNativeRack && has_reveal != !saved_path_.empty()) {
+    if (has_reveal != !saved_path_.empty()) {
       layout().setHeight(visage::Dimension(kNativeHeight + revealSpace()));
       if (parent()) parent()->computeLayout();
     }
@@ -7204,71 +5502,8 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) {
-      drawNative(canvas);
-      return;
-    }
-    if (draw_chrome_) {
-      canvas.setColor(kPanel);
-      canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
-      canvas.setColor(kAmber);
-      canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                    16.0f, 1.5f);
-    }
-    DrawText(canvas, "RECORDING", 10.0f, kAmber, 18.0f, 16.0f,
-             width() - 36.0f, 18.0f);
-    DrawText(canvas, recording_active_ ? "Recording"
-                      : status_ == "Exporting" ? "Exporting WAV stems"
-                      : status_ == "Recording error" ? "Recording error"
-                      : record_enabled_ ? "Ready to capture"
-                                        : "Recording unavailable",
-             17.0f, recording_active_ ? kRed : kText, 18.0f, 40.0f,
-             width() - 36.0f, 26.0f);
-    drawOption(canvas, "Session mix WAV", session_mix_, true, 82.0f);
-    drawOption(canvas, "WAV stems", stems_, true, 112.0f);
-    drawOption(canvas,
-               raw_session_capture_available_
-                   ? "Keep RAW session"
-                   : "Keep RAW session — connect first",
-               remix_, raw_session_capture_available_, 142.0f);
-    DrawFolderButton(canvas, width() - 54.0f, 174.0f, 36.0f, 28.0f, false);
-    DrawButton(canvas, recording_ ? "STOP" : "RECORD",
-               18.0f, 208.0f,
-               width() - 36.0f, 36.0f, recording_, kRed, record_enabled_);
-    DrawText(canvas, status_.empty() ? "Record ready" : status_,
-             10.0f, recording_active_ ? kRed : kAmber, 18.0f, 256.0f,
-             width() - 36.0f, 18.0f);
-    canvas.setColor(kBorder);
-    canvas.roundedRectangle(18.0f, 286.0f, width() - 36.0f, 1.0f, 0.5f);
-    DrawText(canvas, "Outputs are selected independently from Record/Stop.", 10.0f,
-             kTextMuted, 18.0f, 304.0f, width() - 36.0f, 34.0f);
-    if (height() > 390.0f) {
-      DrawText(canvas, "PROJECT SAMPLE RATE", 9.0f, kTextMuted, 18.0f, 340.0f,
-               width() - 36.0f, 16.0f);
-      DrawText(canvas, FormatSampleRate(project_sample_rate_) + " • set by DAW/project",
-               10.0f, kText, 18.0f, 358.0f, width() - 36.0f, 18.0f);
-      DrawText(canvas, "SESSION MIX FORMAT", 9.0f, kTextMuted, 18.0f, 382.0f,
-               width() - 36.0f, 16.0f);
-      const auto format = "WAV " + std::to_string(bits_per_sample_) +
-                          (bits_per_sample_ == 32 ? "-bit float" : "-bit PCM");
-      DrawButton(canvas, format, 18, 400, width() - 36, 34);
-    }
-    if (height() > 500.0f) {
-      canvas.setColor(kBorder);
-      canvas.roundedRectangle(18.0f, 446.0f, width() - 36.0f, 1.0f, 0.5f);
-      DrawText(canvas, "RECOVERY & EXPORT", 9.0f, kTextMuted, 18.0f, 460.0f,
-               width() - 36.0f, 16.0f);
-      const std::string review =
-          incomplete_count_ == 0
-              ? "NO INCOMPLETE RECORDINGS"
-              : std::to_string(incomplete_count_) +
-                    " INCOMPLETE — REVIEW";
-      DrawButton(canvas, review,
-                 18.0f, 480.0f, width() - 36.0f, 34.0f,
-                 incomplete_count_ > 0, incomplete_count_ > 0 ? kAmber : kCyan);
-      DrawButton(canvas, "RAW SESSION EXPORTER…", 18.0f, 520.0f,
-                 width() - 36.0f, 34.0f);
-    }
+    drawNative(canvas);
+    return;
   }
 
   std::string_view helpAt(visage::Point point) const override {
@@ -7299,7 +5534,7 @@ public:
       }
       return;
     }
-    if (kNativeRack && !saved_path_.empty() && revealBounds().contains(event.position)) {
+    if (!saved_path_.empty() && revealBounds().contains(event.position)) {
       if (onRevealSaved)
         onRevealSaved(saved_path_);
       return;
@@ -7321,12 +5556,6 @@ public:
     if (recoveryBounds().contains(event.position)) {
       if (onReviewRecovery)
         onReviewRecovery();
-      return;
-    }
-    if (!kNativeRack && height() > 500.0f && event.position.y >= 518.0f &&
-        event.position.y <= 558.0f) {
-      if (onImportRawSession)
-        onImportRawSession();
       return;
     }
     if (recordBounds().contains(event.position)) {
@@ -7362,26 +5591,23 @@ public:
 
 private:
   float revealSpace() const { return saved_path_.empty() ? 0.0f : 40.0f; }
-  visage::Bounds control(float native_y, float legacy_y, float native_h, float legacy_h) const {
-    const float inset = kNativeRack ? 26 : 18;
-    return {inset, kNativeRack ? native_y : legacy_y, width() - 2 * inset,
-            kNativeRack ? native_h : legacy_h};
+  visage::Bounds control(float y, float height) const {
+    constexpr float inset = 26.0f;
+    return {inset, y, width() - 2 * inset, height};
   }
-  visage::Bounds optionBounds(int index) const {
-    return control(48 + 27 * index, 82 + 30 * index, 24, 30);
-  }
+  visage::Bounds optionBounds(int index) const { return control(48 + 27 * index, 24); }
   visage::Bounds folderBounds() const {
-    const auto row = control(252, 174, 31, 28);
+    const auto row = control(252, 31);
     return {row.x(), row.y(), std::max(0.0f, row.width() - 42), row.height()};
   }
   visage::Bounds browseBounds() const {
-    const auto row = control(252, 174, 31, 28);
+    const auto row = control(252, 31);
     return {row.right() - 36, row.y(), 36, row.height()};
   }
-  visage::Bounds formatBounds() const { return control(195, 400, 33, 34); }
-  visage::Bounds recordBounds() const { return control(296, 208, 44, 36); }
-  visage::Bounds recoveryBounds() const { return control(419 + revealSpace(), 480, 33, 34); }
-  visage::Bounds revealBounds() const { return control(368, 298, 32, 34); }
+  visage::Bounds formatBounds() const { return control(195, 33); }
+  visage::Bounds recordBounds() const { return control(296, 44); }
+  visage::Bounds recoveryBounds() const { return control(419 + revealSpace(), 33); }
+  visage::Bounds revealBounds() const { return control(368, 32); }
 
   void drawNative(visage::Canvas& canvas) {
     DrawRecordingCard(canvas, {14, 14, width() - 28, 360 + revealSpace()});
@@ -7472,7 +5698,6 @@ private:
   int bits_per_sample_ = 32;
   double project_sample_rate_ = 0.0;
   int incomplete_count_ = 0;
-  bool draw_chrome_ = true;
   visage::TextEditor path_editor_{"recordings-path"};
 };
 
@@ -7656,8 +5881,6 @@ private:
 
 class RecoveryExportOverlay : public visage::Frame, public ControlHelp {
 public:
-  enum class Mode { Recovery, RawImport };
-
   RecoveryExportOverlay() : Frame("recovery-export-overlay") {
     setVisible(false);
     setOnTop(true);
@@ -7679,7 +5902,6 @@ public:
 
   void configureInline() {
     inline_raw_ = true;
-    mode_ = Mode::RawImport;
     setVisible(true);
     setOnTop(false);
     layout().setWidth(visage::Dimension{});
@@ -7687,18 +5909,9 @@ public:
   }
 
   void showRecovery() {
-    mode_ = Mode::Recovery;
     recovery_scroll_y_ = 0.0f;
     show_recovery_results_ = recovery_running_;
     show_recovery_history_ = false;
-    setVisible(true);
-    setOnTop(true);
-    redraw();
-  }
-
-  void showRawImport() {
-    mode_ = Mode::RawImport;
-    raw_scroll_y_ = 0.0f;
     setVisible(true);
     setOnTop(true);
     redraw();
@@ -7761,33 +5974,14 @@ public:
     const auto card_h = card.height();
     canvas.setColor(kPanel);
     canvas.roundedRectangle(card_x, card_y, card_w, card_h, 18.0f);
-    canvas.setColor(kNativeRack && mode_ == Mode::Recovery ? kBorder
-                                                            : mode_ == Mode::Recovery ? kAmber : kCyan);
+    canvas.setColor(kBorder);
     canvas.roundedRectangleBorder(card_x + 0.5f, card_y + 0.5f,
                                   card_w - 1.0f, card_h - 1.0f,
                                   18.0f, 1.5f);
-    DrawHeading(canvas,
-             mode_ == Mode::Recovery ? (show_recovery_results_ ? "Recording recovery" : "Incomplete recordings")
-                                     : "RAW NINJAM SESSION EXPORTER",
-             17.0f, kText, card_x + 24.0f, card_y + 20.0f,
-             card_w - (mode_ == Mode::RawImport ? 254.0f : 100.0f), 26.0f);
-    if (mode_ == Mode::RawImport)
-      DrawButton(canvas, "Open .ninjam folder…", card_x + card_w - 231.0f,
-                 card_y + 16.0f, 141.0f, 30.0f);
-    DrawButton(canvas, "CLOSE", card_x + card_w - 82.0f, card_y + 16.0f,
-               62.0f, 30.0f);
-    if (mode_ == Mode::Recovery) {
-      drawRecovery(canvas, card_x, card_y, card_w, card_h);
-    } else {
-      raw_scroll_y_ = std::min(raw_scroll_y_, rawMaxScroll(card_h));
-      canvas.saveState();
-      canvas.trimClampBounds(card_x + 1.0f, card_y + 52.0f,
-                             card_w - 2.0f, std::max(0.0f, card_h - 66.0f));
-      drawRawImport(canvas, card_x, card_y - raw_scroll_y_,
-                    card_w, kRawContentHeight);
-      canvas.restoreState();
-      drawRawScrollBar(canvas, card_x, card_y, card_w, card_h);
-    }
+    DrawHeading(canvas, show_recovery_results_ ? "Recording recovery" : "Incomplete recordings",
+                17.0f, kText, card_x + 24.0f, card_y + 20.0f, card_w - 100.0f, 26.0f);
+    DrawButton(canvas, "CLOSE", card_x + card_w - 82.0f, card_y + 16.0f, 62.0f, 30.0f);
+    drawRecovery(canvas, card_x, card_y, card_w, card_h);
   }
 
   visage::Bounds inlineRawLayout() const { return {8, -6, width() - 16, kInlineHeight}; }
@@ -7832,46 +6026,17 @@ public:
       setVisible(false);
       return;
     }
-    if (mode_ == Mode::RawImport &&
-        event.position.x >= card_x + card_w - 231.0f &&
-        event.position.x < card_x + card_w - 90.0f &&
-        event.position.y >= card_y + 8.0f &&
-        event.position.y <= card_y + 56.0f) {
-      browseRawSession();
-      return;
-    }
-    if (mode_ == Mode::Recovery)
-      handleRecoveryClick(event.position.x, event.position.y,
-                          card_x, card_y, card_w, card_h);
-    else if (event.position.y >= card_y + 52.0f &&
-             event.position.y <= card_y + card_h - 14.0f)
-      handleRawClick(event.position.x, event.position.y,
-                     card_x, card_y - raw_scroll_y_,
-                     card_w, kRawContentHeight);
+    handleRecoveryClick(event.position.x, event.position.y, card_x, card_y, card_w, card_h);
   }
 
   bool mouseWheel(const visage::MouseEvent& event) override {
     if (inline_raw_) return false;
+    const auto list = recoveryListBounds(overlayCardBounds());
+    if (!list.contains(event.position)) return false;
     const float wheel = event.precise_wheel_delta_y != 0.0f
                             ? event.precise_wheel_delta_y : event.wheel_delta_y;
-    if (mode_ == Mode::Recovery) {
-      const auto list = recoveryListBounds(overlayCardBounds());
-      if (!list.contains(event.position)) return false;
-      recovery_scroll_y_ = std::clamp(recovery_scroll_y_ - wheel * 70.0f,
-                                      0.0f, recoveryMaxScroll(list));
-      redraw();
-      return true;
-    }
-    const float card_y = std::max(12.0f, height() * 0.05f);
-    const float card_h = height() - card_y * 2.0f;
-    const float maximum = rawMaxScroll(card_h);
-    if (maximum <= 0.0f)
-      return false;
-    const float next =
-        std::clamp(raw_scroll_y_ - wheel * 100.0f, 0.0f, maximum);
-    if (next == raw_scroll_y_)
-      return false;
-    raw_scroll_y_ = next;
+    recovery_scroll_y_ = std::clamp(recovery_scroll_y_ - wheel * 70.0f,
+                                    0.0f, recoveryMaxScroll(list));
     redraw();
     return true;
   }
@@ -7886,7 +6051,7 @@ public:
   }
 
   bool receivesDragDropFiles() override {
-    return mode_ == Mode::RawImport;
+    return inline_raw_;
   }
 
   std::string dragDropFileExtensionRegex() override {
@@ -7924,12 +6089,10 @@ private:
     const float inset_y = std::max(12.0f, height() * 0.05f);
     const float available_width = std::max(1.0f, width() - 2 * inset_x);
     const float available_height = std::max(1.0f, height() - 2 * inset_y);
-    const bool native_recovery = kNativeRack && mode_ == Mode::Recovery;
-    const float card_width = native_recovery ? std::min(available_width, 680.0f) : available_width;
+    const float card_width = std::min(available_width, 680.0f);
     const float minimum_height = canViewLastRecovery() && captures_.empty() ? 174.0f : 140.0f;
     const float ideal_height = std::clamp(140.0f + recoveryContentHeight(), minimum_height, 546.0f);
-    const float card_height = native_recovery ? std::min(available_height, ideal_height)
-                                              : available_height;
+    const float card_height = std::min(available_height, ideal_height);
     return {(width() - card_width) / 2, (height() - card_height) / 2, card_width, card_height};
   }
 
@@ -7940,8 +6103,6 @@ private:
     if (!selected.empty())
       onRawSessionSelected(selected);
   }
-
-  static constexpr float kRawContentHeight = 520.0f;
 
   static std::string DurationText(const double seconds) {
     const int total = std::max(0, static_cast<int>(seconds + 0.5));
@@ -8027,35 +6188,6 @@ private:
 
   static visage::Bounds recoveryFooterButton(const visage::Bounds& card) {
     return {card.right() - 142.0f, card.bottom() - 44.0f, 122.0f, 30.0f};
-  }
-
-  float rawMaxScroll(const float card_h) const {
-    return std::max(0.0f, kRawContentHeight - card_h);
-  }
-
-  void drawRawScrollBar(visage::Canvas& canvas, const float x, const float y,
-                        const float w, const float h) const {
-    const float maximum = rawMaxScroll(h);
-    if (maximum > 0.0f) {
-      const float track_y = y + 58.0f;
-      const float track_h = std::max(30.0f, h - 78.0f);
-      const float viewport_h = std::max(1.0f, h - 66.0f);
-      const float thumb_h =
-          std::max(28.0f, track_h * viewport_h / kRawContentHeight);
-      const float travel = std::max(0.0f, track_h - thumb_h);
-      const float thumb_y = track_y + travel * raw_scroll_y_ / maximum;
-      canvas.setColor(kTrack);
-      canvas.roundedRectangle(x + w - 12.0f, track_y, 5.0f, track_h, 2.5f);
-      canvas.setColor(kTextMuted);
-      canvas.roundedRectangle(x + w - 12.0f, thumb_y, 5.0f, thumb_h, 2.5f);
-    }
-    if (raw_drag_active_) {
-      canvas.setColor(kCyan);
-      canvas.roundedRectangleBorder(x + 8.0f, y + 54.0f, w - 16.0f,
-                                    h - 66.0f, 12.0f, 2.0f);
-      DrawText(canvas, "DROP RAW NINJAM SESSION", 14.0f, kCyan,
-               x + 24.0f, y + h - 52.0f, w - 48.0f, 24.0f);
-    }
   }
 
   void drawRecovery(visage::Canvas& canvas, float x, float y,
@@ -8201,29 +6333,20 @@ private:
     const auto format = std::to_string(raw_options_.bits_per_sample) +
         (raw_options_.bits_per_sample == 32 ? "-bit float" : "-bit PCM");
     const auto format_bounds = rawFormatBounds(left, y, content_w);
-    if (inline_raw_)
-      DrawDropdown(canvas, format, format_bounds.x(), format_bounds.y(),
-                   format_bounds.width(), format_bounds.height());
-    else
-      DrawButton(canvas, format, format_bounds.x(), format_bounds.y(),
+    DrawDropdown(canvas, format, format_bounds.x(), format_bounds.y(),
                  format_bounds.width(), format_bounds.height());
     DrawText(canvas, "OUTPUT FOLDER", 9, kTextMuted, left, y + 328, 100, 16);
     const auto folder = rawFolderBounds(left, y, content_w);
     const float path_width = folder.x() - left - 8;
     canvas.setColor(kTrack);
     canvas.roundedRectangle(left, folder.y(), path_width, folder.height(), 6);
-    if (inline_raw_) {
-      canvas.setColor(kBorder);
-      canvas.roundedRectangleBorder(left + .5f, folder.y() + .5f, path_width - 1,
-                                    folder.height() - 1, 6, 1);
-    }
+    canvas.setColor(kBorder);
+    canvas.roundedRectangleBorder(left + .5f, folder.y() + .5f, path_width - 1,
+                                  folder.height() - 1, 6, 1);
     DrawText(canvas,
              raw_options_.output_directory.empty() ? "Default recordings folder" : raw_options_.output_directory,
              10, kTextMuted, left + 8, folder.y(), path_width - 16, folder.height());
-    if (inline_raw_)
-      DrawFolderButton(canvas, folder.x(), folder.y(), folder.width(), folder.height(), true);
-    else
-      DrawButton(canvas, "FOLDER", folder.x(), folder.y(), folder.width(), folder.height());
+    DrawFolderButton(canvas, folder.x(), folder.y(), folder.width(), folder.height(), true);
     if (raw_.active) {
       const std::string progress =
           "Track " + std::to_string(raw_.tracks_completed) + " / " +
@@ -8331,11 +6454,11 @@ private:
   }
 
   visage::Bounds rawFormatBounds(float left, float y, float width) const {
-    return {left, y + 282, inline_raw_ ? width : 160.0f, 32};
+    return {left, y + 282, width, 32};
   }
 
   visage::Bounds rawFolderBounds(float left, float y, float width) const {
-    const float button_width = inline_raw_ ? 36.0f : 80.0f;
+    const float button_width = 36.0f;
     return {left + width - button_width, y + 348, button_width, 34};
   }
 
@@ -8385,7 +6508,6 @@ private:
     }
   }
 
-  Mode mode_ = Mode::Recovery;
   std::vector<IncompleteCaptureUiState> captures_;
   RawSessionImportUiState raw_;
   RawExportUiOptions raw_options_;
@@ -8401,7 +6523,6 @@ private:
   bool recovery_scroll_dragging_ = false;
   bool recovery_running_ = false;
   bool show_recovery_results_ = false;
-  float raw_scroll_y_ = 0.0f;
   bool raw_drag_active_ = false;
   bool inline_raw_ = false;
 };
@@ -8597,7 +6718,7 @@ public:
   }
 
   void resized() override {
-    if (kNativeRack) {
+    {
       const float compose_y = rackComposeY();
       const float feed_y = 29.0f;
       feed_scroll_.setBounds(9, feed_y, std::max(0.0f, width() - 18),
@@ -8608,20 +6729,10 @@ public:
       layoutFeed(true, feed_scroll_.yPosition());
       return;
     }
-    const bool show_hint = show_reaper_keyboard_hint_ && !collapsed_ && height() >= 140.0f;
-    const float compose_y = height() - (show_hint ? 56.0f : 42.0f);
-    feed_scroll_.setBounds(18.0f, 42.0f, std::max(40.0f, width() - 36.0f),
-                           std::max(20.0f, compose_y - 50.0f));
-    editor_.setBounds(18.0f, compose_y, std::max(40.0f, width() - 96.0f), 30.0f);
-    const bool show_compose = !collapsed_ && height() >= 90.0f;
-    const bool show_feed = !collapsed_ && height() >= 140.0f;
-    editor_.setVisible(show_compose);
-    feed_scroll_.setVisible(show_feed);
-    layoutFeed(true, feed_scroll_.yPosition());
   }
 
   void draw(visage::Canvas& canvas) override {
-    if (kNativeRack) {
+    {
       const float compose_y = rackComposeY();
       canvas.setColor(kPanelRaised);
       canvas.roundedRectangle(0, 0, width(), height(), 8);
@@ -8635,52 +6746,6 @@ public:
                  9, height() - 16, width() - 18, 13);
       return;
     }
-    canvas.setColor(collapsed_ ? BlendColor(kPanel, kCyan, 0.06f) : kPanel);
-    canvas.roundedRectangle(0.0f, 0.0f, width(), height(), 16.0f);
-    canvas.setColor(kBorder);
-    canvas.roundedRectangleBorder(0.5f, 0.5f, width() - 1.0f, height() - 1.0f,
-                                  16.0f, 1.0f);
-    canvas.setColor(kCyan);
-    DrawDisclosureTriangle(canvas, 26.0f, 25.0f, !collapsed_, 5.0f);
-    DrawText(canvas, "CHAT", 18.0f, kText, 38.0f, 12.0f,
-             width() - 56.0f, 26.0f);
-    if (collapsed_) {
-      const std::size_t last_line = feed_.find_last_of('\n');
-      const std::string latest =
-          feed_.empty() ? "No session messages yet"
-                        : feed_.substr(last_line == std::string::npos ? 0 : last_line + 1);
-      if (width() >= 340.0f)
-        DrawText(canvas, latest, ChatFontSize(font_size_index_), kTextMuted,
-                 118.0f, 13.0f,
-                 width() - 204.0f, 20.0f);
-      DrawButton(canvas, "SEND", width() - 68.0f, 15.0f, 50.0f, 28.0f,
-                 false, kCyan, send_enabled_);
-      return;
-    }
-    if (showFontControl())
-      DrawButton(canvas, std::string("TEXT ") + "SML"[font_size_index_] + " ▾",
-                 width() - 98.0f, 8.0f, 80.0f, 28.0f);
-    if (height() < 140.0f) {
-      const float compose_y = height() - 38.0f;
-      const std::size_t last_line = feed_.find_last_of('\n');
-      DrawText(canvas,
-               feed_.empty() ? "No session messages yet"
-                             : feed_.substr(last_line == std::string::npos ? 0 : last_line + 1),
-               ChatFontSize(font_size_index_), kTextMuted,
-               18.0f, 39.0f, width() - 100.0f,
-               std::max(16.0f, compose_y - 42.0f));
-      DrawButton(canvas, "SEND", width() - 68.0f, compose_y, 50.0f, 28.0f,
-                 false, kCyan, send_enabled_);
-      return;
-    }
-    const float compose_y = std::max(92.0f, height() - 42.0f);
-    const float adjusted_compose_y = show_reaper_keyboard_hint_ ? compose_y - 14.0f : compose_y;
-    DrawButton(canvas, "SEND", width() - 68.0f, adjusted_compose_y, 50.0f, 30.0f,
-               false, kCyan, send_enabled_);
-    if (show_reaper_keyboard_hint_) {
-      DrawText(canvas, "REAPER: use Shift+Space to type a space", 9.0f, kTextMuted,
-               18.0f, height() - 18.0f, width() - 36.0f, 12.0f);
-    }
   }
 
   std::string_view helpAt(visage::Point point) const override {
@@ -8692,33 +6757,15 @@ public:
   }
 
   void mouseDown(const visage::MouseEvent& event) override {
-    if (kNativeRack) {
-      if (!event.isLeftButton()) return;
-      if (event.position.x >= width() - 76 && event.position.y <= 26) showFontMenu();
-      else if (event.position.x >= width() - 57 && event.position.y >= rackComposeY() &&
-               event.position.y <= rackComposeY() + rackComposeHeight()) send();
-      return;
-    }
-    if (event.isLeftButton() && showFontControl() &&
-        event.position.x >= width() - 110.0f &&
-        event.position.y <= 42.0f) {
-      showFontMenu();
-      return;
-    }
-    if (event.isLeftButton() && event.position.y < 42.0f &&
-        (event.repeatClickCount() == 2 || event.position.x <= 36.0f)) {
-      setCollapsed(!collapsed_);
-      if (onCollapsedChanged) onCollapsedChanged(collapsed_);
-      return;
-    }
-    if (event.isLeftButton() && event.position.x > width() - 82.0f &&
-        event.position.y > height() - 56.0f) {
-      send();
-    }
+    if (!event.isLeftButton()) return;
+    if (event.position.x >= width() - 76 && event.position.y <= 26) showFontMenu();
+    else if (event.position.x >= width() - 57 && event.position.y >= rackComposeY() &&
+             event.position.y <= rackComposeY() + rackComposeHeight()) send();
+    return;
   }
 
   void mouseMove(const visage::MouseEvent& event) override {
-    const bool header_control = !kNativeRack && event.position.y < 42.0f && event.position.x <= 36.0f;
+    const bool header_control = false;
     const bool font_control = showFontControl() &&
                               event.position.y < 42.0f &&
                               event.position.x >= width() - 110.0f;
@@ -8757,7 +6804,7 @@ private:
       if (onFontSizeChanged)
         onFontSizeChanged(font_size_index_);
     };
-    menu.show(this, {width() - (kNativeRack ? 76.0f : 98.0f), kNativeRack ? 24.0f : 36.0f});
+    menu.show(this, {width() - (76.0f), 24.0f});
   }
 
   void layoutFeed(bool follow_latest, float previous_position) {
@@ -9030,13 +7077,6 @@ bool Contains(const visage::Frame& parent, const visage::Frame& child) {
          bounds.right() <= parent.width() + tolerance &&
          bounds.bottom() <= parent.height() + tolerance;
 }
-
-bool Overlaps(const visage::Frame& first, const visage::Frame& second) {
-  return first.x() < second.right() && first.right() > second.x() &&
-         first.y() < second.bottom() && first.bottom() > second.y();
-}
-
-enum class CompactFocus { None, Session, Recording };
 
 }  // namespace
 
@@ -9675,25 +7715,18 @@ class MixerEditor::Content : public visage::Frame, public visage::EventTimer {
 public:
   Content(MixerScenario scenario, bool persist_layout_preferences,
           std::string rack_layout, std::function<void(std::string)> on_layout_changed)
-      : Frame("mixer-content"), input_panel_("SEND"),
-        remote_panel_("RECEIVE"),
-        session_tab_("session-tab", PanelTab::Side::Left, kCyan),
-        recording_tab_("recording-tab", PanelTab::Side::Right, kAmber),
-        first_row_divider_("input-remote-divider"),
-        second_row_divider_("remote-chat-divider") {
+      : Frame("mixer-content"), input_panel_("SEND"), remote_panel_("RECEIVE") {
     persist_layout_preferences_ = persist_layout_preferences;
     on_layout_changed_ = std::move(on_layout_changed);
     if (on_layout_changed_) layout_preferences_ = readHostLayout(rack_layout);
     if (persist_layout_preferences_) {
       layout_preferences_path_ = DefaultLayoutPreferencesPath();
-      if (kNativeRack && !layout_preferences_path_.empty())
+      if (!layout_preferences_path_.empty())
         layout_preferences_path_ += ".native-rack";
-      layout_preferences_ = kNativeRack
-          ? LoadNativeRackLayoutPreferences(layout_preferences_path_)
-          : LoadLayoutPreferences(layout_preferences_path_);
+      layout_preferences_ = LoadNativeRackLayoutPreferences(layout_preferences_path_);
     }
 
-    if (kNativeRack && (persist_layout_preferences_ || on_layout_changed_)) {
+    if ((persist_layout_preferences_ || on_layout_changed_)) {
       for (std::size_t i = 0; i < rack_visible_.size(); ++i)
         rack_visible_[i] = !(layout_preferences_.hidden_rack_sections & (1 << i));
       tutorial_visible_ = !(layout_preferences_.hidden_rack_sections & (1 << 6));
@@ -9717,7 +7750,7 @@ public:
 
     addChild(header_area_);
     addChild(workspace_);
-    if (kNativeRack) {
+    {
       addChild(footer_);
       addChild(compact_notifications_, false);
       compact_notifications_.setOnTop(true);
@@ -9748,30 +7781,24 @@ public:
       onMouseMove() += update_help;
       onMouseExit() += [this](const visage::MouseEvent&) { footer_.setHelp({}); };
     }
-    if (kNativeRack)
-      header_area_.onResize() += [this] { layoutHeaderRows(); };
-    else
-      header_area_.setFlexLayout(true);
+    header_area_.onResize() += [this] { layoutHeaderRows(); };
     header_area_.layout().setHeight(60_px);
     header_area_.layout().setFlexShrink(0.0f);
     header_area_.layout().setFlexGap(0_px);
     header_area_.addChild(header_);
-    if (!kNativeRack) header_area_.addChild(audio_processing_warning_);
     header_.layout().setHeight(60_px);
     header_.layout().setFlexShrink(0.0f);
-    audio_processing_warning_.layout().setHeight(44_px);
-    audio_processing_warning_.layout().setFlexShrink(0.0f);
     header_.onSession = [this] {
-      if (kNativeRack && session_ui_state_.disconnect_enabled && ui_callbacks_.on_disconnect_requested)
+      if (session_ui_state_.disconnect_enabled && ui_callbacks_.on_disconnect_requested)
         ui_callbacks_.on_disconnect_requested();
-      else if (kNativeRack && session_ui_state_.connect_enabled && ui_callbacks_.on_connect_requested)
+      else if (session_ui_state_.connect_enabled && ui_callbacks_.on_connect_requested)
         ui_callbacks_.on_connect_requested(session_panel_.draft());
       else
         toggleSessionPanel();
     };
     header_.onIo = [this] { showPluginIoMenu(); };
     header_.onRecord = [this] {
-      if (kNativeRack && session_ui_state_.record_button_enabled && ui_callbacks_.on_recording_requested_changed)
+      if (session_ui_state_.record_button_enabled && ui_callbacks_.on_recording_requested_changed)
         ui_callbacks_.on_recording_requested_changed(!session_ui_state_.recording_requested);
       else
         toggleRecordingPanel();
@@ -9788,19 +7815,17 @@ public:
       setWorkspaceZoom(zoom_percent_ + step);
       saveNativeLayout();
     };
-    if (kNativeRack) {
-      addChild(compact_chrome_);
-      addChild(visibility_menu_, false);
-      addChild(tutorial_highlight_, false);
-      compact_chrome_.setOnTop(true);
-      compact_chrome_.setIgnoresMouseEvents(true, true);
-      compact_chrome_.addChild(header_reveal_);
-      header_reveal_.onMouseEnter() += [this](const auto&) { peekHeader(true); };
-      header_.onMouseExit() += [this](const auto&) {
-        if (!visibility_menu_.isVisible()) peekHeader(false);
-      };
-      compact_chrome_.setVisible(false);
-    }
+    addChild(compact_chrome_);
+    addChild(visibility_menu_, false);
+    addChild(tutorial_highlight_, false);
+    compact_chrome_.setOnTop(true);
+    compact_chrome_.setIgnoresMouseEvents(true, true);
+    compact_chrome_.addChild(header_reveal_);
+    header_reveal_.onMouseEnter() += [this](const auto&) { peekHeader(true); };
+    header_.onMouseExit() += [this](const auto&) {
+      if (!visibility_menu_.isVisible()) peekHeader(false);
+    };
+    compact_chrome_.setVisible(false);
     header_.onMetronomeEnabledChanged = [this](bool value) {
       session_ui_state_.metronome_enabled = value;
       if (ui_callbacks_.on_metronome_enabled_changed)
@@ -9859,7 +7884,7 @@ public:
     workspace_.layout().setFlexGap(8_px);
     workspace_.layout().setPaddingLeft(12_px);
     workspace_.layout().setPaddingRight(12_px);
-    if (kNativeRack) {
+    {
       workspace_.addChild(panel_rack_);
       workspace_.addChild(panel_rack_track_);
       connect_section_.attach(connection_body_, [this] {
@@ -10069,19 +8094,9 @@ public:
         if (event.isLeftButtonCurrentlyDown()) movePanelRackThumb(event.position.x);
       };
       workspace_.onResize() += [this] { layoutPanelRack(); };
-    } else {
-      workspace_.addChild(left_column_);
-      workspace_.addChild(right_column_);
-      workspace_.addChild(recording_column_);
     }
     workspace_.addChild(recovery_export_overlay_);
     addChild(server_license_overlay_, false);
-    if (!kNativeRack) {
-      addChild(session_tab_);
-      addChild(recording_tab_);
-    }
-    session_tab_.onPressed = [this]() { toggleSessionPanel(); };
-    recording_tab_.onPressed = [this]() { toggleRecordingPanel(); };
     recovery_export_overlay_.onFinalizeRecovery = [this](const std::string& path) {
       if (ui_callbacks_.on_recovery_finalize_requested)
         ui_callbacks_.on_recovery_finalize_requested(path);
@@ -10123,37 +8138,19 @@ public:
       if (ui_callbacks_.on_remote_return_changed)
         ui_callbacks_.on_remote_return_changed(value);
     };
-    input_panel_.send_controls.changed = [this](const auto& settings) {
-      if (ui_callbacks_.on_group_changed) ui_callbacks_.on_group_changed(-1, settings);
+    input_panel_.onGroupChanged = [this](int index, const auto& settings) {
+      if (ui_callbacks_.on_group_changed) ui_callbacks_.on_group_changed(index, settings);
     };
     remote_panel_.onGroupChanged = [this](int index, const auto& settings) {
       if (ui_callbacks_.on_group_changed) ui_callbacks_.on_group_changed(index, settings);
     };
     input_panel_.onAddRequested = [this] {
-      if (!kNativeRack) {
-        showAddSessionSendMenu();
-        return;
-      }
       if (const auto mapping = nextSendMapping(); mapping && ui_callbacks_.on_local_input_add_mapping_requested)
         ui_callbacks_.on_local_input_add_mapping_requested(mapping->first, mapping->second);
     };
     input_panel_.onInputMasterChanged = [this](double value) {
       if (ui_callbacks_.on_local_monitor_master_changed)
         ui_callbacks_.on_local_monitor_master_changed(value);
-    };
-    input_panel_.onMonitorMuteChanged = [this](bool value) {
-      for (const auto& route : session_ui_state_.local_inputs) {
-        if (route.route_index >= 0 &&
-            ui_callbacks_.on_local_input_monitor_muted_changed)
-          ui_callbacks_.on_local_input_monitor_muted_changed(route.route_index, value);
-      }
-    };
-    remote_panel_.onMonitorMuteChanged = [this](bool value) {
-      for (const auto& route : session_ui_state_.remote_channels) {
-        if (route.choice_index >= 0 &&
-            ui_callbacks_.on_remote_channel_monitor_muted_changed)
-          ui_callbacks_.on_remote_channel_monitor_muted_changed(route.choice_index, value);
-      }
     };
     monitor_masters_.local.onGain = input_panel_.onInputMasterChanged;
     monitor_masters_.remote.onGain = remote_panel_.onMasterReturnChanged;
@@ -10195,15 +8192,15 @@ public:
     };
     input_panel_.onCollapsedChanged = [this](bool value) {
       layout_preferences_.input_collapsed = value;
-      applyRowLayout(true);
+      applyPanelLayout(true);
     };
     remote_panel_.onCollapsedChanged = [this](bool value) {
       layout_preferences_.remote_collapsed = value;
-      applyRowLayout(true);
+      applyPanelLayout(true);
     };
     chat_panel_.onCollapsedChanged = [this](bool value) {
       layout_preferences_.chat_collapsed = value;
-      applyRowLayout(true);
+      applyPanelLayout(true);
     };
     chat_panel_.onFontSizeChanged = [this](int value) {
       layout_preferences_.chat_font_size = value;
@@ -10211,9 +8208,6 @@ public:
         SaveLayoutPreferences(layout_preferences_path_, layout_preferences_);
     };
 
-    left_column_.setName("left-column");
-    left_column_.setFlexLayout(true);
-    left_column_.layout().setFlexGrow(0.22f);
     session_scroll_.layout().setFlexGrow(1.0f);
     session_scroll_.scrollableLayout().setFlex(true);
     session_scroll_.scrollableLayout().setFlexRows(true);
@@ -10221,52 +8215,24 @@ public:
     session_scroll_.setScrollBarRounding(3.0f);
     session_panel_.layout().setHeight(visage::Dimension::max(610_px, 100_vh));
     session_panel_.layout().setFlexShrink(0.0f);
-    session_panel_.setDrawChrome(false);
     session_scroll_.addScrolledChild(session_panel_);
     left_column_.addChild(session_scroll_);
 
-    right_column_.setName("mixer-column");
-    right_column_.setFlexLayout(true);
-    right_column_.layout().setFlexGrow(0.56f);
-    right_column_.layout().setFlexGap(8_px);
-    if (!kNativeRack) {
-      right_column_.addChild(input_panel_);
-      right_column_.addChild(remote_panel_);
-      right_column_.addChild(chat_panel_);
-    }
     input_panel_.setCollapsed(layout_preferences_.input_collapsed);
     remote_panel_.setCollapsed(layout_preferences_.remote_collapsed);
     chat_panel_.setCollapsed(layout_preferences_.chat_collapsed);
     chat_panel_.setFontSizeIndex(layout_preferences_.chat_font_size);
-    if (!kNativeRack) {
-      right_column_.addChild(first_row_divider_);
-      right_column_.addChild(second_row_divider_);
-    }
-    first_row_divider_.onDragged = [this](float delta) { adjustRowWeights(0, delta); };
-    second_row_divider_.onDragged = [this](float delta) { adjustRowWeights(1, delta); };
-
-    recording_column_.setName("recording-column");
-    recording_column_.setFlexLayout(true);
-    recording_column_.layout().setFlexGrow(0.22f);
     recording_scroll_.layout().setFlexGrow(1.0f);
     recording_scroll_.scrollableLayout().setFlex(true);
     recording_scroll_.scrollableLayout().setFlexRows(true);
     recording_scroll_.scrollableLayout().setPaddingRight(10_px);
     recording_scroll_.setScrollBarRounding(3.0f);
-    notes_panel_.layout().setHeight(kNativeRack ? visage::Dimension(NotesPanel::kNativeHeight) :
-                                        visage::Dimension::max(610_px, 100_vh));
+    notes_panel_.layout().setHeight(visage::Dimension(NotesPanel::kNativeHeight));
     notes_panel_.layout().setFlexShrink(0.0f);
-    notes_panel_.setDrawChrome(false);
     recording_scroll_.addScrolledChild(notes_panel_);
-    if (kNativeRack) {
-      inline_raw_exporter_.configureInline();
-      recording_scroll_.addScrolledChild(inline_raw_exporter_);
-    }
+    inline_raw_exporter_.configureInline();
+    recording_scroll_.addScrolledChild(inline_raw_exporter_);
     recording_column_.addChild(recording_scroll_);
-
-    input_panel_.layout().setFlexGrow(layout_preferences_.input_row_weight);
-    remote_panel_.layout().setFlexGrow(layout_preferences_.remote_row_weight);
-    chat_panel_.layout().setFlexGrow(layout_preferences_.chat_row_weight);
 
     for (std::size_t index = 0; index < scenario.local_inputs.size(); ++index)
       input_panel_.addRow(std::make_unique<ChannelStrip>(
@@ -10276,12 +8242,10 @@ public:
                                  static_cast<int>(index));
     updateHeaderHeight();
     updateSessionUiState(session_ui_state_);
-    if (kNativeRack) {
-      setWorkspaceZoom(zoom_percent_);
-      if (tutorial_visible_ && tutorial_open_ && layout_preferences_.tutorial_pin)
-        setTutorialPin(layout_preferences_.tutorial_pin);
-      if (layout_preferences_.rack_compact) toggleRackCompact();
-    }
+    setWorkspaceZoom(zoom_percent_);
+    if (tutorial_visible_ && tutorial_open_ && layout_preferences_.tutorial_pin)
+      setTutorialPin(layout_preferences_.tutorial_pin);
+    if (layout_preferences_.rack_compact) toggleRackCompact();
   }
 
   std::string_view helpForPointer(const visage::MouseEvent& event) const {
@@ -10313,23 +8277,17 @@ public:
   }
 
   void resized() override {
-    const bool compact = compactMode();
-    if (compact != last_compact_mode_)
-      compact_focus_ = CompactFocus::None;
-    last_compact_mode_ = compact;
-    if (kNativeRack) {
-      visibility_menu_.setVisible(false);
-      header_.setVisibilityMenuActive(false);
-      visibility_menu_.setBounds(localBounds());
-      tutorial_highlight_.setBounds(localBounds());
-    }
+    visibility_menu_.setVisible(false);
+    header_.setVisibilityMenuActive(false);
+    visibility_menu_.setBounds(localBounds());
+    tutorial_highlight_.setBounds(localBounds());
     if (rack_compact_)
       layoutCompactChrome();
     applyPanelLayout(false);
   }
 
   bool mouseWheel(const visage::MouseEvent& event) override {
-    if (!kNativeRack || recovery_export_overlay_.isVisible() ||
+    if (recovery_export_overlay_.isVisible() ||
         server_license_overlay_.isVisible() || visibility_menu_.isVisible())
       return false;
 
@@ -10349,7 +8307,6 @@ public:
     return panel_rack_.scrollCoarseWheel(y);
   }
 
-  bool compactMode() const { return width() < 900.0f; }
 
   bool receivesDragDropFiles() override { return true; }
 
@@ -10368,7 +8325,7 @@ public:
         state.audio_processing_paused;
     const bool just_connected = state.uses_live_backend && state.connection_state_text == "Connected" &&
                                 session_ui_state_.connection_state_text != "Connected";
-    if (kNativeRack && state.uses_live_backend) {
+    if (state.uses_live_backend) {
       const auto& previous = session_ui_state_;
       std::string status;
       if (state.failure_text != previous.failure_text && !state.failure_text.empty())
@@ -10385,56 +8342,34 @@ public:
       }
     }
     session_ui_state_ = state;
-    if (kNativeRack && just_connected) server_browser_.remember(state.host);
+    if (just_connected) server_browser_.remember(state.host);
     if (warning_visibility_changed) {
-      if (kNativeRack) {
-        footer_.setAudioPaused(state.audio_processing_paused);
-        updateFooterLayout();
-      } else {
-        updateHeaderHeight();
-      }
+      footer_.setAudioPaused(state.audio_processing_paused);
+      updateFooterLayout();
     }
     header_.setState(state);
     session_panel_.setState(state);
     notes_panel_.setState(state);
     recovery_export_overlay_.setState(state);
-    if (kNativeRack)
-      inline_raw_exporter_.setState(state);
+    inline_raw_exporter_.setState(state);
     server_license_overlay_.setAgreement(state.server_license_agreement);
     layoutServerLicence();
     chat_panel_.setState(state);
-    if (kNativeRack) chat_vote_.setState(state);
-    remote_panel_.setMasterReturn(state.remote_return_level, state.remote_return_activity);
-    input_panel_.send_controls.settings = state.send_group;
+    chat_vote_.setState(state);
+    input_panel_.send_settings = state.send_group;
     float send_peak_left = 0.0f;
     float send_peak_right = 0.0f;
     for (const auto& input : state.local_inputs) {
       send_peak_left = std::max(send_peak_left, input.activity_left);
       send_peak_right = std::max(send_peak_right, input.activity_right);
     }
-    input_panel_.send_controls.pushPeaks(send_peak_left, send_peak_right);
     input_panel_.updateRackSendGroup(state, send_peak_left, send_peak_right);
-    input_panel_.setInputMaster(state.local_monitor_master,
-                                state.local_input_activity_left,
-                                state.local_input_activity_right);
-    const auto all_muted = [](const auto& routes) {
-      return !routes.empty() && std::all_of(routes.begin(), routes.end(),
-                                           [](const auto& route) { return route.monitor_muted; });
-    };
-    const bool local_muted = all_muted(state.local_inputs);
-    const bool remote_muted = all_muted(state.remote_channels);
-    input_panel_.setHeaderMuted(local_muted);
-    remote_panel_.setHeaderMuted(remote_muted);
-    if (kNativeRack) {
-      updateMonitorMasters();
-      monitor_masters_.setRoutes(state);
-    }
+    updateMonitorMasters();
+    monitor_masters_.setRoutes(state);
     input_panel_.setActiveDawOutputs(state.active_daw_output_channel_count);
     remote_panel_.setActiveDawOutputs(state.active_daw_output_channel_count);
-    input_panel_.setServerMaxLocalChannels(state.server_max_local_channels);
-    if (kNativeRack)
-      input_panel_.setAddSendAvailability(nextSendMapping() ? "" :
-          serverHasSendRoom() ? "NO FREE INPUTS" : "SEND LIMIT");
+    input_panel_.setAddSendAvailability(nextSendMapping() ? "" :
+        serverHasSendRoom() ? "NO FREE INPUTS" : "SEND LIMIT");
     notes_panel_.onRecordingChanged = [this](bool value) {
       if (ui_callbacks_.on_recording_requested_changed)
         ui_callbacks_.on_recording_requested_changed(value);
@@ -10473,11 +8408,6 @@ public:
       if (ui_callbacks_.on_recovery_refresh_requested)
         ui_callbacks_.on_recovery_refresh_requested();
       recovery_export_overlay_.showRecovery();
-      recovery_export_overlay_.setBounds(
-          0.0f, 0.0f, workspace_.width(), workspace_.height());
-    };
-    notes_panel_.onImportRawSession = [this]() {
-      recovery_export_overlay_.showRawImport();
       recovery_export_overlay_.setBounds(
           0.0f, 0.0f, workspace_.width(), workspace_.height());
     };
@@ -10620,12 +8550,7 @@ public:
               ui_callbacks_.on_remote_channel_output_pair_changed(index, value);
           });
     }
-    if (warning_visibility_changed && !kNativeRack) {
-      computeLayout();
-      applyPanelLayout(false);
-      audio_processing_warning_.redraw();
-      redrawAll();
-    }
+
   }
 
   void setUiCallbacks(MixerUiCallbacks callbacks) {
@@ -10637,18 +8562,13 @@ public:
       return;
     if (ui_callbacks_.on_raw_session_selected)
       ui_callbacks_.on_raw_session_selected(path);
-    if (kNativeRack) {
-      rack_visible_[5] = true;
-      layout_preferences_.show_recording_panel = true;
-      applyPanelLayout(false);
-      panel_rack_.setOffset(record_section_.x());
-      recording_scroll_.setYPosition(std::min(inline_raw_exporter_.y(),
-          std::max(0.0f, recording_scroll_.scrollableHeight() - recording_scroll_.height())));
-      return;
-    }
-    recovery_export_overlay_.showRawImport();
-    recovery_export_overlay_.setBounds(
-        0.0f, 0.0f, workspace_.width(), workspace_.height());
+    rack_visible_[5] = true;
+    layout_preferences_.show_recording_panel = true;
+    applyPanelLayout(false);
+    panel_rack_.setOffset(record_section_.x());
+    recording_scroll_.setYPosition(std::min(inline_raw_exporter_.y(),
+        std::max(0.0f, recording_scroll_.scrollableHeight() - recording_scroll_.height())));
+    return;
   }
 
   void setReaperKeyboardHint(bool visible) {
@@ -10687,34 +8607,25 @@ public:
   }
 
   bool sessionPanelVisible() const {
-    return kNativeRack ? rack_visible_[0] && layout_preferences_.show_session_panel
-                       : left_column_.isVisible();
+    return rack_visible_[0] && layout_preferences_.show_session_panel;
   }
 
   bool recordingPanelVisible() const {
-    return kNativeRack ? rack_visible_[5] && layout_preferences_.show_recording_panel
-                       : recording_column_.isVisible();
+    return rack_visible_[5] && layout_preferences_.show_recording_panel;
   }
 
   void setPanelVisibility(bool show_session, bool show_recording) {
     layout_preferences_.show_session_panel = show_session;
     layout_preferences_.show_recording_panel = show_recording;
-    if (compactMode()) {
-      compact_focus_ = show_session ? CompactFocus::Session
-                                    : (show_recording ? CompactFocus::Recording
-                                                      : CompactFocus::None);
-    }
     applyPanelLayout(false);
   }
 
   void showTutorialForPreview() {
-    if (!kNativeRack) return;
     tutorial_open_ = true;
     openTutorial();
   }
 
   void showConnectionAndChatForPreview() {
-    if (!kNativeRack) return;
     layout_preferences_.show_session_panel = true;
     layout_preferences_.chat_collapsed = false;
     chat_vote_.setLayout(7, 0.48f);
@@ -10727,13 +8638,11 @@ public:
   }
 
   void showMonitorMastersForPreview() {
-    if (!kNativeRack) return;
     layout_preferences_.masters_collapsed = false;
     applyPanelLayout(false);
   }
 
   void showChannelSettingsForPreview() {
-    if (!kNativeRack) return;
     for (auto* panel : {&input_panel_, &remote_panel_}) {
       if (!panel->rackSettingsVisible()) panel->toggleRackSettings();
       for (const auto& row : panel->rows()) row->advanceMeterAnimation(0.25f);
@@ -10749,106 +8658,24 @@ public:
     input_panel_.setCollapsed(send);
     remote_panel_.setCollapsed(receive);
     chat_panel_.setCollapsed(chat);
-    applyRowLayout(false);
+    applyPanelLayout(false);
   }
 
   bool panelVisibilityMatches(bool show_session, bool show_recording) const {
-    if (!kNativeRack && compactMode())
-      return layout_preferences_.show_session_panel == show_session &&
-             layout_preferences_.show_recording_panel == show_recording;
     return sessionPanelVisible() == show_session &&
            recordingPanelVisible() == show_recording;
   }
 
   void toggleSessionPanel() {
-    if (!kNativeRack && compactMode()) {
-      compact_focus_ = compact_focus_ == CompactFocus::Session
-                           ? CompactFocus::None
-                           : CompactFocus::Session;
-      applyPanelLayout(false);
-      return;
-    }
-    if (kNativeRack && !rack_visible_[0]) rack_visible_[0] = true;
+    if (!rack_visible_[0]) rack_visible_[0] = true;
     layout_preferences_.show_session_panel = !sessionPanelVisible();
     applyPanelLayout(true);
   }
 
   void toggleRecordingPanel() {
-    if (!kNativeRack && compactMode()) {
-      compact_focus_ = compact_focus_ == CompactFocus::Recording
-                           ? CompactFocus::None
-                           : CompactFocus::Recording;
-      applyPanelLayout(false);
-      return;
-    }
-    if (kNativeRack && !rack_visible_[5]) rack_visible_[5] = true;
+    if (!rack_visible_[5]) rack_visible_[5] = true;
     layout_preferences_.show_recording_panel = !recordingPanelVisible();
     applyPanelLayout(true);
-  }
-
-  void applyRowLayout(bool save_preferences) {
-    if (kNativeRack) {
-      applyPanelLayout(save_preferences);
-      return;
-    }
-    const bool responsive_mixers_collapsed = responsiveMixerRowsCollapsed();
-    const bool responsive_chat_collapsed = responsiveChatCollapsed();
-    input_panel_.setCollapsed(layout_preferences_.input_collapsed ||
-                              responsive_mixers_collapsed);
-    remote_panel_.setCollapsed(layout_preferences_.remote_collapsed ||
-                               responsive_mixers_collapsed);
-    chat_panel_.setCollapsed(layout_preferences_.chat_collapsed ||
-                             responsive_chat_collapsed);
-    const auto configure_row = [](visage::Frame& row, bool collapsed, float weight,
-                                  visage::Dimension collapsed_height) {
-      row.layout().setHeight(collapsed ? collapsed_height : visage::Dimension{});
-      row.layout().setFlexGrow(collapsed ? 0.0f : weight);
-      row.layout().setFlexShrink(0.0f);
-    };
-    configure_row(input_panel_,
-                  layout_preferences_.input_collapsed ||
-                      responsive_mixers_collapsed,
-                  layout_preferences_.input_row_weight, 52_px);
-    configure_row(remote_panel_,
-                  layout_preferences_.remote_collapsed ||
-                      responsive_mixers_collapsed,
-                  layout_preferences_.remote_row_weight, 52_px);
-    configure_row(chat_panel_,
-                  layout_preferences_.chat_collapsed ||
-                      responsive_chat_collapsed,
-                  layout_preferences_.chat_row_weight, 56_px);
-    right_column_.computeLayout();
-    positionRowDividers();
-    if (save_preferences && persist_layout_preferences_)
-      SaveLayoutPreferences(layout_preferences_path_, layout_preferences_);
-  }
-
-  void adjustRowWeights(int divider, float delta_pixels) {
-    const float delta = delta_pixels / std::max(1.0f, right_column_.height());
-    float* upper = divider == 0 ? &layout_preferences_.input_row_weight
-                                : &layout_preferences_.remote_row_weight;
-    float* lower = divider == 0 ? &layout_preferences_.remote_row_weight
-                                : &layout_preferences_.chat_row_weight;
-    const float applied = std::clamp(delta, 0.14f - *upper, *lower - 0.14f);
-    *upper += applied;
-    *lower -= applied;
-    applyRowLayout(true);
-  }
-
-  void positionRowDividers() {
-    if (right_column_.width() <= 0.0f)
-      return;
-    first_row_divider_.setBounds(0.0f, input_panel_.bottom(),
-                                 right_column_.width(), 8.0f);
-    second_row_divider_.setBounds(0.0f, remote_panel_.bottom(), right_column_.width(), 8.0f);
-  }
-
-  bool responsiveMixerRowsCollapsed() const {
-    return workspace_.height() > 0.0f && workspace_.height() < 360.0f;
-  }
-
-  bool responsiveChatCollapsed() const {
-    return workspace_.height() > 0.0f && workspace_.height() < 260.0f;
   }
 
   void publishMonitorBusSettings() {
@@ -10965,16 +8792,10 @@ public:
   }
 
   void updateHeaderHeight() {
-    const bool warning = !kNativeRack && session_ui_state_.audio_processing_paused;
-    const int height = rack_compact_ ? 0 : 60;
-    header_area_.setVisible(!rack_compact_ || warning);
-    audio_processing_warning_.setVisible(warning);
-    audio_processing_warning_.layout().setHeight(warning ? 44_px : 0_px);
-    if (kNativeRack) layoutHeaderRows();
-    if (!kNativeRack) header_.layout().setHeight(60_px);
-    header_area_.layout().setHeight(visage::Dimension::logicalPixels(
-        static_cast<float>(height + (warning ? 48 : 0))));
-    header_area_.layout().setFlexGap(warning ? 4_px : 0_px);
+    header_area_.setVisible(!rack_compact_);
+    layoutHeaderRows();
+    header_area_.layout().setHeight(rack_compact_ ? 0_px : 60_px);
+    header_area_.layout().setFlexGap(0_px);
   }
 
   std::array<RackSection*, 7> rackSections() {
@@ -11448,7 +9269,7 @@ public:
 
 public:
   void restoreRackLayout(const std::string& layout) {
-    if (!kNativeRack || !on_layout_changed_) return;
+    if (!on_layout_changed_) return;
     layout_preferences_ = readHostLayout(layout);
     panel_animations_.clear();
     section_to_reveal_ = nullptr;
@@ -11520,104 +9341,20 @@ public:
   }
 
   void applyPanelLayout(bool save_preferences) {
-    if (kNativeRack) {
-      input_panel_.setCollapsed(layout_preferences_.input_collapsed);
-      remote_panel_.setCollapsed(layout_preferences_.remote_collapsed);
-      chat_panel_.setCollapsed(layout_preferences_.chat_collapsed);
-      layoutPanelRack();
-      header_.setPanelState(sessionPanelVisible(), recordingPanelVisible());
-      header_.setRackState(!anyRackSectionOpen(), rack_compact_,
-                           tutorial_open_ && tutorial_visible_);
-      if (recovery_export_overlay_.isVisible()) {
-        recovery_export_overlay_.setOnTop(true);
-        recovery_export_overlay_.setBounds(0, 0, workspace_.width(), workspace_.height());
-      }
-      layoutServerLicence();
-      workspace_.redrawAll();
-      if (save_preferences) saveNativeLayout();
-      return;
-    }
-    const auto configure_column = [](visage::Frame& column, bool visible, float grow) {
-      column.setOnTop(false);
-      column.layout().setWidth(visible ? visage::Dimension{} : 0_px);
-      column.layout().setFlexGrow(visible ? grow : 0.0f);
-      column.setVisible(visible);
-    };
-    const bool compact = compactMode();
-    const bool show_session = compact ? compact_focus_ == CompactFocus::Session
-                                      : layout_preferences_.show_session_panel;
-    const bool show_recording = compact ? compact_focus_ == CompactFocus::Recording
-                                        : layout_preferences_.show_recording_panel;
-    const bool show_mixer = true;
-    constexpr float open_panel_gap = 20.0f;
-    if (show_session)
-      workspace_.layout().setPaddingLeft(20_px);
-    else
-      workspace_.layout().setPaddingLeft(12_px);
-    if (show_recording)
-      workspace_.layout().setPaddingRight(20_px);
-    else
-      workspace_.layout().setPaddingRight(12_px);
-    const int visible_side_panel_count =
-        static_cast<int>(!compact && show_session) +
-        static_cast<int>(!compact && show_recording);
-    configure_column(left_column_, compact ? false : show_session, 0.22f);
-    configure_column(recording_column_, compact ? false : show_recording, 0.22f);
-    configure_column(right_column_, show_mixer,
-                     1.0f - 0.22f * static_cast<float>(visible_side_panel_count));
-    workspace_.computeLayout();
-    if (compact && show_session) {
-      left_column_.setVisible(true);
-      left_column_.setOnTop(true);
-      left_column_.setBounds(open_panel_gap, 0.0f,
-                             std::min(430.0f, workspace_.width() -
-                                                 2.0f * open_panel_gap),
-                             workspace_.height());
-    }
-    else if (compact && show_recording) {
-      const float panel_width =
-          std::min(430.0f, workspace_.width() - 2.0f * open_panel_gap);
-      recording_column_.setVisible(true);
-      recording_column_.setOnTop(true);
-      recording_column_.setBounds(
-          workspace_.width() - panel_width - open_panel_gap - 22.0f, 0.0f,
-          panel_width, workspace_.height());
-    }
-    if (!left_column_.isVisible())
-      left_column_.setBounds(0.0f, 0.0f, 0.0f, 0.0f);
-    if (!right_column_.isVisible())
-      right_column_.setBounds(0.0f, 0.0f, 0.0f, 0.0f);
-    if (!recording_column_.isVisible())
-      recording_column_.setBounds(workspace_.width(), 0.0f, 0.0f, 0.0f);
-    if (left_column_.isVisible()) {
-      session_scroll_.computeLayout();
-      session_scroll_.setScrollableHeight(
-          std::max(610.0f, session_scroll_.height()), session_scroll_.height());
-    }
-    if (recording_column_.isVisible()) {
-      recording_scroll_.computeLayout();
-      recording_scroll_.setScrollableHeight(
-          std::max(610.0f, recording_scroll_.height()), recording_scroll_.height());
-    }
-    constexpr float tab_width = 22.0f;
-    session_tab_.setBounds(0.0f, workspace_.y(), tab_width, workspace_.height());
-    recording_tab_.setBounds(width() - tab_width, workspace_.y(),
-                              tab_width, workspace_.height());
-    session_tab_.setActive(left_column_.isVisible());
-    recording_tab_.setActive(recording_column_.isVisible());
-    header_.setPanelState(left_column_.isVisible(), recording_column_.isVisible());
-    if (right_column_.isVisible())
-      applyRowLayout(false);
+    input_panel_.setCollapsed(layout_preferences_.input_collapsed);
+    remote_panel_.setCollapsed(layout_preferences_.remote_collapsed);
+    chat_panel_.setCollapsed(layout_preferences_.chat_collapsed);
+    layoutPanelRack();
+    header_.setPanelState(sessionPanelVisible(), recordingPanelVisible());
+    header_.setRackState(!anyRackSectionOpen(), rack_compact_,
+                         tutorial_open_ && tutorial_visible_);
     if (recovery_export_overlay_.isVisible()) {
       recovery_export_overlay_.setOnTop(true);
-      recovery_export_overlay_.setBounds(
-          0.0f, 0.0f, workspace_.width(), workspace_.height());
+      recovery_export_overlay_.setBounds(0, 0, workspace_.width(), workspace_.height());
     }
     layoutServerLicence();
     workspace_.redrawAll();
-    redraw();
-    if (save_preferences && persist_layout_preferences_)
-      SaveLayoutPreferences(layout_preferences_path_, layout_preferences_);
+    if (save_preferences) saveNativeLayout();
   }
 
   void draw(visage::Canvas& canvas) override {
@@ -11640,10 +9377,8 @@ public:
     } else {
       checkContained(header_area_, header_);
     }
-    if (!kNativeRack && session_ui_state_.audio_processing_paused)
-      checkContained(header_area_, audio_processing_warning_);
     checkContained(*this, workspace_);
-    if (kNativeRack) {
+    {
       if (!layout_preferences_.masters_collapsed && rack_visible_[2] &&
           (!monitor_masters_.isDrawing() || monitor_masters_.local.height() < 100.0f))
         errors.emplace_back("open Monitor Masters has no visible fader area");
@@ -11678,73 +9413,11 @@ public:
         errors.emplace_back("panel rack scroll is out of bounds");
       return errors;
     }
-    if (left_column_.isVisible())
-      checkContained(workspace_, left_column_);
-    if (right_column_.isVisible())
-      checkContained(workspace_, right_column_);
-    if (recording_column_.isVisible())
-      checkContained(workspace_, recording_column_);
-    if (left_column_.isVisible())
-      checkContained(left_column_, session_scroll_);
-    if (recording_column_.isVisible())
-      checkContained(recording_column_, recording_scroll_);
-    if (right_column_.isVisible()) {
-      checkContained(right_column_, input_panel_);
-      checkContained(right_column_, remote_panel_);
-      checkContained(right_column_, chat_panel_);
-    }
-
-    if (!header_.metronomeButtonVisible())
-      errors.emplace_back("metronome toggle is hidden at this window width");
-    if (session_ui_state_.audio_processing_paused &&
-        audio_processing_warning_.height() < 43.0f)
-      errors.emplace_back("audio processing warning is not visible");
-
-    if (left_column_.isVisible() && left_column_.width() < 120.0f)
-      errors.emplace_back("visible session column is too narrow");
-    if (left_column_.isVisible() && session_panel_.width() < 120.0f)
-      errors.emplace_back("visible session panel is too narrow");
-    if (left_column_.isVisible() && !session_panel_.isDrawing())
-      errors.emplace_back("visible session panel is not drawing");
-    if (recording_column_.isVisible() && recording_column_.width() < 120.0f)
-      errors.emplace_back("visible recording column is too narrow");
-    if (recording_column_.isVisible() && notes_panel_.width() < 120.0f)
-      errors.emplace_back("visible recording panel is too narrow");
-    if (recording_column_.isVisible() && !notes_panel_.isDrawing())
-      errors.emplace_back("visible recording panel is not drawing");
-
-    if (!compactMode() && left_column_.isVisible() && Overlaps(left_column_, right_column_))
-      errors.emplace_back("session and mixer workspace columns overlap");
-    if (!compactMode() && recording_column_.isVisible() &&
-        Overlaps(right_column_, recording_column_))
-      errors.emplace_back("mixer and recording workspace columns overlap");
-    if (Overlaps(input_panel_, remote_panel_))
-      errors.emplace_back("input and remote mixer panels overlap");
-    if (Overlaps(remote_panel_, chat_panel_))
-      errors.emplace_back("remote mixer and chat panels overlap");
-
-    const auto checkRows = [&errors](const MixerPanel& panel) {
-      for (const auto& row : panel.rows()) {
-        if (!row->isVisible())
-          continue;
-        const float minimum_width = kNativeRack ? kRackStripWidth : 320.0f;
-        if (row->width() < minimum_width)
-          errors.push_back(row->name() + " is narrower than its minimum width");
-        if (row->height() < 100.0f)
-          errors.push_back(row->name() + " is shorter than 100 pixels");
-      }
-    };
-    if (!input_panel_.collapsed())
-      checkRows(input_panel_);
-    if (!remote_panel_.collapsed())
-      checkRows(remote_panel_);
-
-    return errors;
   }
 
   std::vector<std::string> validateSettingsZoomLayout() {
     std::vector<std::string> errors;
-    if (!kNativeRack || input_panel_.rows().empty() || remote_panel_.rows().empty()) return errors;
+    if (input_panel_.rows().empty() || remote_panel_.rows().empty()) return errors;
     const int original_zoom = zoom_percent_;
     for (const int zoom : {50, 150}) {
       setWorkspaceZoom(zoom);
@@ -11786,7 +9459,7 @@ public:
       errors.insert(errors.end(), row_errors.begin(), row_errors.end());
       auto settings_errors = panel.rows().front()->validateSettingsOverlay();
       errors.insert(errors.end(), settings_errors.begin(), settings_errors.end());
-      if (!kNativeRack || panel.rows().size() < 2) return;
+      if (panel.rows().size() < 2) return;
       std::vector<bool> original_settings;
       for (const auto& row : panel.rows()) original_settings.push_back(row->rackSettingsOpen());
       panel.rows().front()->setRackSettingsVisible(false);
@@ -11804,14 +9477,8 @@ public:
     checkRows(input_panel_);
     checkRows(remote_panel_);
 
-    if (!kNativeRack && session_panel_.height() > 300.0f) {
-      auto session_errors = session_panel_.validateMetronomeHitTesting();
-      errors.insert(errors.end(), session_errors.begin(), session_errors.end());
-      auto vote_errors = session_panel_.validateTimingVoteCapability();
-      errors.insert(errors.end(), vote_errors.begin(), vote_errors.end());
-    }
 
-    if (kNativeRack) {
+    {
       const auto slider = RackMonitorPresentation::forHeight(534, RackMonitorMode::Slider);
       const auto rotary = RackMonitorPresentation::forHeight(535, RackMonitorMode::Slider);
       const auto idle = RackMonitorPresentation::forHeight(780, RackMonitorMode::Rotary);
@@ -11847,7 +9514,7 @@ public:
       if (!footer_.hasStatus())
         errors.emplace_back("click dismissed an active audio warning");
       if (!footer_.isVisible() || footer_.bottom() > height() ||
-          header_.isVisible() || audio_processing_warning_.parent() != nullptr)
+          header_.isVisible())
         errors.emplace_back("the paused audio warning did not appear in the compact footer");
       footer_.setAudioPaused(false);
       updateFooterLayout();
@@ -12214,7 +9881,7 @@ public:
     restored_session_state.replace_form_fields = true;
     session_panel_.setState(restored_session_state);
 
-    if (kNativeRack) {
+    {
       const float original_offset = panel_rack_.offset();
       if (panel_rack_.maximumOffset() > 0.0f) {
         panel_rack_.setOffset(0.0f);
@@ -12259,57 +9926,6 @@ public:
       panel_rack_.setOffset(original_offset);
       return errors;
     }
-
-    const bool original_session_visibility = sessionPanelVisible();
-    const float mixer_width_with_both_panels = right_column_.width();
-    event.position = { 12.0f, session_tab_.height() * 0.5f };
-    session_tab_.mouseDown(event);
-    if (sessionPanelVisible() == original_session_visibility)
-      errors.emplace_back("Session panel toggle did not change the session column");
-    if (!compactMode() && original_session_visibility &&
-        right_column_.width() <= mixer_width_with_both_panels)
-      errors.emplace_back("mixer column did not grow after hiding the session column");
-    session_tab_.mouseDown(event);
-    if (sessionPanelVisible() != original_session_visibility)
-      errors.emplace_back("Session panel toggle did not restore its original state");
-
-    const bool original_recording_visibility = recordingPanelVisible();
-    event.position = { 12.0f, recording_tab_.height() * 0.5f };
-    recording_tab_.mouseDown(event);
-    if (recordingPanelVisible() == original_recording_visibility)
-      errors.emplace_back("Recording panel toggle did not change the recording column");
-    recording_tab_.mouseDown(event);
-    if (recordingPanelVisible() != original_recording_visibility)
-      errors.emplace_back("Recording panel toggle did not restore its original state");
-
-    input_panel_.setCollapsed(false);
-    remote_panel_.setCollapsed(false);
-    chat_panel_.setCollapsed(false);
-    const float expanded_chat_height = chat_panel_.height();
-    input_panel_.setCollapsed(true);
-    remote_panel_.setCollapsed(true);
-    if (input_panel_.height() > 66.0f)
-      errors.emplace_back("collapsed input mixer did not shrink to its header row");
-    if (remote_panel_.height() > 66.0f)
-      errors.emplace_back("collapsed remote mixer did not shrink to its header row");
-    if (chat_panel_.height() <= expanded_chat_height)
-      errors.emplace_back("expanded chat did not receive the height released by collapsed mixers");
-    input_panel_.setCollapsed(original_layout_preferences.input_collapsed);
-    remote_panel_.setCollapsed(original_layout_preferences.remote_collapsed);
-    chat_panel_.setCollapsed(original_layout_preferences.chat_collapsed);
-    layout_preferences_ = original_layout_preferences;
-    applyRowLayout(false);
-
-    const float original_input_height = input_panel_.height();
-    event.relative_position = { 0.0f, 18.0f };
-    first_row_divider_.mouseDrag(event);
-    if (input_panel_.height() <= original_input_height)
-      errors.emplace_back("mixer divider did not grow the input mixer");
-    event.relative_position = { 0.0f, -18.0f };
-    first_row_divider_.mouseDrag(event);
-    layout_preferences_ = original_layout_preferences;
-    applyPanelLayout(false);
-    return errors;
   }
 
 private:
@@ -12404,7 +10020,6 @@ private:
   WorkspaceFooter footer_;
   RackVisibilityMenu visibility_menu_;
   TutorialHighlight tutorial_highlight_;
-  AudioProcessingWarning audio_processing_warning_;
   visage::Frame workspace_;
   RackViewport panel_rack_;
   HorizontalRackDrag rack_drag_;
@@ -12434,18 +10049,17 @@ private:
   RackSection record_section_{"RECORD", RackSection::Icon::Record, 0xfff66e79};
   visage::Frame connection_body_{"connection-body"};
   ServerBrowser server_browser_;
-  SidePanelColumn left_column_{"left-column", kCyan};
-  visage::Frame right_column_;
-  SidePanelColumn recording_column_{"recording-column", kAmber};
+  SidePanelColumn left_column_{"left-column"};
+  SidePanelColumn recording_column_{"recording-column"};
   RackVerticalScroll session_scroll_{"session-panel-scroll"};
   RackVerticalScroll recording_scroll_{"recording-panel-scroll"};
   SessionPanel session_panel_;
   NotesPanel notes_panel_;
   RecoveryExportOverlay& rawExporter() {
-    return kNativeRack ? inline_raw_exporter_ : recovery_export_overlay_;
+    return inline_raw_exporter_;
   }
   const RecoveryExportOverlay& rawExporter() const {
-    return kNativeRack ? inline_raw_exporter_ : recovery_export_overlay_;
+    return inline_raw_exporter_;
   }
 
   RecoveryExportOverlay recovery_export_overlay_;
@@ -12457,16 +10071,10 @@ private:
   MixerPanel remote_panel_;
   ChatPanel chat_panel_;
   ChatVotePanel chat_vote_;
-  PanelTab session_tab_;
-  PanelTab recording_tab_;
-  RowDivider first_row_divider_;
-  RowDivider second_row_divider_;
   LayoutPreferences layout_preferences_;
   std::filesystem::path layout_preferences_path_;
   std::function<void(std::string)> on_layout_changed_;
   bool persist_layout_preferences_ = false;
-  CompactFocus compact_focus_ = CompactFocus::None;
-  bool last_compact_mode_ = true;
   bool rack_compact_ = false;
   std::optional<RackTime::time_point> compact_header_slide_;
   std::vector<PanelAnimation> panel_animations_;
@@ -12520,8 +10128,7 @@ MixerEditor::MixerEditor(MixerScenario scenario, bool persist_layout_preferences
   setFlexLayout(true);
   addChild(content_.get());
   content_->layout().setFlexGrow(1.0f);
-  if (kNativeRack)
-    onRenderFrame() += [this](double time) { content_->advanceRackScroll(time); };
+  onRenderFrame() += [this](double time) { content_->advanceRackScroll(time); };
 }
 
 MixerEditor::~MixerEditor() = default;

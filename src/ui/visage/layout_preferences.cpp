@@ -169,12 +169,6 @@ LayoutPreferences ReadLayoutPreferences(std::istream& input) {
       preferences.monitor_split = ParseWeight(value, preferences.monitor_split, 0.0f, 1.0f);
     else if (key == "server_split")
       preferences.server_split = std::clamp(ParseWeight(value, preferences.server_split), 0.25f, 0.75f);
-    else if (key == "input_row_weight")
-      preferences.input_row_weight = ParseWeight(value, preferences.input_row_weight);
-    else if (key == "remote_row_weight")
-      preferences.remote_row_weight = ParseWeight(value, preferences.remote_row_weight);
-    else if (key == "chat_row_weight")
-      preferences.chat_row_weight = ParseWeight(value, preferences.chat_row_weight);
     else if (key == "rack_order") {
       const auto order = ParseOrder(value, 6, 8);
       if (order.size() == preferences.rack_order.size())
@@ -208,11 +202,6 @@ LayoutPreferences ReadLayoutPreferences(std::istream& input) {
     else if (key == "receive_settings_open")
       preferences.receive_settings_open = ParseBoolean(value, false);
   }
-  const float total = preferences.input_row_weight + preferences.remote_row_weight +
-                      preferences.chat_row_weight;
-  preferences.input_row_weight /= total;
-  preferences.remote_row_weight /= total;
-  preferences.chat_row_weight /= total;
   return preferences;
 }
 
@@ -244,9 +233,6 @@ bool WriteLayoutPreferences(std::ostream& output, const LayoutPreferences& prefe
   output << "monitor_views=" << preferences.monitor_views << '\n';
   output << "monitor_split=" << preferences.monitor_split << '\n';
   output << "server_split=" << preferences.server_split << '\n';
-  output << "input_row_weight=" << preferences.input_row_weight << '\n';
-  output << "remote_row_weight=" << preferences.remote_row_weight << '\n';
-  output << "chat_row_weight=" << preferences.chat_row_weight << '\n';
   const auto write_order = [&](const char* key, const auto& order) {
     output << key << '=';
     bool first = true;

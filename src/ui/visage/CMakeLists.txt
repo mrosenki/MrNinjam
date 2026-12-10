@@ -1,5 +1,3 @@
-option(MRNINJAM_EXPERIMENTAL_NATIVE_RACK "Build the experimental native mixer rack" OFF)
-
 set(MRNINJAM_VISAGE_UI_SOURCES
   layout_preferences.cpp
   mixer_editor.cpp
@@ -51,9 +49,6 @@ else()
 endif()
 
 target_compile_features(mrninjam_visage_ui PUBLIC cxx_std_20)
-target_compile_definitions(mrninjam_visage_ui PRIVATE
-  MRNINJAM_EXPERIMENTAL_NATIVE_RACK=$<BOOL:${MRNINJAM_EXPERIMENTAL_NATIVE_RACK}>
-)
 
 if(MRNINJAM_ENABLE_STRICT_WARNINGS)
   mrninjam_apply_warnings(mrninjam_visage_ui)
