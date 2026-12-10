@@ -508,9 +508,9 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
         LocalInputPairViewState::SourceChoice choice;
         choice.source_channel_index = start;
         choice.source_channel_count = count;
-        choice.label = count == 1 ? "Mono " + std::to_string(start + 1)
-                                  : "Stereo " + std::to_string(start + 1) + "/" +
-                                        std::to_string(start + 2);
+        choice.label = "INPUT " + std::to_string(start + 1);
+        if (count == 2)
+          choice.label += "/" + std::to_string(start + 2) + " (Stereo)";
         choice.selected = start == source_channel_index && count == source_channel_count;
         choice.enabled = true;
         for (int owner_index = 0; owner_index < mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount;

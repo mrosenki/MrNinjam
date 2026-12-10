@@ -388,6 +388,21 @@ void DrawToggle(visage::Canvas& canvas, bool enabled, float x, float y,
   canvas.circle(x + (enabled ? 19.0f : 3.0f), y + 2.0f, 14.0f);
 }
 
+std::string InputRouteLabel(int first, int count) {
+  auto label = "INPUT " + std::to_string(first + 1);
+  if (count == 2) label += "/" + std::to_string(first + 2);
+  return label;
+}
+
+std::string OutputRouteLabel(int route) {
+  if (route >= 8) return "OUT " + std::to_string(route - 7);
+  return "OUT " + std::to_string(route * 2 + 1) + "/" + std::to_string(route * 2 + 2);
+}
+
+std::string OutputMenuLabel(int route) {
+  return OutputRouteLabel(route) + (route == 0 ? " (Main Output)" : "");
+}
+
 unsigned int ActiveButtonBorder(unsigned int accent) { return BlendColor(kBorder, accent, 0.68f); }
 
 void DrawConnectionIcon(visage::Canvas& canvas, float cx, float cy, float scale = 1) {
@@ -776,8 +791,10 @@ public:
         channel_mode_(state.channel_mode), bitrate_(state.bitrate),
         source_choices_(std::move(state.source_choices)),
         source_menu_choices_(std::move(state.source_menu_choices)),
+        source_channel_index_(state.source_channel_index),
         selected_source_index_(state.selected_source_index), available_(state.available),
-        uses_live_meter_(state.uses_live_backend), meter_left_(state.activity_left),
+        uses_live_meter_(state.uses_live_backend),
+        source_channel_count_(state.source_channel_count), meter_left_(state.activity_left),
         meter_right_(state.activity_right),
         monitor_meter_left_(state.monitor_activity_left),
         monitor_meter_right_(state.monitor_activity_right) {
@@ -924,6 +941,7 @@ public:
     setRackTrackName(state.custom_name);
     source_choices_ = state.source_choices;
     source_menu_choices_ = state.source_menu_choices;
+    source_channel_index_ = state.source_channel_index;
     selected_source_index_ = state.selected_source_index;
     available_ = state.available;
     server_limited_ = state.server_limited;
@@ -1484,10 +1502,7 @@ private:
     selector(outputRouteLabel(), geometry.output);
     if (local) {
       label("DAW INPUT", geometry.input);
-      std::string source = title_;
-      for (const auto& choice : source_menu_choices_)
-        if (choice.selected) { source = choice.label; break; }
-      selector(source, geometry.input);
+      selector(InputRouteLabel(source_channel_index_, source_channel_count_), geometry.input);
       label("MODE", geometry.mode);
       label("BITRATE", geometry.bitrate);
       selector(channelModeLabel(), geometry.mode);
@@ -1808,6 +1823,7 @@ private:
   }
 
   void drawRackStrip(visage::Canvas& canvas) {
+    constexpr float border_inset = 1.5f;
     const bool group = static_cast<bool>(onGroupDisclosure);
     const bool draggable = !all_sends_group_;
     const bool hovered = draggable && canvas.pointerHoveredIn({0, 0, group ? 105.0f : width(), 50});
@@ -1815,13 +1831,13 @@ private:
         : BlendColor(kPanelRaised, rack_accent_, group ? 0.25f : 0.17f);
     canvas.setColor(BlendColor(heading_fill, group ? rack_accent_ : kText, hovered ? 0.12f : 0.0f));
     canvas.saveState();
-    canvas.trimClampBounds(1, 1, width() - 2, 49);
-    canvas.roundedRectangle(1, 1, width() - 2, 60, 9);
+    canvas.trimClampBounds(border_inset, border_inset, width() - 2 * border_inset, 48.5f);
+    canvas.roundedRectangle(border_inset, border_inset, width() - 2 * border_inset, 60, 11);
     canvas.restoreState();
     if (kind_ == Kind::Local) {
       DrawHeading(canvas, rack_track_name_.empty() ? title_ : rack_track_name_,
                13, kText, 8, 7, 119, 22, visage::Font::kCenter);
-      DrawText(canvas, title_,
+      DrawText(canvas, InputRouteLabel(source_channel_index_, source_channel_count_),
                10, kTextMuted, 8, 30, 119, 17, visage::Font::kCenter);
     } else if (onGroupDisclosure) {
       if (all_sends_group_) {
@@ -1840,7 +1856,7 @@ private:
     } else {
       DrawHeading(canvas, rack_track_name_.empty() ? title_ : rack_track_name_,
                13, kText, 8, 7, 119, 22, visage::Font::kCenter);
-      DrawText(canvas, "Mon " + outputRouteName(), 10, kTextMuted,
+      DrawText(canvas, "Monitor " + outputRouteLabel(), 10, kTextMuted,
                8, 30, 119, 17, visage::Font::kCenter);
     }
 
@@ -2120,17 +2136,7 @@ private:
     menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().bitrate, {106, 91}));
   }
 
-  std::string outputRouteName() const {
-    if (output_pair_index_ < 8) {
-      const int first = output_pair_index_ * 2 + 1;
-      return std::to_string(first) + "/" + std::to_string(first + 1);
-    }
-    return std::to_string(output_pair_index_ - 8 + 1);
-  }
-
-  std::string outputRouteLabel() const {
-    return (output_pair_index_ < 8 ? "OUT " : "MONO ") + outputRouteName();
-  }
+  std::string outputRouteLabel() const { return OutputRouteLabel(output_pair_index_); }
 
   void drawPanAndRouting(visage::Canvas& canvas, float control_x, float available) {
     const float pan_width = std::max(90.0f, available * 0.38f);
@@ -2228,14 +2234,12 @@ private:
     visage::PopupMenu menu;
     for (int first = 0; first + 1 < active_output_channel_count_; first += 2) {
       const int route = first / 2;
-      menu.addOption(route, (first == 0 ? "Main outputs " : "Outputs ") +
-                                std::to_string(first + 1) + "/" +
-                                std::to_string(first + 2))
+      menu.addOption(route, OutputMenuLabel(route))
           .select(output_pair_index_ == route);
     }
     for (int channel = 0; channel < active_output_channel_count_; ++channel) {
       const int route = 8 + channel;
-      menu.addOption(route, "Mono output " + std::to_string(channel + 1))
+      menu.addOption(route, OutputMenuLabel(route))
           .select(output_pair_index_ == route);
     }
     menu.onSelection() += [this](int choice) {
@@ -2406,6 +2410,7 @@ private:
   int bitrate_ = 128;
   std::vector<std::string> source_choices_;
   std::vector<LocalInputState::SourceChoice> source_menu_choices_;
+  int source_channel_index_ = 0;
   RackVerticalScroll settings_scroll_{"channel-settings-scroll"};
   visage::Frame settings_board_{"channel-settings"};
   visage::TextEditor name_editor_{"channel-track-name"};
@@ -3108,18 +3113,22 @@ public:
   }
 
   float direction = 1;
-  int shadow_side = 0;
+  void setShadowSide(int side) {
+    if (shadow_side_ == side) return;
+    shadow_side_ = side;
+    redraw();
+  }
   std::function<float()> currentWidth;
   std::function<void(float)> onWidth;
   std::function<void()> onWidthCommitted;
 
   void draw(visage::Canvas& canvas) override {
-    if (shadow_side) {
-      const visage::Color dark(0xb0000a10);
+    if (shadow_side_) {
+      const visage::Color dark(0x59000a10);
       const visage::Color clear(0x00000a10);
-      canvas.setColor(visage::Brush::horizontal(shadow_side < 0 ? dark : clear,
-                                                shadow_side < 0 ? clear : dark));
-      canvas.fill(0, 1, width(), height() - 2);
+      canvas.setColor(visage::Brush::horizontal(shadow_side_ < 0 ? dark : clear,
+                                                shadow_side_ < 0 ? clear : dark));
+      canvas.roundedRectangle(0, 11, width(), std::max(0.0f, height() - 22), width() / 2);
     }
     canvas.setColor(hovered_ || dragging_ ? kCyan : kTextMuted);
     canvas.roundedRectangle((width() - 2) / 2, (height() - 32) / 2, 2, 32, 1);
@@ -3166,6 +3175,7 @@ public:
   }
 
 private:
+  int shadow_side_ = 0;
   bool hovered_ = false;
   bool dragging_ = false;
   float start_width_ = 0;
@@ -3599,9 +3609,9 @@ public:
       const float thumb = innerThumbWidth();
       const float x = (width() - thumb) * offset_ / std::max(1.0f, maximumOffset());
       canvas.setColor(kTrack);
-      canvas.roundedRectangle(0, 2, width(), 5, 2.5f);
+      canvas.roundedRectangle(0, 1, width(), 3, 1.5f);
       canvas.setColor(kTextMuted);
-      canvas.roundedRectangle(x, 2, thumb, 5, 2.5f);
+      canvas.roundedRectangle(x, 1, thumb, 3, 1.5f);
     };
     inner_track_.onMouseDown() += [this](const auto& event) {
       if (event.isLeftButton()) moveInnerThumb(event.position.x);
@@ -3757,7 +3767,7 @@ private:
     const bool visible = maximumOffset() > 1;
     if (inner_track_.isVisible() != visible)
       inner_track_.setVisible(visible);
-    inner_track_.setBounds(0, std::max(0.0f, height() - 10), width(), 10);
+    inner_track_.setBounds(0, std::max(0.0f, height() - 5), width(), 5);
     inner_track_.redraw();
   }
 
@@ -4172,14 +4182,13 @@ private:
   }
 
   static std::string outputName(int route) {
-    if (route >= 8) return "Mono " + std::to_string(route - 7);
-    return std::to_string(route * 2 + 1) + "/" + std::to_string(route * 2 + 2);
+    return OutputRouteLabel(route);
   }
 
   void showOutputs() {
     visage::PopupMenu menu;
     for (int i = 0; i < output_count_ / 2; ++i)
-      menu.addOption(i, outputName(i)).select(i == output_route_);
+      menu.addOption(i, OutputMenuLabel(i)).select(i == output_route_);
     for (int i = 0; i < output_count_; ++i)
       menu.addOption(i + 8, outputName(i + 8)).select(i + 8 == output_route_);
     menu.onSelection() += [this](int route) {
@@ -5819,12 +5828,15 @@ private:
     const bool remote = title_ == "RECEIVE";
     const auto presentation = RackMonitorPresentation::forHeight(height(), rack_monitor_mode_);
     rack_monitor_mode_ = presentation.mode;
+    constexpr float vertical_gutter = 5;
     const float group_padding = remote ? 2 * kRemoteGroupVerticalInset : 0;
-    const float content_height = std::max(kRackStripMinHeight + group_padding, scroll_.height() - 10);
+    const float content_height = std::max(kRackStripMinHeight + group_padding,
+                                          scroll_.height() - 2 * vertical_gutter);
     for (const auto& row : rows_)
       row->setSettingsViewportHeight(scroll_.height());
-    rack_.layout().setHeight(visage::Dimension(content_height + 10));
-    scroll_.setScrollableHeight(content_height, scroll_.height());
+    const float rack_height = content_height + 2 * vertical_gutter;
+    rack_.layout().setHeight(visage::Dimension(rack_height));
+    scroll_.setScrollableHeight(rack_height, scroll_.height());
     scroll_.computeLayout();
 
     const auto now = RackTime::now();
@@ -5838,18 +5850,19 @@ private:
     float x = 0.0f;
     if (remote) {
       const float strip_height = content_height - 2 * kRemoteGroupVerticalInset;
+      const float strip_top = vertical_gutter + kRemoteGroupVerticalInset;
       for (const auto& group : remote_groups_) {
         const bool collapsed = group->header->collapsed();
         disclosure_animating_ |= group->disclosure.active(now);
         const float group_width = std::lerp(remoteGroupWidth(0), remoteGroupWidth(group->rows.size()),
                                             group->disclosure.value(now));
-        group->frame.setBounds(x, 0, group_width, content_height);
+        group->frame.setBounds(x, vertical_gutter, group_width, content_height);
         float strip_x = x + kRemoteGroupSideInset;
-        group->strip->setBounds(strip_x, kRemoteGroupVerticalInset, kRackStripWidth, strip_height);
+        group->strip->setBounds(strip_x, strip_top, kRackStripWidth, strip_height);
         group->strip->setRackMonitorPresentation(presentation);
         for (ChannelStrip* row : group->rows) {
           strip_x += kRackStripWidth + kRackGap;
-          place_revealed_strip(*row, strip_x, kRemoteGroupVerticalInset, kRackStripWidth, strip_height,
+          place_revealed_strip(*row, strip_x, strip_top, kRackStripWidth, strip_height,
                                x + group_width - kRemoteGroupSideInset, !collapsed);
           if (row->isVisible() != (row->width() > 0)) row->setVisible(row->width() > 0);
           row->setRackMonitorPresentation(presentation);
@@ -5857,7 +5870,7 @@ private:
         x += group_width + kRackGap;
       }
     } else if (send_group_strip_) {
-      send_group_strip_->setBounds(x, 0, kRackStripWidth, content_height);
+      send_group_strip_->setBounds(x, vertical_gutter, kRackStripWidth, content_height);
       send_group_strip_->setRackMonitorPresentation(presentation);
       x += kRackStripWidth + kRackGap;
       constexpr float add_width = 75.0f;
@@ -5869,12 +5882,12 @@ private:
                                    send_disclosure_.value(now));
       for (auto* row : rows) {
         if (!row->isVisible()) continue;
-        place_revealed_strip(*row, x, 0, kRackStripWidth, content_height, edge,
+        place_revealed_strip(*row, x, vertical_gutter, kRackStripWidth, content_height, edge,
                              !send_children_collapsed_);
         row->setRackMonitorPresentation(presentation);
         x += kRackStripWidth + kRackGap;
       }
-      place_revealed_strip(add_send_strip_, x, 0, add_width, content_height, edge,
+      place_revealed_strip(add_send_strip_, x, vertical_gutter, add_width, content_height, edge,
                            !send_children_collapsed_);
       add_send_strip_.setVisible(add_send_strip_.width() > 0);
       x = edge + kRackGap;
@@ -10998,7 +11011,7 @@ public:
     const float clearance = RackSection::kRailWidth + pinned_body + 8;
     float x = pinned && tutorial_pin_ < 0 ? clearance : 0;
     if (tutorial_overlay_.isVisible() != pinned) tutorial_overlay_.setVisible(pinned);
-    tutorial_grip_.shadow_side = pinned ? tutorial_pin_ : 0;
+    tutorial_grip_.setShadowSide(pinned ? tutorial_pin_ : 0);
     if (pinned) {
       tutorial_overlay_.setBounds(0, 0, workspace_.width(), rack_height);
       const float section_width = clearance - 8;
@@ -11999,6 +12012,7 @@ MixerScenario MakeMixerScenario(std::string name, int local_input_count,
   for (int index = 0; index < local_input_count; ++index) {
     const int first = index * 2 + 1;
     LocalInputState local;
+    local.source_channel_index = index * 2;
     local.source_pair =
         "Input " + std::to_string(first) + "/" + std::to_string(first + 1);
     local.send_enabled = true;

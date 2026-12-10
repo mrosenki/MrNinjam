@@ -41,6 +41,7 @@ struct LocalInputState {
   int bitrate = 128;
   std::vector<std::string> source_choices;
   std::vector<SourceChoice> source_menu_choices;
+  int source_channel_index = 0;
   int selected_source_index = 0;
   bool available = true;
   bool server_limited = false;

@@ -274,8 +274,11 @@ int VerifyLayouts(const std::filesystem::path& output_directory) {
   }
 
   {
-    mrninjam::ui::mixer::MixerEditor editor(
-        mrninjam::ui::mixer::MakeMixerScenario("channel-settings", 1, 1, 1), false);
+    auto scenario = mrninjam::ui::mixer::MakeMixerScenario("channel-settings", 1, 1, 1);
+    scenario.local_inputs.front().custom_name = "Guitar DI";
+    scenario.local_inputs.front().source_pair = "Guitar DI";
+    scenario.remote_channels.front().output_pair_index = 10;
+    mrninjam::ui::mixer::MixerEditor editor(std::move(scenario), false);
     editor.setWindowless(1440, 760);
     editor.setPanelVisibility(false, false);
     editor.setRowsCollapsed(false, false, true);

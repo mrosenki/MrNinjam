@@ -187,6 +187,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
       local.source_menu_choices.push_back({choice.label, choice.source_channel_index,
                                            choice.source_channel_count, choice.enabled,
                                            choice.selected});
+    local.source_channel_index = pair.source_channel_index;
     local.selected_source_index = pair.selected_source_index;
     local.source_channel_count = pair.source_channel_count;
     local.available = pair.available;
