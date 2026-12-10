@@ -6,6 +6,11 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.69 - Native rack preview
+
+- Keep the recording recovery dialog at normal size at every rack zoom.
+- Give recovery filenames a full-width line and wrap long names.
+
 ## 0.3.68 - Native rack preview
 
 - Keep recovery in one dialog, with individual WAV recovery and checkbox

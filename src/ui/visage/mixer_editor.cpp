@@ -133,6 +133,21 @@ void DrawText(visage::Canvas& canvas, const std::string& text, float size,
   canvas.text(text, Font(size), justification, x, y, width, height);
 }
 
+std::vector<std::u32string> WrapTextRows(const visage::Font& font,
+                                        const std::u32string& text, float width) {
+  auto boundaries = font.lineBreaks(text.data(), static_cast<int>(text.size()), width);
+  boundaries.push_back(static_cast<int>(text.size()));
+  std::vector<std::u32string> rows;
+  int start = 0;
+  for (int end : boundaries) {
+    auto row = text.substr(start, end - start);
+    while (!row.empty() && (row.back() == U' ' || row.back() == U'\n')) row.pop_back();
+    if (!row.empty()) rows.push_back(std::move(row));
+    start = end;
+  }
+  return rows;
+}
+
 void DrawHeading(visage::Canvas& canvas, const std::string& text, float size,
                  unsigned int color, float x, float y, float width, float height,
                  visage::Font::Justification justification = visage::Font::kLeft) {
@@ -5891,10 +5906,6 @@ public:
   RecoveryExportOverlay() : Frame("recovery-export-overlay") {
     setVisible(false);
     setOnTop(true);
-    layout().setWidth(0_px);
-    layout().setHeight(0_px);
-    layout().setFlexGrow(0.0f);
-    layout().setFlexShrink(0.0f);
   }
 
   std::function<void(const std::vector<std::string>&)> onFinalizeRecovery;
@@ -6106,10 +6117,10 @@ private:
     const float inset_y = std::max(12.0f, height() * 0.05f);
     const float available_width = std::max(1.0f, width() - 2 * inset_x);
     const float available_height = std::max(1.0f, height() - 2 * inset_y);
-    const float card_width = std::min(available_width, 680.0f);
+    const float card_width = std::min(available_width, 1040.0f);
     const bool empty_scan = emptyRecoveryScan();
     const float minimum_height = empty_scan ? 174.0f : 140.0f;
-    const float ideal_height = std::clamp(160.0f + recoveryContentHeight(), minimum_height, 546.0f);
+    const float ideal_height = std::max(minimum_height, 160.0f + recoveryContentHeight(card_width));
     const float card_height = std::min(available_height, ideal_height);
     return {(width() - card_width) / 2, (height() - card_height) / 2, card_width, card_height};
   }
@@ -6141,7 +6152,7 @@ private:
     std::string path;
     std::vector<std::string> gaps;
     bool recovered = false;
-    float height() const { return 60.0f + kGapRowHeight * static_cast<float>(gaps.size()); }
+    float height() const { return 68.0f + kGapRowHeight * static_cast<float>(gaps.size()); }
   };
 
   void groupRecoveryResults(const std::vector<std::string>& files,
@@ -6172,16 +6183,30 @@ private:
   struct RecoveryRow {
     const IncompleteCaptureUiState* capture = nullptr;
     const RecoveryResult* result = nullptr;
-    float height() const { return result ? result->height() : kCaptureRowHeight; }
+    std::vector<std::u32string> filename_lines;
+    float nameExtraHeight() const {
+      return filename_lines.size() > 1 ? 18.0f * static_cast<float>(filename_lines.size() - 1)
+                                       : 0.0f;
+    }
+    float height() const {
+      return (result ? result->height() : kCaptureRowHeight) + nameExtraHeight();
+    }
     const std::string& output() const { return result ? result->path : recoveryOutput(*capture); }
   };
 
-  std::vector<RecoveryRow> recoveryRows() const {
+  std::vector<RecoveryRow> recoveryRows(float card_width) const {
     std::vector<RecoveryRow> rows;
-    for (const auto& result : visibleRecoveryResults())
-      rows.push_back({nullptr, &result});
+    const auto filenameLines = [&](const std::string& name, float size, float insets) {
+      return WrapTextRows(Font(size).withDpiScale(dpiScale()), visage::String(name).toUtf32(),
+                          std::max(1.0f, card_width - insets));
+    };
+    for (const auto& result : visibleRecoveryResults()) {
+      rows.push_back({nullptr, &result,
+                      filenameLines(std::filesystem::path(result.path).filename().string(),
+                                    11.0f, 78.0f)});
+    }
     for (const auto& item : captures_)
-      rows.push_back({&item, nullptr});
+      rows.push_back({&item, nullptr, filenameLines(item.file_name, 12.0f, 104.0f)});
     if (show_recovery_history_) return rows;
     const auto rank = [&](const RecoveryRow& row) {
       const auto found = recovery_row_order_.find(row.output());
@@ -6193,14 +6218,25 @@ private:
     return rows;
   }
 
-  float recoveryContentHeight() const {
-    float height = kCaptureRowHeight * static_cast<float>(captures_.size());
-    for (const auto& result : visibleRecoveryResults()) height += result.height();
+  float recoveryContentHeight(float card_width) const {
+    float height = 0.0f;
+    for (const auto& row : recoveryRows(card_width)) height += row.height();
     return height;
   }
 
+  static void drawRecoveryFilename(visage::Canvas& canvas, const RecoveryRow& row,
+                                   float x, float y, float width, float size) {
+    canvas.saveState();
+    canvas.trimClampBounds(x, y, width, 20.0f + row.nameExtraHeight());
+    for (const auto& line : row.filename_lines) {
+      DrawText(canvas, visage::String(line).toUtf8(), size, kText, x, y, width, 18.0f);
+      y += 18.0f;
+    }
+    canvas.restoreState();
+  }
+
   static visage::Bounds recoveryFolderButton(float right, float row_y) {
-    return {right - 140.0f, row_y + 10.0f, 100.0f, 28.0f};
+    return {right - 140.0f, row_y + 24.0f, 100.0f, 28.0f};
   }
 
   static visage::Bounds recoveryListBounds(const visage::Bounds& card) {
@@ -6209,12 +6245,12 @@ private:
   }
 
   float recoveryMaxScroll(const visage::Bounds& list) const {
-    return std::max(0.0f, recoveryContentHeight() - list.height());
+    return std::max(0.0f, recoveryContentHeight(list.width() + 36.0f) - list.height());
   }
 
   float recoveryThumbHeight(const visage::Bounds& list) const {
     return std::min(list.height(), std::max(20.0f, list.height() * list.height() /
-                                                        recoveryContentHeight()));
+                                                        recoveryContentHeight(list.width() + 36.0f)));
   }
 
   void scrollRecoveryTo(float y, const visage::Bounds& list) {
@@ -6250,7 +6286,7 @@ private:
   }
 
   static visage::Bounds recoverRecordingButton(float right, float y) {
-    return {right - 174.0f, y + 18.0f, 131.0f, 30.0f};
+    return {right - 174.0f, y + 34.0f, 131.0f, 30.0f};
   }
 
   void recover(std::vector<std::string> paths) {
@@ -6302,32 +6338,32 @@ private:
     canvas.saveState();
     canvas.trimClampBounds(list.x(), list.y(), list.width(), list.height());
     float row_y = list.y() - recovery_scroll_y_;
-    for (const auto& row : recoveryRows()) {
+    for (const auto& row : recoveryRows(w)) {
       if (row_y >= list.bottom()) break;
       if (row_y + row.height() <= list.y()) {
         row_y += row.height();
         continue;
       }
       if (row.result) {
-        drawRecoveryResult(canvas, *row.result, list, x, w, row_y);
+        drawRecoveryResult(canvas, row, list, x, w, row_y);
         row_y += row.height();
         continue;
       }
       const auto& item = *row.capture;
       canvas.setColor(kPanelRaised);
-      canvas.roundedRectangle(x + 20.0f, row_y, w - 49.0f, kCaptureRowHeight - 10.0f, 10.0f);
-      DrawText(canvas, item.file_name, 12.0f, kText,
-               x + 61.0f, row_y + 10.0f, w - 313.0f, 20.0f);
+      canvas.roundedRectangle(x + 20.0f, row_y, w - 49.0f, row.height() - 10.0f, 10.0f);
+      drawRecoveryFilename(canvas, row, x + 61.0f, row_y + 10.0f, w - 104.0f, 12.0f);
+      const float detail_y = row_y + row.nameExtraHeight();
       const std::string details =
           (item.channel_count ? DurationText(item.duration_seconds) + "  •  " : "") +
           std::to_string(item.sample_rate) + " Hz  •  " +
           (item.channel_count ? std::to_string(item.channel_count) + " ch  •  " : "") +
           std::to_string(item.bits_per_sample) + "-bit";
       DrawText(canvas, details, 10.0f, kTextMuted,
-               x + 61.0f, row_y + 34.0f, w - 313.0f, 18.0f);
+               x + 61.0f, detail_y + 34.0f, w - 313.0f, 18.0f);
       DrawText(canvas, item.validation_message, 9.0f,
                item.recoverable ? kGreen : kRed,
-               x + 61.0f, row_y + 56.0f, w - 313.0f, 18.0f);
+               x + 61.0f, detail_y + 56.0f, w - 313.0f, 18.0f);
       if (item.recoverable) {
         const auto checkbox = recoveryCheckbox(x, row_y);
         const bool checked = std::find(selected_recordings_.begin(), selected_recordings_.end(),
@@ -6338,12 +6374,12 @@ private:
         if (checked)
           canvas.roundedRectangle(checkbox.x() + 4.0f, checkbox.y() + 4.0f,
                                   checkbox.width() - 8.0f, checkbox.height() - 8.0f, 2.0f);
-        DrawButton(canvas, "SHOW", x + w - 254.0f, row_y + 18.0f, 72.0f, 30.0f);
-        const auto action = recoverRecordingButton(x + w, row_y);
+        DrawButton(canvas, "SHOW", x + w - 254.0f, detail_y + 34.0f, 72.0f, 30.0f);
+        const auto action = recoverRecordingButton(x + w, detail_y);
         DrawButton(canvas, "RECOVER RECORDING", action.x(), action.y(),
                    action.width(), action.height(), !recovery_running_, kAmber);
       }
-      row_y += kCaptureRowHeight;
+      row_y += row.height();
     }
     canvas.restoreState();
 
@@ -6371,21 +6407,25 @@ private:
 
   }
 
-  void drawRecoveryResult(visage::Canvas& canvas, const RecoveryResult& result,
+  void drawRecoveryResult(visage::Canvas& canvas, const RecoveryRow& row,
                           const visage::Bounds& list, float x, float w, float y) {
     canvas.setColor(kPanelRaised);
-    canvas.roundedRectangle(x + 20.0f, y, w - 49.0f, result.height() - 10.0f, 10.0f);
+    canvas.roundedRectangle(x + 20.0f, y, w - 49.0f, row.height() - 10.0f, 10.0f);
+    drawRecoveryFilename(canvas, row, x + 34.0f, y + 6.0f, w - 78.0f, 11.0f);
+    y += row.nameExtraHeight();
+    const auto& result = *row.result;
     const std::filesystem::path file(result.path);
-    DrawText(canvas, file.filename().string(), 11.0f, kText,
-             x + 34.0f, y + 6.0f, w - 190.0f, 20.0f);
+    canvas.saveState();
+    canvas.trimClampBounds(x + 34.0f, y + 25.0f, w - 190.0f, 16.0f);
     DrawText(canvas, result.recovered ? file.parent_path().string() : "WAV could not be created.",
              9.0f, kTextMuted, x + 34.0f, y + 25.0f, w - 190.0f, 16.0f);
+    canvas.restoreState();
     if (result.recovered) {
       const auto button = recoveryFolderButton(x + w, y);
       DrawButton(canvas, "OPEN FOLDER", button.x(), button.y(), button.width(), button.height());
     }
     if (result.gaps.empty()) return;
-    const float first_y = y + 48.0f;
+    const float first_y = y + 54.0f;
     canvas.setColor(kAmber);
     canvas.roundedRectangle(x + 36.0f, first_y, 2.0f,
                             kGapRowHeight * static_cast<float>(result.gaps.size()) - 4.0f, 1.0f);
@@ -6517,32 +6557,33 @@ private:
       return;
     }
     float row_y = list.y() - recovery_scroll_y_;
-    for (const auto& row : recoveryRows()) {
+    for (const auto& row : recoveryRows(w)) {
       if (py >= row_y + row.height()) {
         row_y += row.height();
         continue;
       }
       if (row.result) {
         if (onRevealFile && row.result->recovered &&
-            recoveryFolderButton(x + w, row_y).contains(point))
+            recoveryFolderButton(x + w, row_y + row.nameExtraHeight()).contains(point))
           onRevealFile(row.result->path);
       } else if (row.capture->recoverable) {
-        handleRecoveryRowClick(*row.capture, point, x, w, row_y);
+        handleRecoveryRowClick(*row.capture, point, x, w, row_y, row.nameExtraHeight());
       }
       return;
     }
   }
 
   void handleRecoveryRowClick(const IncompleteCaptureUiState& item, visage::Point point,
-                              float x, float w, float row_y) {
-    if (onRevealFile && visage::Bounds{x + w - 254.0f, row_y + 18.0f, 72.0f, 30.0f}.contains(point))
+                              float x, float w, float row_y, float name_extra_height) {
+    const float detail_y = row_y + name_extra_height;
+    if (onRevealFile && visage::Bounds{x + w - 254.0f, detail_y + 34.0f, 72.0f, 30.0f}.contains(point))
       onRevealFile(item.proposed_final_file_path);
     if (recovery_running_) return;
     if (recoveryCheckbox(x, row_y).contains(point)) {
       if (std::erase(selected_recordings_, item.partial_file_path) == 0)
         selected_recordings_.push_back(item.partial_file_path);
       redraw();
-    } else if (recoverRecordingButton(x + w, row_y).contains(point)) {
+    } else if (recoverRecordingButton(x + w, detail_y).contains(point)) {
       recover({item.partial_file_path});
     }
 
@@ -7449,24 +7490,6 @@ private:
         std::max(0.0f, scroll_.scrollableHeight() - scroll_.height())));
   }
 
-  // Measure at the document's actual DPI, then draw these exact rows.
-  // Letting Canvas wrap the paragraph again can create an extra line after
-  // font hinting, leaving its last words underneath the next inline link.
-  static std::vector<std::u32string> wrapRows(const visage::Font& font,
-                                            const std::u32string& text, float width) {
-    auto boundaries = font.lineBreaks(text.data(), static_cast<int>(text.size()), width);
-    boundaries.push_back(static_cast<int>(text.size()));
-    std::vector<std::u32string> rows;
-    int start = 0;
-    for (int end : boundaries) {
-      auto row = text.substr(start, end - start);
-      while (!row.empty() && (row.back() == U' ' || row.back() == U'\n')) row.pop_back();
-      if (!row.empty()) rows.push_back(std::move(row));
-      start = end;
-    }
-    return rows;
-  }
-
   visage::Point addText(std::string_view value, float size, unsigned int color, float& y,
                         TextWeight weight = TextWeight::Regular) {
     const auto font = Font(size, weight);
@@ -7474,7 +7497,7 @@ private:
     const visage::String text{std::string(value)};
     const float row_height = measured.lineHeight() + 2;
     visage::Point end{12, y};
-    for (auto& row : wrapRows(measured, text.toUtf32(), std::max(16.0f, width() - 36))) {
+    for (auto& row : WrapTextRows(measured, text.toUtf32(), std::max(16.0f, width() - 36))) {
       const float row_width = measured.stringWidth(row);
       end = {12 + row_width, y};
       lines_.push_back({visage::Text(visage::String(std::move(row)), font, visage::Font::kTopLeft, false),
@@ -7498,7 +7521,7 @@ private:
     const float row_height = font.lineHeight() + 2;
     constexpr float gap = 5;
     const float max_width = std::max(16.0f, width() - 36);
-    auto rows = wrapRows(font, characters, max_width);
+    auto rows = WrapTextRows(font, characters, max_width);
     if (rows.empty()) return;
     if (rows.size() > 1 || end.x + gap + font.stringWidth(rows.front()) > width() - 24)
       end = {12 - gap, y};
@@ -8190,7 +8213,7 @@ public:
       };
       workspace_.onResize() += [this] { layoutPanelRack(); };
     }
-    workspace_.addChild(recovery_export_overlay_);
+    addChild(recovery_export_overlay_, false);
     addChild(server_license_overlay_, false);
     recovery_export_overlay_.onFinalizeRecovery = [this](const std::vector<std::string>& paths) {
       if (ui_callbacks_.on_recovery_finalize_requested)
@@ -8502,9 +8525,8 @@ public:
     notes_panel_.onReviewRecovery = [this]() {
       if (ui_callbacks_.on_recovery_refresh_requested)
         ui_callbacks_.on_recovery_refresh_requested();
+      recovery_export_overlay_.setBounds(localBounds());
       recovery_export_overlay_.showRecovery();
-      recovery_export_overlay_.setBounds(
-          0.0f, 0.0f, workspace_.width(), workspace_.height());
     };
     chat_panel_.onSend = [this](const std::string& text) {
       return ui_callbacks_.on_chat_send_requested &&
@@ -9446,7 +9468,7 @@ public:
                          tutorial_open_ && tutorial_visible_);
     if (recovery_export_overlay_.isVisible()) {
       recovery_export_overlay_.setOnTop(true);
-      recovery_export_overlay_.setBounds(0, 0, workspace_.width(), workspace_.height());
+      recovery_export_overlay_.setBounds(localBounds());
     }
     layoutServerLicence();
     workspace_.redrawAll();
@@ -9703,6 +9725,8 @@ public:
             header_.nativeLocalBounds() != header_bounds ||
             footer_.nativeLocalBounds() != footer_bounds ||
             workspace_.nativeLocalBounds() != workspace_bounds ||
+            recovery_export_overlay_.parent() != this ||
+            std::abs(recovery_export_overlay_.windowScale() - 1.0f) > 0.001f ||
             server_license_overlay_.parent() != this ||
             std::abs(server_license_overlay_.windowScale() - 1.0f) > 0.001f ||
             std::abs(tutorial_panel_.windowScale() - 1.0f) > 0.001f ||
