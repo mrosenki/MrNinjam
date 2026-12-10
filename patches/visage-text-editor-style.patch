@@ -941,3 +941,112 @@ diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
            }
          }
        }
+diff --git a/visage_graphics/canvas.h b/visage_graphics/canvas.h
+--- a/visage_graphics/canvas.h
++++ b/visage_graphics/canvas.h
+@@ -105,6 +105,16 @@
+     bool pointerPressedIn(Bounds bounds) const {
+       return pointer_pressed_ && bounds.contains(pressed_pointer_);
+     }
++    void setHoverPointer(Point point, bool active, std::vector<Bounds>* bounds = nullptr) {
++      hover_bounds_ = bounds;
++      hover_pointer_ = point;
++      pointer_hovered_ = active;
++    }
++    bool pointerHoveredIn(Bounds bounds) const {
++      if (hover_bounds_)
++        hover_bounds_->push_back(bounds);
++      return pointer_hovered_ && bounds.contains(hover_pointer_);
++    }
+     void updateTime(double time);
+     double time() const { return render_time_; }
+     double deltaTime() const { return delta_time_; }
+@@ -820,6 +830,9 @@
+     State state_;
+ 
+     GradientAtlas gradient_atlas_;
++    Point hover_pointer_;
++    bool pointer_hovered_ = false;
++    std::vector<Bounds>* hover_bounds_ = nullptr;
+     Point pressed_pointer_;
+     bool pointer_pressed_ = false;
+     PathAtlas path_atlas_;
+diff --git a/visage_ui/frame.h b/visage_ui/frame.h
+--- a/visage_ui/frame.h
++++ b/visage_ui/frame.h
+@@ -374,8 +374,14 @@
+         event_handler_->set_clipboard_text(text);
+     }
+ 
+-    void processMouseEnter(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseEnter); }
+-    void processMouseExit(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseExit); }
++    void processMouseEnter(const MouseEvent& e) {
++      updateHover(e.position, true);
++      propagateMouseEvent(e, &Frame::onMouseEnter);
++    }
++    void processMouseExit(const MouseEvent& e) {
++      updateHover({}, false);
++      propagateMouseEvent(e, &Frame::onMouseExit);
++    }
+     void processMouseDown(const MouseEvent& e) {
+       if (e.isLeftButton()) {
+         pointer_pressed_ = true;
+@@ -391,7 +397,10 @@
+       }
+       propagateMouseEvent(e, &Frame::onMouseUp);
+     }
+-    void processMouseMove(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseMove); }
++    void processMouseMove(const MouseEvent& e) {
++      updateHover(e.position, true);
++      propagateMouseEvent(e, &Frame::onMouseMove);
++    }
+     void processMouseDrag(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseDrag); }
+     bool processMouseWheel(const MouseEvent& e) { return on_mouse_wheel_.callback(e); }
+     void processFocusChanged(bool is_focused, bool was_clicked) {
+@@ -485,6 +494,10 @@
+ 
+     float dpi_scale_ = 1.0f;
+     float subtree_scale_ = 1.0f;
++    void updateHover(Point point, bool active);
++    Point hover_pointer_;
++    bool pointer_hovered_ = false;
++    std::vector<Bounds> hover_bounds_;
+     Point pressed_pointer_;
+     bool pointer_pressed_ = false;
+     Palette* palette_ = nullptr;
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -397,9 +397,12 @@
+     if (palette_)
+       canvas.setPalette(palette_);
+ 
++    hover_bounds_.clear();
++    canvas.setHoverPointer(hover_pointer_, pointer_hovered_, &hover_bounds_);
+     canvas.setPressedPointer(pressed_pointer_, pointer_pressed_);
+     on_draw_.callback(canvas);
+     canvas.setPressedPointer({}, false);
++    canvas.setHoverPointer({}, false);
+     if (alpha_transparency_ != 1.0f) {
+       canvas.setBlendMode(BlendMode::Mult);
+       canvas.setColor(Color(0xffffffff).withAlpha(alpha_transparency_));
+@@ -415,7 +418,19 @@
+       child->destroy();
+   }
+ 
++  void Frame::updateHover(Point point, bool active) {
++    const bool changed = std::any_of(hover_bounds_.begin(), hover_bounds_.end(), [&](Bounds bounds) {
++      return (active && bounds.contains(point)) !=
++             (pointer_hovered_ && bounds.contains(hover_pointer_));
++    });
++    hover_pointer_ = point;
++    pointer_hovered_ = active;
++    if (changed)
++      redraw();
++  }
++
+   void Frame::eraseChild(Frame* child) {
++    child->pointer_hovered_ = false;
+     child->pointer_pressed_ = false;
+     child->parent_ = nullptr;
+     child->setEventHandler(nullptr);

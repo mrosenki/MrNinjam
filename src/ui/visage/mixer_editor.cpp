@@ -380,13 +380,21 @@ std::string FormatSampleRate(double sample_rate) {
 
 void DrawToggle(visage::Canvas& canvas, bool enabled, float x, float y,
                 bool available = true) {
-  canvas.setColor(available && enabled ? kGreen : kTrack);
+  const bool hovered = available && canvas.pointerHoveredIn({x, y, 34, 18});
+  const auto fill = available && enabled ? kGreen : kTrack;
+  canvas.setColor(BlendColor(fill, kText, hovered ? 0.18f : 0.0f));
   canvas.roundedRectangle(x, y, 34.0f, 18.0f, 9.0f);
   canvas.setColor(available ? kText : kTextMuted);
   canvas.circle(x + (enabled ? 19.0f : 3.0f), y + 2.0f, 14.0f);
 }
 
 unsigned int ActiveButtonBorder(unsigned int accent) { return BlendColor(kBorder, accent, 0.68f); }
+
+void DrawConnectionIcon(visage::Canvas& canvas, float cx, float cy, float scale = 1) {
+  canvas.segment(cx - 6 * scale, cy - scale, cx, cy + 2 * scale, 2.5f * scale, true);
+  canvas.segment(cx, cy + 2 * scale, cx, cy - 2 * scale, 2.5f * scale, true);
+  canvas.segment(cx, cy - 2 * scale, cx + 6 * scale, cy + scale, 2.5f * scale, true);
+}
 
 void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float y,
                 float width, float height, bool active = false,
@@ -396,9 +404,11 @@ void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float
   const auto fill = active ? (kNativeRack ? BlendColor(kPanelRaised, accent, 0.20f) : accent)
                            : kPanelRaised;
   const bool pressed = kNativeRack && enabled && canvas.pointerPressedIn({x, y, width, height});
-  canvas.setColor(pressed ? BlendColor(fill, accent, 0.32f) : enabled ? fill : kTrack);
+  const bool hovered = kNativeRack && enabled && canvas.pointerHoveredIn({x, y, width, height});
+  canvas.setColor(enabled ? BlendColor(fill, accent, pressed ? 0.32f : hovered ? 0.14f : 0.0f)
+                          : kTrack);
   canvas.roundedRectangle(x, y, width, height, radius);
-  canvas.setColor(enabled ? ((active || accent_outline || pressed) ? ActiveButtonBorder(accent) : kBorder)
+  canvas.setColor(enabled ? ((active || accent_outline || pressed || hovered) ? ActiveButtonBorder(accent) : kBorder)
                           : kPanelRaised);
   canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f,
                                 radius, 1.0f);
@@ -415,9 +425,10 @@ void DrawDropdown(visage::Canvas& canvas, const std::string& label, float x, flo
   if (label_width <= 0 || height <= 0)
     return;
   const bool pressed = canvas.pointerPressedIn({x, y, width, height});
-  canvas.setColor(pressed ? BlendColor(kTrack, kCyan, 0.20f) : kTrack);
+  const bool hovered = canvas.pointerHoveredIn({x, y, width, height});
+  canvas.setColor(BlendColor(kTrack, kCyan, pressed ? 0.20f : hovered ? 0.10f : 0.0f));
   canvas.roundedRectangle(x, y, width, height, radius);
-  canvas.setColor(pressed ? kCyan : kBorder);
+  canvas.setColor(pressed || hovered ? kCyan : kBorder);
   canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, width - 1, height - 1, radius, 1);
   const float cx = x + width - inset - 3;
   const float cy = y + height / 2;
@@ -450,7 +461,9 @@ void DrawZoomButton(visage::Canvas& canvas, const visage::Bounds& bounds,
   const float y = bounds.yCenter();
   const float radius = bounds.width() / 2;
   const bool pressed = enabled && canvas.pointerPressedIn(bounds);
-  canvas.setColor(pressed ? BlendColor(kPanelRaised, kCyan, 0.32f) : enabled ? kPanelRaised : kTrack);
+  const bool hovered = enabled && canvas.pointerHoveredIn(bounds);
+  canvas.setColor(enabled ? BlendColor(kPanelRaised, kCyan, pressed ? 0.32f : hovered ? 0.14f : 0.0f)
+                          : kTrack);
   canvas.circle(bounds.x(), bounds.y(), bounds.width());
   canvas.setColor(kBorder);
   canvas.roundedRectangleBorder(bounds.x() + 0.5f, bounds.y() + 0.5f, bounds.width() - 1,
@@ -995,6 +1008,11 @@ public:
 
     if (kNativeRack) {
       drawRackStrip(canvas);
+      if (settings_scroll_.isVisible() && settings_progress_ > 0) {
+        const float edge = settings_scroll_.y();
+        canvas.setColor(visage::Brush::vertical(0x00101e27, 0xb0101e27));
+        canvas.fill(2, edge - 17, width() - 4, 17);
+      }
       return;
     }
 
@@ -1790,17 +1808,22 @@ private:
   }
 
   void drawRackStrip(visage::Canvas& canvas) {
+    const bool group = static_cast<bool>(onGroupDisclosure);
+    const bool draggable = !all_sends_group_;
+    const bool hovered = draggable && canvas.pointerHoveredIn({0, 0, group ? 105.0f : width(), 50});
+    const auto heading_fill = kind_ == Kind::Local ? 0xff203640
+        : BlendColor(kPanelRaised, rack_accent_, group ? 0.25f : 0.17f);
+    canvas.setColor(BlendColor(heading_fill, group ? rack_accent_ : kText, hovered ? 0.12f : 0.0f));
+    canvas.saveState();
+    canvas.trimClampBounds(1, 1, width() - 2, 49);
+    canvas.roundedRectangle(1, 1, width() - 2, 60, 9);
+    canvas.restoreState();
     if (kind_ == Kind::Local) {
       DrawHeading(canvas, rack_track_name_.empty() ? title_ : rack_track_name_,
                13, kText, 8, 7, 119, 22, visage::Font::kCenter);
-      DrawText(canvas, rack_track_name_.empty() ? "Track input" : title_,
+      DrawText(canvas, title_,
                10, kTextMuted, 8, 30, 119, 17, visage::Font::kCenter);
     } else if (onGroupDisclosure) {
-      canvas.setColor(BlendColor(kPanelRaised, rack_accent_, 0.25f));
-      canvas.saveState();
-      canvas.trimClampBounds(2, 2, width() - 4, 47);
-      canvas.roundedRectangle(2, 2, width() - 4, 55, 8);
-      canvas.restoreState();
       if (all_sends_group_) {
         DrawHeading(canvas, title_, 11, kText, 7, 7, 94, 20, visage::Font::kCenter);
         DrawText(canvas, detail_, 9, kTextMuted, 7, 27, 100, 16, visage::Font::kCenter);
@@ -1834,7 +1857,7 @@ private:
           (0.72f + 0.20f * std::sin(activity_phase_ + 1.3f));
       const float top = lane.faderTop();
       canvas.setColor(kBorder);
-      canvas.fill(8, lane.top, 119, 1);
+      if (!primary) canvas.fill(8, lane.top, 119, 1);
       DrawHeading(canvas, primary ? (kind_ == Kind::Local || all_sends_group_ ? "SEND" : "RECORD") : "MONITOR",
                11, accent, 8, lane.top + 2, 119, 16, visage::Font::kCenter);
       if (!isEditing(primary ? Readout::PrimaryGain : Readout::MonitorGain)) {
@@ -2616,9 +2639,9 @@ public:
   void resized() override {
     if (kNativeRack) {
       const auto buttons = rackButtons();
-      const float available = buttons.io - buttons.connection.right() - 14.0f;
+      const float available = buttons.io - buttons.connection.right() - 26.0f;
       interval_.setVisible(!compact_ && available >= 132.0f);
-      interval_.setBounds(buttons.connection.right() + 8.0f, 0,
+      interval_.setBounds(buttons.connection.right() + 15.0f, 0,
                           std::max(0.0f, std::min(170.0f, available)), height());
       return;
     }
@@ -2752,23 +2775,27 @@ private:
     visage::Bounds connection;
   };
 
+  static constexpr float kWideToolbarWidth = 970;
+  static constexpr float kBrandMinWidth = 655;
+
   RackButtons rackButtons() const {
-    const bool narrow = width() < 900.0f;
+    const bool narrow = width() < kWideToolbarWidth;
     const float size = compact_ || narrow ? 30.0f : 42.0f;
     const float y = (height() - size) * 0.5f;
     const float compact = width() - size - (compact_ ? 10.0f : 0.0f);
-    const bool tight = width() < 630;
-    const float tutorial = compact - size - 7;
-    const float visibility = tutorial - size - 7;
-    const float fold = visibility - size - 7;
+    const bool tight = width() < kBrandMinWidth;
+    const float gap = narrow ? 7.0f : 8.0f;
+    const float tutorial = compact - size - gap;
+    const float visibility = tutorial - size - gap;
+    const float fold = visibility - size - gap;
     const float record_width = tight ? 67.0f : narrow ? 78.0f : 106.0f;
     const float metronome_width = narrow ? 63.0f : 75.0f;
-    const float record = fold - record_width - 7;
-    const float metronome = record - metronome_width - 7;
+    const float record = fold - record_width - gap;
+    const float metronome = record - metronome_width - gap;
     const float io_width = tight ? 60.0f : narrow ? 71.0f : 138.0f;
     const float zoom_width = tight ? 62.0f : narrow ? 66.0f : 88.0f;
-    const float zoom = metronome - zoom_width - 7;
-    const float io = std::min(narrow ? 403.0f : 498.0f, zoom - io_width - 7);
+    const float zoom = metronome - zoom_width - gap;
+    const float io = std::min(narrow ? 403.0f : 498.0f, zoom - io_width - gap);
     const float connection_x = tight ? 5.0f : narrow ? 85.0f : 169.0f;
     return {y, size, io, io_width, zoom, zoom_width, metronome, metronome_width, record,
             record_width, fold, visibility, tutorial, compact,
@@ -2788,8 +2815,8 @@ private:
     canvas.fill(0, 0, width(), height());
     canvas.setColor(kBorder);
     canvas.fill(0, height() - 1, width(), 1);
-    const bool narrow = width() < 900.0f;
-    if (width() >= 630) {
+    const bool narrow = width() < kWideToolbarWidth;
+    if (width() >= kBrandMinWidth) {
       if (!narrow) {
         canvas.setColor(kCyan);
         const float middle = b.y + b.size / 2;
@@ -2810,23 +2837,34 @@ private:
     }
     if (!compact_ && interval_.isVisible()) {
       canvas.setColor(kBorder);
-      canvas.fill(b.connection.right() + 3, b.y + 2, 1, b.size - 4);
+      canvas.fill(b.connection.right() + 7, b.y + 2, 1, b.size - 4);
       canvas.fill(b.io - 9, b.y + 2, 1, b.size - 4);
     }
     const bool connected = state_.connection_state_text == "Connected";
-    const bool connection_error = connectionButtonLabel().find("ERROR") != std::string::npos;
-    const auto status_color = connected ? 0xff8cebcc : connection_error ? kRed : kTextMuted;
+    auto label = connectionButtonLabel();
+    if (label == "CONNECT") label = "DISCONNECTED";
+    const bool connection_error = label.find("ERROR") != std::string::npos;
+    const auto status_color = connected ? 0xff8cebcc : connection_error ? kRed : 0xffb3c5cc;
     const auto pill = b.connection;
-    canvas.setColor(BlendColor(kPanel, status_color, connected ? 0.16f : 0.05f));
+    const bool hovered = canvas.pointerHoveredIn(pill);
+    const bool pressed = canvas.pointerPressedIn(pill);
+    const auto base = connected ? 0xff173930 : 0xff202e36;
+    canvas.setColor(BlendColor(base, status_color, pressed ? 0.24f : hovered ? 0.12f : 0.0f));
     canvas.roundedRectangle(pill.x(), pill.y(), pill.width(), pill.height(), pill.height() / 2);
-    canvas.setColor(BlendColor(kBorder, status_color, 0.35f));
+    canvas.setColor(hovered || pressed || connection_error ? status_color
+                                                        : connected ? 0xff356953 : 0xff405761);
     canvas.roundedRectangleBorder(pill.x(), pill.y(), pill.width(), pill.height(), pill.height() / 2, 1);
+    const auto label_text = visage::String(label).toUtf32();
+    const float nominal_size = narrow ? 10.0f : 12.0f;
+    const float label_width = Font(nominal_size, TextWeight::Bold).withDpiScale(dpiScale())
+                                  .stringWidth(label_text);
+    const float icon_space = narrow ? 13.0f : 19.0f;
+    const float text_width = std::min(label_width + 2, pill.width() - icon_space - 12);
+    const float left = pill.xCenter() - (text_width + icon_space) * 0.5f;
     canvas.setColor(status_color);
-    const bool tight = width() < 630;
-    const float inset = tight ? 18 : 24;
-    canvas.circle(pill.x() + (tight ? 7 : 10), pill.yCenter() - 4, 8);
-    DrawFittedHeading(canvas, connectionButtonLabel(), narrow ? 10 : 12, 7, dpiScale(),
-                      status_color, {pill.x() + inset, pill.y(), pill.width() - inset - 5, pill.height()});
+    DrawConnectionIcon(canvas, left + icon_space * 0.35f, pill.yCenter(), narrow ? 0.65f : 0.85f);
+    DrawFittedHeading(canvas, label, nominal_size, 7, dpiScale(), status_color,
+                      {left + icon_space, pill.y(), text_width, pill.height()});
     const auto io = std::to_string(state_.active_daw_input_channel_count) + " in / " +
                     std::to_string(state_.active_daw_output_channel_count) + " out";
     DrawButton(canvas, narrow ? io : "DAW I/O · " + io, b.io, b.y, b.io_width, b.size);
@@ -2838,7 +2876,11 @@ private:
     DrawButton(canvas, state_.metronome_enabled ? "MET ON" : "MET OFF", b.metronome, b.y,
                b.metronome_width, b.size, state_.metronome_enabled, 0xff68d6aa);
     const auto red = 0xfff66e79;
-    canvas.setColor(BlendColor(kPage, red, state_.recording_active ? 0.30f : 0.08f));
+    const visage::Bounds record_bounds(b.record, b.y, b.record_width, b.size);
+    const bool record_hover = canvas.pointerHoveredIn(record_bounds);
+    const bool record_press = canvas.pointerPressedIn(record_bounds);
+    canvas.setColor(BlendColor(kPage, red, record_press ? 0.36f : state_.recording_active ? 0.30f
+                                                                       : record_hover ? 0.19f : 0.08f));
     canvas.roundedRectangle(b.record, b.y, b.record_width, b.size, 7);
     canvas.setColor(BlendColor(kBorder, red, 0.65f));
     canvas.roundedRectangleBorder(b.record, b.y, b.record_width, b.size, 7, 1);
@@ -3066,11 +3108,19 @@ public:
   }
 
   float direction = 1;
+  int shadow_side = 0;
   std::function<float()> currentWidth;
   std::function<void(float)> onWidth;
   std::function<void()> onWidthCommitted;
 
   void draw(visage::Canvas& canvas) override {
+    if (shadow_side) {
+      const visage::Color dark(0xb0000a10);
+      const visage::Color clear(0x00000a10);
+      canvas.setColor(visage::Brush::horizontal(shadow_side < 0 ? dark : clear,
+                                                shadow_side < 0 ? clear : dark));
+      canvas.fill(0, 1, width(), height() - 2);
+    }
     canvas.setColor(hovered_ || dragging_ ? kCyan : kTextMuted);
     canvas.roundedRectangle((width() - 2) / 2, (height() - 32) / 2, 2, 32, 1);
   }
@@ -4592,9 +4642,7 @@ private:
         canvas.fill(cx + 1, y, 5, 2);
       }
     } else if (icon_ == Icon::Connect) {
-      canvas.segment(cx - 6, cy - 1, cx, cy + 2, 2.5f, true);
-      canvas.segment(cx, cy + 2, cx, cy - 2, 2.5f, true);
-      canvas.segment(cx, cy - 2, cx + 6, cy + 1, 2.5f, true);
+      DrawConnectionIcon(canvas, cx, cy);
     } else {
       const float tip = cy + (icon_ == Icon::Send ? -6 : 6);
       const float shoulder = cy + (icon_ == Icon::Send ? -1 : 1);
@@ -5628,7 +5676,7 @@ public:
     if (kNativeRack && group->strip->height() > 100) {
       const float expected_right = group->rows.empty() ? group->strip->right()
                                                       : group->rows.back()->right();
-      if (group->frame.right() != expected_right + kRemoteGroupInset)
+      if (group->frame.right() != expected_right + kRemoteGroupSideInset)
         errors.emplace_back("participant frame does not enclose its tracks");
       if (remote_groups_.size() > 1) {
         event.window_position = group->strip->positionInWindow() + event.position * group->strip->windowScale();
@@ -5771,7 +5819,7 @@ private:
     const bool remote = title_ == "RECEIVE";
     const auto presentation = RackMonitorPresentation::forHeight(height(), rack_monitor_mode_);
     rack_monitor_mode_ = presentation.mode;
-    const float group_padding = remote ? 2 * kRemoteGroupInset : 0;
+    const float group_padding = remote ? 2 * kRemoteGroupVerticalInset : 0;
     const float content_height = std::max(kRackStripMinHeight + group_padding, scroll_.height() - 10);
     for (const auto& row : rows_)
       row->setSettingsViewportHeight(scroll_.height());
@@ -5789,20 +5837,20 @@ private:
     };
     float x = 0.0f;
     if (remote) {
-      const float strip_height = content_height - 2 * kRemoteGroupInset;
+      const float strip_height = content_height - 2 * kRemoteGroupVerticalInset;
       for (const auto& group : remote_groups_) {
         const bool collapsed = group->header->collapsed();
         disclosure_animating_ |= group->disclosure.active(now);
         const float group_width = std::lerp(remoteGroupWidth(0), remoteGroupWidth(group->rows.size()),
                                             group->disclosure.value(now));
         group->frame.setBounds(x, 0, group_width, content_height);
-        float strip_x = x + kRemoteGroupInset;
-        group->strip->setBounds(strip_x, kRemoteGroupInset, kRackStripWidth, strip_height);
+        float strip_x = x + kRemoteGroupSideInset;
+        group->strip->setBounds(strip_x, kRemoteGroupVerticalInset, kRackStripWidth, strip_height);
         group->strip->setRackMonitorPresentation(presentation);
         for (ChannelStrip* row : group->rows) {
           strip_x += kRackStripWidth + kRackGap;
-          place_revealed_strip(*row, strip_x, kRemoteGroupInset, kRackStripWidth, strip_height,
-                               x + group_width - kRemoteGroupInset, !collapsed);
+          place_revealed_strip(*row, strip_x, kRemoteGroupVerticalInset, kRackStripWidth, strip_height,
+                               x + group_width - kRemoteGroupSideInset, !collapsed);
           if (row->isVisible() != (row->width() > 0)) row->setVisible(row->width() > 0);
           row->setRackMonitorPresentation(presentation);
         }
@@ -5847,10 +5895,11 @@ private:
     scroll_.setScrollableHeight(content_height, scroll_.height());
   }
 
-  static constexpr float kRemoteGroupInset = 3;
+  static constexpr float kRemoteGroupSideInset = 6;
+  static constexpr float kRemoteGroupVerticalInset = 3;
 
   static float remoteGroupWidth(std::size_t track_count) {
-    return kRackStripWidth + 2 * kRemoteGroupInset +
+    return kRackStripWidth + 2 * kRemoteGroupSideInset +
            static_cast<float>(track_count) * (kRackStripWidth + kRackGap);
   }
 
@@ -7213,7 +7262,8 @@ private:
 
     const auto record = recordBounds();
     const bool pressed = record_enabled_ && canvas.pointerPressedIn(record);
-    canvas.setColor(recording_ || pressed ? 0xff4f2c35 : 0xff281e23);
+    const bool hovered = record_enabled_ && canvas.pointerHoveredIn(record);
+    canvas.setColor(recording_ || pressed ? 0xff4f2c35 : hovered ? 0xff402931 : 0xff281e23);
     canvas.roundedRectangle(record.x(), record.y(), record.width(), record.height(), 7);
     canvas.setColor(record_enabled_ ? 0xffe5767e : kBorder);
     canvas.roundedRectangleBorder(record.x() + 0.5f, record.y() + 0.5f,
@@ -8762,8 +8812,12 @@ public:
   }
 
   void draw(visage::Canvas& canvas) override {
-    // RackSection paints the shared rounded background and outer border.
-    canvas.setColor(kBorder);
+    canvas.setColor(0xff203626);
+    canvas.saveState();
+    canvas.trimClampBounds(0, 1, width() - 1, 39);
+    canvas.roundedRectangle(-10, 1, width() + 9, 50, 9);
+    canvas.restoreState();
+    canvas.setColor(0xff3f6346);
     canvas.fill(0, 40, width(), 1);
     DrawFittedHeading(canvas, tutorial::kChapters[chapter_].title, 14, 10, dpiScale(),
                       kText, headingBounds());
@@ -10789,7 +10843,7 @@ public:
   bool anyRackSectionOpen() const {
     const auto open = rackOpenStates();
     for (std::size_t i = 0; i < open.size(); ++i)
-      if (open[i] && rackSectionVisible(i)) return true;
+      if (open[i] && rackSectionVisible(i) && (i != 6 || !tutorial_pin_)) return true;
     return false;
   }
 
@@ -10802,7 +10856,7 @@ public:
     const auto previous = rackOpenStates();
     const auto sections = rackSections();
     for (std::size_t i = 0; i < sections.size(); ++i)
-      if (rackSectionVisible(i) && previous[i] != open)
+      if (rackSectionVisible(i) && (i != 6 || !tutorial_pin_) && previous[i] != open)
         animateRackSection(*sections[i], open);
     if (rack_visible_[0]) layout_preferences_.show_session_panel = open;
     if (rack_visible_[1]) layout_preferences_.chat_collapsed = !open;
@@ -10810,7 +10864,7 @@ public:
     if (rack_visible_[3]) layout_preferences_.input_collapsed = !open;
     if (rack_visible_[4]) layout_preferences_.remote_collapsed = !open;
     if (rack_visible_[5]) layout_preferences_.show_recording_panel = open;
-    if (tutorial_visible_) {
+    if (tutorial_visible_ && !tutorial_pin_) {
       tutorial_open_ = open;
       if (!open) {
         tutorial_highlight_.clear();
@@ -10944,6 +10998,7 @@ public:
     const float clearance = RackSection::kRailWidth + pinned_body + 8;
     float x = pinned && tutorial_pin_ < 0 ? clearance : 0;
     if (tutorial_overlay_.isVisible() != pinned) tutorial_overlay_.setVisible(pinned);
+    tutorial_grip_.shadow_side = pinned ? tutorial_pin_ : 0;
     if (pinned) {
       tutorial_overlay_.setBounds(0, 0, workspace_.width(), rack_height);
       const float section_width = clearance - 8;
@@ -11495,6 +11550,13 @@ public:
       };
       check_rack_limits(-1);
       check_rack_limits(1);
+      const auto before_fold = layout_preferences_;
+      toggleAllRackSections();
+      if (!tutorial_open_ || tutorial_pin_ != 1 || rackAnimation(tutorial_section_))
+        errors.emplace_back("Collapse All affected the pinned tutorial");
+      layout_preferences_ = before_fold;
+      panel_animations_.clear();
+      applyPanelLayout(false);
       closeTutorial();
       for (auto& motion : panel_animations_)
         motion.start = RackTime::now() - kPanelAnimationDuration / 2;
