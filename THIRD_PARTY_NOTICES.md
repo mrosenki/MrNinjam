@@ -12,7 +12,7 @@ components below retain their own copyrights and terms.
 
 | Component | Use | Licence or notice |
 | --- | --- | --- |
-| NINJAM client, Cockos Incorporated | Session protocol and audio runtime | GPL-2.0-or-later. `njclient.cpp` and `njclient.h` are modified by the project patch, which records the modification and 2026-07-27 date. |
+| NINJAM client, Cockos Incorporated | Session protocol and audio runtime | GPL-2.0-or-later. `njclient.cpp` and `njclient.h` are modified by the project patch for audio, timing, and Live Send metadata. |
 | WDL/JNetLib | Networking and runtime support | Permissive file-level notices. The project patch modifies `WDL/rng.cpp`, plainly marks the alteration and its 2026-11-09 date, and retains the upstream WDL notice. |
 | CLAP | Native plug-in API | MIT |
 | clap-wrapper | VST3 adaptation and packaging | MIT |

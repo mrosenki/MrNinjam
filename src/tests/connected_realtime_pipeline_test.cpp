@@ -307,9 +307,22 @@ class FixtureServer {
             }
             break;
           }
-          case MESSAGE_CLIENT_SET_CHANNEL_INFO:
+          case MESSAGE_CLIENT_SET_CHANNEL_INFO: {
             channel_updates_.fetch_add(1, std::memory_order_relaxed);
+            mpb_client_set_channel_info channels;
+            const char* name = nullptr;
+            short volume = 0;
+            int pan = 0;
+            int flags = 0;
+            if (!channels.parse(raw) && channels.parse_get_rec(0, &name, &volume, &pan, &flags) > 0 &&
+                volume != echoed_live_send_volume_) {
+              echoed_live_send_volume_ = volume;
+              mpb_server_userinfo_change_notify users;
+              users.build_add_rec(1, 0, volume, 0, 0, "peer", "Normal");
+              Send(&connection, users.build());
+            }
             break;
+          }
           case MESSAGE_CLIENT_UPLOAD_INTERVAL_WRITE: {
             mpb_client_upload_interval_write upload;
             if (!upload.parse(raw)) {
@@ -397,6 +410,7 @@ class FixtureServer {
   std::atomic<int> bpi_votes_{0};
   std::atomic<int> upload_begins_{0};
   std::atomic<int> channel_updates_{0};
+  short echoed_live_send_volume_ = 0;
   std::atomic<int> presence_updates_{0};
   std::atomic<int> current_audio_block_{-1};
   std::atomic<int> first_voice_upload_block_{-1};
@@ -850,6 +864,35 @@ int main() {
     CooperativeSchedule(block, 16);
   }
   report_phase("reconnect-audio-complete");
+  const auto peer_attenuation_is = [&](int expected) {
+    for (const auto& user : bridge.GetSessionOverview().remote_users) {
+      for (const auto& channel : user.channels) {
+        if (channel.runtime_channel_index == 0 &&
+            channel.live_send_attenuation == expected) return true;
+      }
+    }
+    return false;
+  };
+  const auto wait_for_attenuation = [&](int expected) {
+    return WaitFor(std::chrono::seconds(3), [&] { return peer_attenuation_is(expected); },
+                   [&] { bridge.MainThreadTick(); });
+  };
+  bridge.SetLiveSendAttenuation(0, -120);
+  bridge.SetLiveSendAttenuation(-1, mrninjam::core::kLiveSendMute);
+  if (!wait_for_attenuation(mrninjam::core::kLiveSendMute)) {
+    std::cerr << "Live Send group mute did not round trip through channel metadata\n";
+    return 5;
+  }
+  bridge.SetLiveSendAttenuation(-1, 0);
+  if (!wait_for_attenuation(-120)) {
+    std::cerr << "Lifting group mute did not restore the channel attenuation\n";
+    return 5;
+  }
+  bridge.SetLiveSendAttenuation(0, 0);
+  if (!wait_for_attenuation(0)) {
+    std::cerr << "Live Send reset did not restore unity\n";
+    return 5;
+  }
   const bool interval_valid = bridge.HasSessionIntervalPosition();
   const double interval_progress = bridge.GetSessionIntervalProgress();
   const double actual_bpm = bridge.GetActualSessionBpm();

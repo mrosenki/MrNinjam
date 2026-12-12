@@ -6,6 +6,14 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.0 - Live Send preview
+
+- Add Live Send attenuation and mute for individual sends and All Sends.
+  Compatible clients apply the level to listening only. Existing SEND,
+  local MONITOR, and remote RECORD levels remain independent.
+- Show sender attenuation in the receiving mixer. The in-app tutorial links
+  directly to the Live Send handle, Add Send, and recording recovery.
+
 ## 0.3.71 - Native rack preview
 
 - Use MrOsenki as the host-visible vendor for CLAP and VST3.

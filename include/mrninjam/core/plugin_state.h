@@ -25,6 +25,7 @@ struct PersistedLocalInputRouteState {
   double send_pan = 0.0;
   bool send_muted = false;
   bool send_solo = false;
+  int live_send_attenuation = 0;
 
   bool operator==(const PersistedLocalInputRouteState&) const = default;
 };
@@ -50,6 +51,7 @@ struct PersistedPluginState {
   double send_group_pan = 0.0;
   bool send_group_enabled = true;
   bool send_group_audition = false;
+  int group_live_send_attenuation = 0;
   double local_monitor_pan = 0.0;
   int transmit_mode = 1;
   int transmit_bitrate = 128;

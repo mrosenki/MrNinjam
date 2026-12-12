@@ -9,6 +9,7 @@ function(mrninjam_prepare_patched_dependency output_variable dependency_name sou
     message(FATAL_ERROR "Required ${dependency_name} patch is missing: ${patch_file}")
   endif()
 
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch_file}")
   find_package(Git REQUIRED)
 
   set(staged_directory

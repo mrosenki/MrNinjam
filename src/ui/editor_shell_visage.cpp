@@ -85,6 +85,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.remote_return_level = state.remote_return_value;
   session.remote_return_activity = state.remote_return_bar.normalized_value;
   session.send_group = state.send_group;
+  session.group_live_send_attenuation = state.group_live_send_attenuation;
   session.monitor_buses = state.monitor_buses;
   session.click_peaks = state.click_peaks;
   session.local_monitor_peaks = state.local_monitor_peaks;
@@ -177,6 +178,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
     local.send_enabled = pair.enabled;
     local.server_limited = pair.server_limited;
     local.send_level = static_cast<float>(pair.send_level);
+    local.live_send_attenuation = pair.live_send_attenuation;
     local.send_pan = static_cast<float>(pair.send_pan);
     local.send_muted = pair.send_muted;
     local.send_solo = pair.send_solo;
@@ -257,6 +259,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
             static_cast<float>(row.monitor_activity_left),
         .monitor_activity_right =
             static_cast<float>(row.monitor_activity_right),
+        .live_send_attenuation = row.live_send_attenuation,
         .channel_count = row.channel_count,
         .choice_index = row.remote_channel_choice_index,
         .participant_user_index = participant_user_index,
@@ -346,6 +349,9 @@ public:
         .on_local_input_send_level_changed = [this](int route_index, double value) {
           if (delegate_ != nullptr)
             delegate_->LocalInputPairSendLevelChanged(route_index, value);
+        },
+        .on_live_send_attenuation_changed = [this](int route_index, int value) {
+          if (delegate_) delegate_->LiveSendAttenuationChanged(route_index, value);
         },
         .on_local_input_send_pan_changed = [this](int route_index, double value) {
           if (delegate_ != nullptr) delegate_->LocalInputSendPanChanged(route_index, value);

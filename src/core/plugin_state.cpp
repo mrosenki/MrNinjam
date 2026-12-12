@@ -1,4 +1,5 @@
 #include "mrninjam/core/plugin_state.h"
+#include "mrninjam/core/live_send.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -133,6 +134,8 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << "send_group_gain=" << state.send_group_gain << '\n';
   output << "send_group_pan=" << state.send_group_pan << '\n';
   output << "send_group_enabled=" << (state.send_group_enabled ? 1 : 0) << '\n';
+  if (state.group_live_send_attenuation != 0)
+    output << "group_live_send_attenuation=" << state.group_live_send_attenuation << '\n';
   output << "send_group_audition=" << (state.send_group_audition ? 1 : 0) << '\n';
   output << "local_monitor_pan=" << state.local_monitor_pan << '\n';
   output << "transmit_mode=" << state.transmit_mode << '\n';
@@ -151,6 +154,9 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
     output << "local_input_route_" << ordinal << "_enabled=" << (route.enabled ? 1 : 0) << '\n';
     output << "local_input_route_" << ordinal << "_source_pair=" << route.source_pair_index << '\n';
     output << "local_input_route_" << ordinal << "_send_level=" << route.send_level << '\n';
+    if (route.live_send_attenuation != 0)
+      output << "local_input_route_" << ordinal << "_live_send_attenuation="
+             << route.live_send_attenuation << '\n';
     output << "local_input_route_" << ordinal << "_send_pan=" << route.send_pan << '\n';
     output << "local_input_route_" << ordinal << "_send_muted=" << (route.send_muted ? 1 : 0)
            << '\n';
@@ -343,6 +349,12 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
       if (!ParseBool01(value, &parsed.send_group_enabled)) return false;
       continue;
     }
+    if (key == "group_live_send_attenuation") {
+      if (!ParseIntStrict(value, &parsed.group_live_send_attenuation) ||
+          parsed.group_live_send_attenuation < kLiveSendMute ||
+          parsed.group_live_send_attenuation > 0) return false;
+      continue;
+    }
     if (key == "send_group_audition") {
       if (!ParseBool01(value, &parsed.send_group_audition)) return false;
       continue;
@@ -472,6 +484,12 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
           return false;
         }
         local_input_route_send_level_seen[route_index] = true;
+        goto parsed_route_key;
+      }
+      if (key == prefix + "live_send_attenuation") {
+        auto& attenuation = parsed.local_input_routes[route_index].live_send_attenuation;
+        if (!ParseIntStrict(value, &attenuation) || attenuation < kLiveSendMute ||
+            attenuation > 0) return false;
         goto parsed_route_key;
       }
       if (key == prefix + "send_pan") {

@@ -1,8 +1,8 @@
 # Binary release roadmap
 
-MrNinjam is currently published as a development-stage source preview. This
-document tracks the additional work required before the project publishes
-official CLAP or VST3 binary packages. Product development order is maintained
+The public source and the [0.2.19 tester prerelease](https://github.com/mrosenki/MrNinjam/releases/tag/v0.2.19)
+are available. This document tracks work for the first supported CLAP and VST3
+binary release. Product development order is maintained
 in [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md).
 
 Passing CI or producing a locally installable bundle does not by itself certify
@@ -59,7 +59,8 @@ interoperability criteria without an unresolved critical defect.
 - Generate cryptographic checksums and verify archives after packaging.
 - Confirm version consistency across CMake, CLAP, VST3, bundle metadata,
   changelog, and release notes.
-- Keep CI build products non-public until these gates are complete.
+- Identify CI artifacts and tester prereleases as test builds. Use the exact
+  verified candidate assets for the supported release.
 
 Exit gate: the exact candidate archives, checksums, notices, source material,
 and signing status have been reviewed together.
@@ -67,6 +68,7 @@ and signing status have been reviewed together.
 ## 5. Release approval
 
 - Resolve release-blocking issues and review remaining limitations.
+- Verify that users have a working private vulnerability-reporting channel.
 - Verify installation and removal instructions from a clean user account.
 - Publish release notes that distinguish certified behavior from known gaps.
 - Obtain explicit approval before creating a GitHub Release or distributing

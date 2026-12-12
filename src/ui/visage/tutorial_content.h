@@ -7,7 +7,7 @@
 namespace mrninjam::ui::mixer::tutorial {
 
 enum class Target {
-  None, Connect, Browser, Beat, Vote, Chat, Masters, SendSettings, Receive, Record, RawExport, Io
+  None, Connect, Browser, Beat, Vote, Chat, Masters, SendSettings, Receive, Record, RawExport, Io, LiveSend, AddSend, Recovery
 };
 
 enum class ChapterId {
@@ -23,6 +23,8 @@ struct Step {
   std::string_view link;
   ChapterId related = ChapterId::Count;
   std::size_t related_step = 0;
+  Target inline_target = Target::None;
+  std::string_view inline_link{};
 };
 
 struct Chapter {
@@ -37,8 +39,9 @@ inline constexpr Step kGettingStarted[] = {
 };
 inline constexpr Step kInputs[] = {
     {"Choose DAW inputs and outputs", "Use DAW I/O in the header to choose how many channels MrNinjam exposes. Route your instrument or microphone to a plugin input in the DAW.", Target::Io, "Show DAW I/O"},
-    {"Add and route a send", "In the Local Sends panel, choose Add Send. Use a strip’s Settings tab to open its settings, or the panel gear to open all send settings. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings"},
+    {"Add and route a send", "In the Local Sends panel, choose Add Send. Use a strip’s Settings tab to open its settings, or the panel gear to open all send settings. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings", ChapterId::Count, 0, Target::AddSend, "Add Send"},
     {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally. All Sends shows the highest outgoing peak on each side across the separate sends, after the All Sends gain and pan. For example, two sends that both peak at −12 dBFS on the left give an All Sends left reading of −12 dBFS.", Target::None, {}, ChapterId::FaderColours},
+    {"Adjust Live Send", "Drag the cyan triangle beside a SEND meter to turn down what compatible listeners hear. Drag to the bottom to mute, or double-click to reset to 0 dB. The link highlights All Sends, which applies the adjustment across your channels. The dim meter layer shows the audio sent for recording. The brighter layer shows the estimated level before the listener’s own monitor settings.", Target::None, {}, ChapterId::Count, 0, Target::LiveSend, "cyan triangle"},
 };
 inline constexpr Step kMonitors[] = {
     {"Balance the room and your instrument", "In the Monitor Masters panel, adjust Local Monitor and Remote Return independently. These controls change your listening mix.", Target::Masters, "Show Monitor Masters", ChapterId::FaderColours},
@@ -62,7 +65,7 @@ inline constexpr Step kRemote[] = {
 };
 inline constexpr Step kRecording[] = {
     {"Choose capture outputs and start a take", "In the Record panel, select Session mix WAV, WAV stems or Keep RAW session. Choose a recording folder and WAV format, then start recording.", Target::Record, "Show Record", ChapterId::CaptureOutputs},
-    {"Stop and recover a take", "After a crash or force quit, open Recover Incomplete Recordings in the Record panel. The list shows unfinished WAVs and missing remote stems that can be rebuilt from a saved session. Choose Recover Recording for one WAV, check boxes and use Recover Selected, or use Recover All. Results appear in the same list. If your take was saved elsewhere, use Scan folder… where available or check Recording Folder."},
+    {"Stop and recover a take", "After a crash or force quit, open Recover Incomplete Recordings in the Record panel. The list shows unfinished WAVs and missing remote stems that can be rebuilt from a saved session. Choose Recover Recording for one WAV, check boxes and use Recover Selected, or use Recover All. Results appear in the same list. If your take was saved elsewhere, use Scan folder… where available or check Recording Folder.", Target::None, {}, ChapterId::Count, 0, Target::Recovery, "Recover Incomplete Recordings"},
     {"Review the recovery results", "Use Open Folder beside a recovered file to find it. Remote stems go back into the original stem folder in the take’s WAV format. If a clip was missing or unreadable, the results show the time and reason directly under the affected stem. Recovery keeps the saved RAW session."},
     {"Export a RAW session", "Scroll down to the RAW NINJAM Session Exporter. Choose Open .ninjam folder… or drop a session folder into the exporter, choose local or remote tracks, and set the output folder and WAV format before exporting. If the export skips clips, Stem gaps.txt in the output folder lists the affected files, times, and reasons.", Target::RawExport, "Show the RAW exporter", ChapterId::CaptureOutputs, 2},
 };

@@ -20,6 +20,8 @@ EditorActionCapabilities BuildEditorActionCapabilities(int connection_state,
 
 struct ConnectionEditorRuntimeSnapshot {
   mrninjam::core::MixerGroupSettings send_group;
+  int group_live_send_attenuation = 0;
+  std::array<int, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount> local_live_send_attenuation{};
   mrninjam::core::MonitorBusSettings monitor_buses;
   std::array<float, 2> click_peaks{};
   std::array<float, 2> local_monitor_peaks{};
@@ -184,6 +186,7 @@ class ConnectionEditorControllerHost {
   virtual void SetLocalInputRouteName(int index, const std::string& name) = 0;
   virtual double GetLocalInputRouteSendLevel(int index) const = 0;
   virtual void SetLocalInputRouteSendLevel(int index, double value) = 0;
+  virtual void SetLiveSendAttenuation(int, int) {}
   virtual void SetLocalInputRouteSendPan(int index, double value) = 0;
   virtual void SetLocalInputRouteSendMuted(int index, bool value) = 0;
   virtual void SetLocalInputRouteSendSolo(int index, bool value) = 0;
@@ -276,6 +279,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void ActiveDawInputChannelCountChanged(int channel_count) override;
   void ActiveDawOutputChannelCountChanged(int channel_count) override;
   void LocalInputPairSendLevelChanged(int pair_index, double value) override;
+  void LiveSendAttenuationChanged(int route_index, int value) override;
   void LocalInputSendPanChanged(int route_index, double value) override;
   void LocalInputSendMutedChanged(int route_index, bool value) override;
   void LocalInputSendSoloChanged(int route_index, bool value) override;

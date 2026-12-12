@@ -569,7 +569,8 @@ struct RackMeterGeometry {
 
 void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int channels,
                    const std::array<float, 2>& levels, const std::array<float, 2>& markers,
-                   std::string_view overload_label) {
+                   std::string_view overload_label,
+                   const std::array<float, 2>* live_levels = nullptr) {
   const auto [x, y, height] = meter;
   constexpr float width = RackMeterGeometry::kWidth;
   if (height <= 4)
@@ -605,6 +606,14 @@ void DrawRackMeter(visage::Canvas& canvas, const RackMeterGeometry& meter, int c
       canvas.setColor(fill);
       canvas.roundedRectangle(lane_x, y + 2, lane_width, inner_height, 1);
       canvas.restoreState();
+    }
+    if (live_levels) {
+      const float live_height = inner_height * RackMeterPosition((*live_levels)[channel]);
+      const float dim_height = fill_height - live_height;
+      if (dim_height >= 1.0f) {
+        canvas.setColor(0x99101f28);
+        canvas.fill(lane_x, y + 2 + inner_height - fill_height, lane_width, dim_height);
+      }
     }
     if (markers[channel] > 0.001f) {
       const float position = RackMeterPosition(markers[channel]);
@@ -761,6 +770,14 @@ public:
     const float bottom = std::min(height(), relativeBounds(&settings_scroll_).bottom());
     return {tab.x(), tab.y(), tab.width(), std::max(tab.height(), bottom - tab.y())};
   }
+  visage::Bounds guideLiveSend() const {
+    const auto meter = rackMeter(rackLane(true));
+    const float right = meter.x + RackMeterGeometry::kWidth;
+    if (live_attenuation_ == mrninjam::core::kLiveSendMute)
+      return {meter.x - 3, liveHandleY() - 17, RackMeterGeometry::kWidth + 6, 24};
+    return {right - 19, liveHandleY() - 13, 29, 27};
+  }
+
   visage::Bounds guideSettingsInput() const { return settingsLayout().input; }
 
   void setSettingsViewportHeight(float height) {
@@ -823,7 +840,14 @@ public:
   std::function<void(int, int, int)> onSourceMappingChanged;
   std::function<void(int, const std::string&)> onNameChanged;
   std::function<void(int, double)> onPrimaryLevelChanged;
+  std::function<void(int, int)> onLiveSendChanged;
   std::function<void(int, double)> onSendPanChanged;
+  void setLiveSendPreview(int group) { group_live_attenuation_ = group; }
+  void setGroupLiveSendPeaks(std::array<float, 2> peaks, bool attenuated) {
+    group_live_meter_left_.Push(peaks[0]);
+    group_live_meter_right_.Push(peaks[1]);
+    group_live_attenuated_ = attenuated;
+  }
   std::function<void(int, bool)> onSendMutedChanged;
   std::function<void(int, bool)> onSendSoloChanged;
   std::function<void(int)> onClipResetRequested;
@@ -865,6 +889,7 @@ public:
       primary_level_ = state.send_level;
     if (rack_drag_ != Readout::PrimaryPan && !isEditing(Readout::PrimaryPan))
       send_pan_ = state.send_pan;
+    if (!live_send_drag_) live_attenuation_ = state.live_send_attenuation;
     send_muted_ = state.send_muted;
     send_solo_ = state.send_solo;
     overload_ = state.overload;
@@ -896,6 +921,7 @@ public:
       primary_level_ = state.mix_level;
     if (rack_drag_ != Readout::PrimaryPan && !isEditing(Readout::PrimaryPan))
       send_pan_ = state.pan;
+    if (!live_send_drag_) live_attenuation_ = state.live_send_attenuation;
     send_muted_ = state.muted;
     send_solo_ = state.solo;
     if (rack_drag_ != Readout::MonitorGain && !isEditing(Readout::MonitorGain))
@@ -951,6 +977,7 @@ public:
     primary_drag_active_ = false;
     monitor_drag_active_ = false;
     rack_drag_.reset();
+    live_send_drag_ = false;
     if (!event.isLeftButton())
       return;
 
@@ -963,11 +990,14 @@ public:
   }
 
   void mouseDrag(const visage::MouseEvent& event) override {
-    if (rack_drag_)
+    if (live_send_drag_)
+      updateLiveSend(event.position.y + live_drag_offset_);
+    else if (rack_drag_)
       updateRackControl(*rack_drag_, event.position, false);
   }
 
   void mouseUp(const visage::MouseEvent&) override {
+    live_send_drag_ = false;
     primary_drag_active_ = false;
     monitor_drag_active_ = false;
     pan_drag_active_ = false;
@@ -1012,6 +1042,10 @@ public:
       meter_right_.Advance(seconds);
       monitor_meter_left_.Advance(seconds);
       monitor_meter_right_.Advance(seconds);
+      if (all_sends_group_) {
+        group_live_meter_left_.Advance(seconds);
+        group_live_meter_right_.Advance(seconds);
+      }
     }
     if (CanPaintMeter(*this)) {
       if (settings_refresh_pending_) refreshStripVisuals();
@@ -1128,7 +1162,59 @@ public:
     return press(true, 65, enabled_, onEnabledChanged) &&
            press(false, 25, muted_, onMutedChanged) &&
            press(false, 64, solo_, onSoloChanged) &&
-           press(false, 105, audition_send_, onAuditionSendChanged);
+           press(false, 105, audition_send_, onAuditionSendChanged) &&
+           validateLiveSendHandle();
+  }
+
+  bool validateLiveSendHandle() {
+    const auto saved_callback = onLiveSendChanged;
+    const auto saved_attenuation = live_attenuation_;
+    const auto saved_overload = overload_;
+    const auto saved_reset_callback = onClipResetRequested;
+    onClipResetRequested = {};
+    int published = 0;
+    onLiveSendChanged = [&](int index, int value) {
+      if (index == -1) published = value;
+    };
+    live_attenuation_ = 0;
+    overload_.input = true;
+    visage::MouseEvent event;
+    event.button_id = visage::kMouseButtonLeft;
+    event.button_state = visage::kMouseButtonLeft;
+    const auto lane = rackLane(true);
+    const auto meter = rackMeter(lane);
+    const float scale_x = meter.x + RackMeterGeometry::kWidth + 8;
+    event.position = {scale_x, liveHandleY()};
+    mouseDown(event);
+    event.position.y = meter.top + meter.height;
+    mouseDrag(event);
+    mouseUp(event);
+    const bool muted = published == mrninjam::core::kLiveSendMute && overload_.input;
+
+    event.position = {meter.x + 3, liveHandleY() - 5};
+    mouseDown(event);
+    event.position.y -= 20;
+    mouseDrag(event);
+    mouseUp(event);
+    const bool unmuted = published < 0 && published != mrninjam::core::kLiveSendMute &&
+                         overload_.input;
+
+    event.position = {meter.x + 3, liveHandleY()};
+    event.repeat_click_count = 2;
+    mouseDown(event);
+    const bool reset = published == 0 && overload_.input;
+
+    event.repeat_click_count = 1;
+    event.position = {scale_x, rackPeakReadout(lane).bottom() - 1};
+    mouseDown(event);
+    const bool peak_reset = !overload_.input;
+    mouseUp(event);
+
+    onLiveSendChanged = saved_callback;
+    onClipResetRequested = saved_reset_callback;
+    live_attenuation_ = saved_attenuation;
+    overload_ = saved_overload;
+    return muted && unmuted && reset && peak_reset;
   }
 
   std::vector<std::string> validateInteractions() {
@@ -1575,6 +1661,39 @@ private:
     return {62, lane.faderTop(), lane.faderBottom() - lane.faderTop()};
   }
 
+  bool hasLiveSendHandle() const {
+    return (kind_ == Kind::Local || all_sends_group_) && onLiveSendChanged;
+  }
+
+  float liveHandleY() const {
+    const auto meter = rackMeter(rackLane(true));
+    const float fraction = std::min(1.0f, -live_attenuation_ / 600.0f);
+    return meter.top + 2 + (meter.height - 4) * fraction;
+  }
+
+  bool hitLiveSend(visage::Point point) const {
+    const auto lane = rackLane(true);
+    if (!hasLiveSendHandle() || rackPeakReadout(lane).contains(point)) return false;
+    const auto meter = rackMeter(lane);
+    return visage::Bounds(meter.x, liveHandleY() - 11,
+                          RackMeterGeometry::kWidth + 22, 19).contains(point);
+  }
+
+  void updateLiveSend(float y, bool reset = false) {
+    const auto meter = rackMeter(rackLane(true));
+    const float bottom = meter.top + meter.height - 2;
+    constexpr int mute = mrninjam::core::kLiveSendMute;
+    const float detent = live_attenuation_ == mute ? 5.0f : 1.0f;
+    const int value = reset ? 0 : y >= bottom - detent ? mute :
+        std::clamp(static_cast<int>(std::lround(-600.0f *
+            (y - meter.top - 2) / (meter.height - 4))),
+            mrninjam::core::kLiveSendFloor, 0);
+    if (value == live_attenuation_) return;
+    live_attenuation_ = value;
+    onLiveSendChanged(all_sends_group_ ? -1 : index_, value);
+    redraw();
+  }
+
   static visage::Bounds rackPeakReadout(const RackLane& lane) {
     return {65, lane.top + 18, 62, 20};
   }
@@ -1712,7 +1831,10 @@ private:
       const float top = lane.faderTop();
       canvas.setColor(kBorder);
       if (!primary) canvas.fill(8, lane.top, 119, 1);
-      DrawHeading(canvas, primary ? (kind_ == Kind::Local || all_sends_group_ ? "SEND" : "RECORD") : "MONITOR",
+      std::string heading = primary ? (kind_ == Kind::Local || all_sends_group_ ? "SEND" : "RECORD") : "MONITOR";
+      if (!primary && kind_ == Kind::Remote && !onGroupDisclosure && live_attenuation_ < 0)
+        heading = live_attenuation_ == mrninjam::core::kLiveSendMute ? "MON · LIVE MUTE" : "MON · LIVE DIM";
+      DrawHeading(canvas, heading,
                11, accent, 8, lane.top + 2, 119, 16, visage::Font::kCenter);
       if (!isEditing(primary ? Readout::PrimaryGain : Readout::MonitorGain)) {
         const auto b = rackGainBounds(primary);
@@ -1733,11 +1855,35 @@ private:
                  post_over ? kRed : kTextMuted, readout.x(), readout.y(),
                  readout.width(), readout.height(), visage::Font::kRight);
         DrawRackFader(canvas, 36.5f, top, lane.faderBottom(), gain, accent);
+        const bool live_send = primary && hasLiveSendHandle();
+        const float live_gain = mrninjam::core::LiveSendGain(
+            mrninjam::core::EffectiveLiveSendAttenuation(live_attenuation_, group_live_attenuation_));
+        const auto live_levels = all_sends_group_
+            ? (live_attenuation_ == mrninjam::core::kLiveSendMute ? std::array<float, 2>{}
+                : std::array<float, 2>{group_live_meter_left_.level(), group_live_meter_right_.level()}) :
+            std::array<float, 2>{meter_left * live_gain, meter_right * live_gain};
         DrawRackMeter(canvas, rackMeter(lane), mono ? 1 : 2,
                       {meter_left, meter_right},
                       {uses_live_meter_ ? left.marker() : meter_left,
                        uses_live_meter_ ? right.marker() : meter_right},
-                      post_over ? "OVER" : input_over ? "INPUT OVER" : "");
+                      post_over ? "OVER" : input_over ? "INPUT OVER" : "",
+                      live_send && (!all_sends_group_ || group_live_attenuated_) ? &live_levels : nullptr);
+        if (live_send) {
+          const auto meter = rackMeter(lane);
+          const float right_x = meter.x + RackMeterGeometry::kWidth;
+          const float handle_y = liveHandleY();
+          canvas.setColor(kCyan);
+          if (live_attenuation_ == mrninjam::core::kLiveSendMute) {
+            canvas.roundedRectangle(meter.x + 2, handle_y - 11, right_x - meter.x - 4, 12, 2);
+            DrawHeading(canvas, "MUTE", 8, 0xff0d1c24, meter.x + 2, handle_y - 11,
+                        right_x - meter.x - 4, 12, visage::Font::kCenter);
+          } else {
+            for (int offset = -5; offset <= 5; ++offset) {
+              const float line_width = 11.0f - 2.0f * static_cast<float>(std::abs(offset));
+              canvas.fill(right_x + 1 - line_width, handle_y + offset, line_width, 1);
+            }
+          }
+        }
       } else {
         drawRackMonitorControl(canvas);
       }
@@ -1790,6 +1936,11 @@ private:
                                 : "Drag the channel header to reorder it.";
     const bool primary = point.y < rackLane(true).bottom;
     const auto lane = rackLane(primary);
+    if (primary && hitLiveSend(point))
+      return "Live Send for compatible listeners only. Drag to attenuate or mute. Double-click to reset.";
+    if (!primary && kind_ == Kind::Remote && !onGroupDisclosure && live_attenuation_ < 0 &&
+        point.y < lane.top + 18)
+      return "The sender has reduced their Live Send level. AUD plays the RECORD path.";
     if (point.y >= lane.bottom - 28 && point.y <= lane.bottom - 6) {
       if (all_sends_group_ && primary) return "Turn all local broadcasts on or off.";
       return HelpAt(point, {
@@ -1829,6 +1980,15 @@ private:
     }
     const bool primary = y < rackLane(true).bottom;
     const auto lane = rackLane(primary);
+    if (primary && hitLiveSend(event.position)) {
+      if (event.repeatClickCount() == 2) {
+        updateLiveSend(y, true);
+      } else {
+        live_send_drag_ = true;
+        live_drag_offset_ = liveHandleY() - y;
+      }
+      return;
+    }
     if ((primary || rack_monitor_.mode == RackMonitorMode::Fader) &&
         rackMeter(lane).hit(event.position, rackPeakReadout(lane))) {
       (primary ? meter_left_ : monitor_meter_left_).ResetPeak();
@@ -2139,6 +2299,13 @@ private:
   float rotary_origin_position_ = 0.0f;
   unsigned int rack_accent_ = 0;
   bool group_collapsed_ = false;
+  int live_attenuation_ = 0;
+  int group_live_attenuation_ = 0;
+  PeakMeterBallistics group_live_meter_left_;
+  PeakMeterBallistics group_live_meter_right_;
+  bool group_live_attenuated_ = false;
+  bool live_send_drag_ = false;
+  float live_drag_offset_ = 0.0f;
   bool all_sends_group_ = false;
   std::optional<Readout> rack_drag_;
   Kind kind_;
@@ -3992,6 +4159,9 @@ public:
     return send_group_strip_ && send_group_strip_->validateAllSendsButtons();
   }
 
+  std::function<void(int, int)> onLiveSendChanged;
+  int group_live_send_attenuation = 0;
+
   void updateRackSendGroup(const SessionUiState& state, float left, float right) {
     if (!send_group_strip_)
       return;
@@ -4006,6 +4176,20 @@ public:
     view.pan = static_cast<float>(state.send_group.pan);
     view.monitor_level = static_cast<float>(state.local_monitor_master);
     view.monitor_pan = static_cast<float>(state.send_group.monitor_pan);
+    group_live_send_attenuation = state.group_live_send_attenuation;
+    view.live_send_attenuation = state.group_live_send_attenuation;
+    std::array<float, 2> live_peaks{};
+    bool attenuated = false;
+    for (const auto& input : state.local_inputs) {
+      const float gain = mrninjam::core::LiveSendGain(
+          mrninjam::core::EffectiveLiveSendAttenuation(input.live_send_attenuation,
+                                                       state.group_live_send_attenuation));
+      attenuated |= gain < 1.0f;
+      live_peaks[0] = std::max(live_peaks[0], input.activity_left * gain);
+      live_peaks[1] = std::max(live_peaks[1], input.activity_right * gain);
+    }
+    send_group_strip_->onLiveSendChanged = state.uses_live_backend ? onLiveSendChanged : nullptr;
+    send_group_strip_->setGroupLiveSendPeaks(live_peaks, attenuated);
     view.activity_left = left;
     view.activity_right = right;
     view.monitor_activity_left = state.local_monitor_peaks[0];
@@ -4085,6 +4269,8 @@ public:
       (*row)->onSourceMappingChanged = source_mapping_changed;
       (*row)->onNameChanged = name_changed;
       (*row)->onPrimaryLevelChanged = send_level_changed;
+      (*row)->onLiveSendChanged = onLiveSendChanged;
+      (*row)->setLiveSendPreview(send_group_strip_ ? group_live_send_attenuation : 0);
       (*row)->onSendPanChanged = send_pan_changed;
       (*row)->onSendMutedChanged = send_muted_changed;
       (*row)->onSendSoloChanged = send_solo_changed;
@@ -4317,6 +4503,12 @@ public:
   }
 
   const visage::Frame& guideAddSend() const { return add_send_strip_; }
+  const ChannelStrip* guideSendGroup() const { return send_group_strip_.get(); }
+
+  void revealGuideStrip(const visage::Frame& frame) {
+    rack_.setOffset(frame.x());
+    scroll_.setYPosition(0);
+  }
 
   void revealGuideChannel(const visage::Frame& frame) {
     rack_.setOffset(frame.x());
@@ -5433,6 +5625,8 @@ public:
     };
     addChild(path_editor_);
   }
+
+  visage::Bounds guideRecoveryBounds() const { return recoveryBounds(); }
 
   visage::Bounds guideCaptureBounds() const {
     const auto first = optionBounds(0);
@@ -7418,7 +7612,8 @@ public:
           passed = false;
         for (const auto& line : lines_) {
           if (line.y >= link.bounds.bottom() || line.y + line.height <= link.bounds.y()) continue;
-          if (link.bounds.x() + 0.01f < 12 + line.width)
+          if (link.bounds.x() + 0.01f < line.x + line.width &&
+              link.bounds.right() > line.x + 0.01f)
             passed = false;
         }
       }
@@ -7533,6 +7728,7 @@ private:
     float height;
     float width;
     unsigned int color;
+    float x = 12;
   };
   struct Link {
     std::string label;
@@ -7569,6 +7765,56 @@ private:
                         y, row_height, row_width, color});
       y += row_height;
     }
+    return end;
+  }
+
+  visage::Point addTutorialBody(const tutorial::Step& step, float& y) {
+    const auto link_start = step.body.find(step.inline_link);
+    if (step.inline_target == tutorial::Target::None || link_start == std::string_view::npos)
+      return addText(step.body, 12, kTextMuted, y);
+
+    const auto font = Font(12);
+    const auto measured = font.withDpiScale(document_.dpiScale());
+    const float row_height = measured.lineHeight() + 2;
+    const float right = width() - 24;
+    const float space = measured.stringWidth(visage::String(" ").toUtf32());
+    float x = 12;
+    for (std::size_t pos = 0; pos < step.body.size();) {
+      const bool is_link = pos == link_start;
+      const auto word_end = step.body.find(' ', pos);
+      const auto end = is_link ? pos + step.inline_link.size()
+                              : std::min(word_end, step.body.size());
+      const auto word = step.body.substr(pos, end - pos);
+      const visage::String text{std::string(word)};
+      const float text_width = measured.stringWidth(text.toUtf32());
+      if (x > 12 && x + text_width > right) {
+        x = 12;
+        y += row_height;
+      }
+      if (is_link && text_width > right - 12) {
+        auto link_end = visage::Point{12, y};
+        addTextLink(word, link_end, y, kGuideJump,
+                    [this, target = step.inline_target] { if (onTarget) onTarget(target); });
+        x = link_end.x - text_width;
+        y = link_end.y;
+      } else if (is_link) {
+        links_.push_back({std::string(word), {x, y, text_width, row_height}, kGuideJump,
+                          [this, target = step.inline_target] { if (onTarget) onTarget(target); },
+                          true, std::string(word)});
+      } else {
+        lines_.push_back({visage::Text(text, font, visage::Font::kTopLeft, false),
+                          y, row_height, text_width, kTextMuted, x});
+      }
+      pos = end;
+      if (pos < step.body.size() && step.body[pos] == ' ') {
+        ++pos;
+        x += text_width + space;
+      } else {
+        x += text_width;
+      }
+    }
+    const visage::Point end{x, y};
+    y += row_height;
     return end;
   }
 
@@ -7650,7 +7896,7 @@ private:
         const std::string prefix = chapter_ < tutorial::kConceptsBegin
             ? std::to_string(step_positions_.size()) + ". " : "";
         addText(prefix + std::string(step.title), 13, kText, y, TextWeight::Bold);
-        auto end = addText(step.body, 12, kTextMuted, y);
+        auto end = addTutorialBody(step, y);
         if (step.target != tutorial::Target::None)
           addTextLink(step.link, end, y, kGuideJump,
                       [this, target = step.target] { if (onTarget) onTarget(target); });
@@ -7677,7 +7923,7 @@ private:
   void drawDocument(visage::Canvas& canvas) {
     for (auto& line : lines_) {
       canvas.setColor(line.color);
-      canvas.text(&line.text, 12, line.y, width() - 36, line.height);
+      canvas.text(&line.text, line.x, line.y, width() - line.x - 24, line.height);
     }
     for (const auto& link : links_) {
       const auto& b = link.bounds;
@@ -8255,8 +8501,8 @@ public:
       configure_grip(receive_grip_, receive_section_, receive_width_);
       input_panel_.onRackExtentChanged = [this] {
         layoutPanelRack();
-        if (pending_send_jump_ && !input_panel_.rackChildrenAnimating())
-          jumpFromTutorial(tutorial::Target::SendSettings);
+        if (pending_send_jump_ != tutorial::Target::None && !input_panel_.rackChildrenAnimating())
+          jumpFromTutorial(pending_send_jump_);
       };
       remote_panel_.onRackExtentChanged = [this] { layoutPanelRack(); };
       panel_rack_.onPositionChanged = [this] { panel_rack_track_.redraw(); };
@@ -8550,6 +8796,7 @@ public:
     chat_panel_.setState(state);
     chat_vote_.setState(state);
     input_panel_.send_settings = state.send_group;
+    input_panel_.onLiveSendChanged = ui_callbacks_.on_live_send_attenuation_changed;
     float send_peak_left = 0.0f;
     float send_peak_right = 0.0f;
     for (const auto& input : state.local_inputs) {
@@ -9035,7 +9282,7 @@ public:
 
   void closeTutorial() {
     tutorial_highlight_.clear();
-    pending_send_jump_ = false;
+    pending_send_jump_ = tutorial::Target::None;
     if (tutorial_open_) animateRackSection(tutorial_section_, false);
     tutorial_open_ = false;
     layoutPanelRack();
@@ -9127,6 +9374,11 @@ public:
           return {row, row->guideSettingsDrawer()};
         }
         return frame(input_panel_.guideAddSend());
+      case Target::AddSend: return frame(input_panel_.guideAddSend());
+      case Target::LiveSend:
+        if (const auto* group = input_panel_.guideSendGroup()) return {group, group->guideLiveSend()};
+        return {};
+      case Target::Recovery: return {&notes_panel_, notes_panel_.guideRecoveryBounds()};
       case Target::Receive:
         if (const auto* row = firstGuideChannel(remote_panel_)) return frame(*row);
         return frame(remote_panel_);
@@ -9155,7 +9407,7 @@ public:
   }
 
   void jumpFromTutorial(tutorial::Target target) {
-    pending_send_jump_ = false;
+    pending_send_jump_ = tutorial::Target::None;
     using tutorial::Target;
     if (target == Target::Io) {
       if (rack_compact_) peekHeader(true);
@@ -9185,19 +9437,22 @@ public:
       rack_visible_[2] = true;
       layout_preferences_.masters_collapsed = false;
       section = &masters_section_;
-    } else if (target == Target::SendSettings) {
+    } else if (target == Target::SendSettings || target == Target::AddSend || target == Target::LiveSend) {
       rack_visible_[3] = true;
       layout_preferences_.input_collapsed = false;
-      if (input_panel_.rackChildrenCollapsed()) input_panel_.toggleRackChildren();
-      if (!input_panel_.rackSettingsVisible()) input_panel_.toggleRackSettings();
-      sends_section_.setSettingsActive(true);
+      if (target != Target::LiveSend && input_panel_.rackChildrenCollapsed())
+        input_panel_.toggleRackChildren();
+      if (target == Target::SendSettings) {
+        input_panel_.setRackSettingsOpen(true);
+        sends_section_.setSettingsActive(true);
+      }
       section = &sends_section_;
     } else if (target == Target::Receive) {
       rack_visible_[4] = true;
       layout_preferences_.remote_collapsed = false;
       if (remote_panel_.rackChildrenCollapsed()) remote_panel_.toggleRackChildren();
       section = &receive_section_;
-    } else if (target == Target::Record || target == Target::RawExport) {
+    } else if (target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
       rack_visible_[5] = true;
       layout_preferences_.show_recording_panel = true;
       section = &record_section_;
@@ -9205,16 +9460,22 @@ public:
     if (!section) return;
     if (!tutorial_pin_) setTutorialPin(tutorial_side_);
     applyPanelLayout(false);
-    if (target == Target::SendSettings) {
+    if (target == Target::SendSettings || target == Target::AddSend) {
       if (input_panel_.rackChildrenAnimating()) {
-        pending_send_jump_ = true;
+        pending_send_jump_ = target;
         return;
       }
-      const auto* row = firstGuideChannel(input_panel_);
-      input_panel_.revealGuideChannel(row ? *row : input_panel_.guideAddSend());
+      const auto* row = target == Target::SendSettings ? firstGuideChannel(input_panel_) : nullptr;
+      if (row) input_panel_.revealGuideChannel(*row);
+      else input_panel_.revealGuideStrip(input_panel_.guideAddSend());
     }
-    if (target == Target::Record || target == Target::RawExport) {
-      const float y = target == Target::RawExport ? inline_raw_exporter_.y() : 0;
+    if (target == Target::LiveSend) {
+      if (const auto* group = input_panel_.guideSendGroup()) input_panel_.revealGuideStrip(*group);
+    }
+    if (target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
+      const float y = target == Target::RawExport ? inline_raw_exporter_.y() :
+          target == Target::Recovery ? std::max(0.0f, notes_panel_.y() +
+              notes_panel_.guideRecoveryBounds().bottom() + 8 - recording_scroll_.height()) : 0;
       const float max_offset = std::max(0.0f, recording_scroll_.scrollableHeight() -
                                               recording_scroll_.height());
       recording_scroll_.setYPosition(std::min(y, max_offset));
@@ -9275,7 +9536,7 @@ public:
       tutorial_open_ = open;
       if (!open) {
         tutorial_highlight_.clear();
-        pending_send_jump_ = false;
+        pending_send_jump_ = tutorial::Target::None;
       }
     }
     applyPanelLayout(true);
@@ -9872,6 +10133,12 @@ public:
       if (!tutorial_overlay_.isVisible() || tutorial_section_.parent() != &tutorial_overlay_ ||
           tutorial_highlight_.outline().width() <= 0)
         errors.emplace_back("tutorial jump did not highlight the Record capture options");
+      jumpFromTutorial(tutorial::Target::LiveSend);
+      if (!sends_section_.bodyOpen() || tutorial_highlight_.outline().width() < 20)
+        errors.emplace_back("Live Send guide link did not reveal its handle");
+      jumpFromTutorial(tutorial::Target::Recovery);
+      if (tutorial_highlight_.outline().height() <= 0)
+        errors.emplace_back("Recovery guide link did not reveal its button");
       jumpFromTutorial(tutorial::Target::RawExport);
       if (recording_scroll_.yPosition() <= 0 || tutorial_highlight_.outline().height() <= 0)
         errors.emplace_back("RAW exporter guide link did not reveal its browse control");
@@ -10241,7 +10508,7 @@ private:
   PanelWidthGrip tutorial_grip_{"tutorial-width"};
   visage::Frame tutorial_overlay_{"tutorial-overlay"};
   bool tutorial_open_ = false;
-  bool pending_send_jump_ = false;
+  tutorial::Target pending_send_jump_ = tutorial::Target::None;
   RackSection* section_to_reveal_ = nullptr;
   float trailing_visible_width_ = 0;
   float reveal_start_right_ = 0;

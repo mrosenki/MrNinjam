@@ -51,6 +51,7 @@ struct RemoteMixerRowViewState {
   double activity_right = 0.0;
   double monitor_activity_left = 0.0;
   double monitor_activity_right = 0.0;
+  int live_send_attenuation = 0;
   int channel_count = 1;
 
   bool operator==(const RemoteMixerRowViewState&) const = default;
@@ -79,6 +80,7 @@ struct LocalInputPairViewState {
   double send_level = 1.0;
   std::string send_level_text = "0.0 dB";
   double send_pan = 0.0;
+  int live_send_attenuation = 0;
   bool send_muted = false;
   bool send_solo = false;
   mrninjam::core::LocalInputOverload overload;
@@ -119,6 +121,7 @@ struct EditorActionCapabilities {
 
 struct ConnectionEditorViewState {
   mrninjam::core::MixerGroupSettings send_group;
+  int group_live_send_attenuation = 0;
   mrninjam::core::MonitorBusSettings monitor_buses;
   std::array<float, 2> click_peaks{};
   std::array<float, 2> local_monitor_peaks{};
@@ -237,6 +240,7 @@ class ConnectionEditorDelegate {
   virtual void ActiveDawInputChannelCountChanged(int channel_count) = 0;
   virtual void ActiveDawOutputChannelCountChanged(int channel_count) = 0;
   virtual void LocalInputPairSendLevelChanged(int pair_index, double value) = 0;
+  virtual void LiveSendAttenuationChanged(int route_index, int value) = 0;
   virtual void LocalInputSendPanChanged(int route_index, double value) = 0;
   virtual void LocalInputSendMutedChanged(int route_index, bool value) = 0;
   virtual void LocalInputSendSoloChanged(int route_index, bool value) = 0;

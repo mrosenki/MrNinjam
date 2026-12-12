@@ -28,6 +28,7 @@ int main() {
   source.metronome_enabled = false;
   source.send_group_enabled = false;
   source.send_group_audition = true;
+  source.group_live_send_attenuation = -601;
   source.monitor_buses.pan = {0.25, -0.5, 1.0};
   source.monitor_buses.mute_mask = 1;
   source.monitor_buses.solo_mask = 4;
@@ -47,6 +48,7 @@ int main() {
       .monitor_pan = -0.25, .monitor_muted = true, .monitor_solo = false,
       .channel_mode = 1, .bitrate = 64,
       .send_pan = 0.3, .send_muted = true, .send_solo = false};
+  source.local_input_routes[0].live_send_attenuation = -120;
   source.local_input_routes[1] = {
       .enabled = true, .source_pair_index = 3, .send_level = 1.5,
       .monitor_level = 1.0, .output_pair_index = 1, .source_channel_index = 6,
@@ -80,6 +82,9 @@ int main() {
       parsed.metronome_enabled != source.metronome_enabled ||
       parsed.send_group_enabled != source.send_group_enabled ||
       parsed.send_group_audition != source.send_group_audition ||
+      parsed.group_live_send_attenuation != source.group_live_send_attenuation ||
+      parsed.local_input_routes[0].live_send_attenuation != -120 ||
+      parsed.local_input_routes[1].live_send_attenuation != 0 ||
       parsed.monitor_buses != source.monitor_buses ||
       parsed.transmit_mode != source.transmit_mode ||
       parsed.transmit_bitrate != source.transmit_bitrate ||

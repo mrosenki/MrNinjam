@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mrninjam/core/live_send.h"
 #include "mrninjam/core/monitor_bus_settings.h"
 
 #include <atomic>
@@ -40,6 +41,7 @@ struct RemoteUserChannelInfo {
   int output_pair_index = 0;
   int channel_mode = 0;
   int channel_count = 0;
+  int live_send_attenuation = 0;
 };
 
 struct MixerGroupSettings {
@@ -119,6 +121,7 @@ struct LocalInputRouteConfig {
   // instead of the independent local MONITOR tap. This never changes the
   // signal transmitted to NINJAM.
   bool audition_send = false;
+  int live_send_attenuation = 0;
 
   bool operator==(const LocalInputRouteConfig&) const = default;
 
@@ -349,6 +352,8 @@ class NinjamBridge {
   void SetLocalInputRouteName(int route_index, const std::string& name);
   double GetLocalInputRouteSendLevel(int route_index) const;
   void SetLocalInputRouteSendLevel(int route_index, double value);
+  int GetLiveSendAttenuation(int route_index) const;
+  void SetLiveSendAttenuation(int route_index, int value);
   void SetLocalInputRouteSendPan(int route_index, double value);
   void SetLocalInputRouteSendMuted(int route_index, bool value);
   void SetLocalInputRouteSendSolo(int route_index, bool value);
@@ -461,11 +466,13 @@ class NinjamBridge {
   static void RemoteChannelAudioCallback(void* user_data, int user_index,
                                          int channel_index, const float* left,
                                          const float* right, int channel_count,
-                                         int sample_offset, int frame_count);
+                                         int sample_offset, int frame_count, short metadata_volume,
+                                         float& live_send_gain);
   void MixRemoteChannelAudio(int user_index, int channel_index,
                              const float* left, const float* right,
                              int channel_count, int sample_offset,
-                             int frame_count) const;
+                             int frame_count, float target_gain = 1.0f,
+                             float* live_send_gain = nullptr) const;
   static void ChatMessageCallback(void* user_data,
                                   NJClient* inst,
                                   const char** parms,
@@ -498,6 +505,8 @@ class NinjamBridge {
 
   std::atomic<RuntimeState> state_{RuntimeState::kUninitialized};
   double sample_rate_ = 0.0;
+  std::atomic<int> group_live_send_attenuation_{0};
+  int applied_group_live_send_attenuation_ = 0;
   std::size_t prepared_maximum_frame_count_ = 0;
   mutable std::atomic<std::uint64_t> oversized_audio_block_count_{0};
   std::atomic_bool connect_requested_{false};

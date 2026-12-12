@@ -1194,7 +1194,15 @@ void NinjamBridge::MainThreadTick() {
       local_channel_input_channel_count_ != observed_input_channel_count ||
       local_channel_server_limit_ != negotiated_local_channel_limit ||
       !HasSameLocalChannelTopology(applied_local_input_routes_, local_input_routes);
-  if (topology_changed || local_channel_broadcast_ != transmit_broadcast) {
+  const int group_attenuation = group_live_send_attenuation_.load();
+  const bool attenuation_changed =
+      applied_group_live_send_attenuation_ != group_attenuation ||
+      !std::equal(local_input_routes.begin(), local_input_routes.end(),
+                  applied_local_input_routes_.begin(), [](const auto& a, const auto& b) {
+                    return a.live_send_attenuation == b.live_send_attenuation;
+                  });
+  if (topology_changed || attenuation_changed ||
+      local_channel_broadcast_ != transmit_broadcast) {
     std::lock_guard<std::mutex> lock(client_mutex_);
     if (client_ != nullptr) {
       if (topology_changed) {
@@ -1204,6 +1212,9 @@ void NinjamBridge::MainThreadTick() {
         }
       }
 
+      const bool configure_channels = topology_changed ||
+          local_channel_broadcast_ != transmit_broadcast;
+      bool metadata_changed = false;
       int transmit_channel_index = 0;
       for (const auto& route : local_input_routes) {
         const int source_start = RouteSourceStart(route);
@@ -1219,38 +1230,46 @@ void NinjamBridge::MainThreadTick() {
         const int source_channel = source_count == 2 ? (source_start | 1024) : source_start;
         const std::string channel_name = route.name.empty() ? BuildInputSourceLabel(route)
                                                             : route.name;
-        client_->SetLocalChannelInfo(transmit_channel_index,
-                                     channel_name.c_str(),
-                                     true,
-                                     source_channel,
-                                     true,
-                                     ClampTransmitBitrate(route.bitrate),
-                                     true,
-                                     transmit_broadcast,
-                                     true,
-                                     EncodeOutputRoute(route.output_pair_index),
-                                     true,
-                                     ChannelModeFlags(ClampChannelMode(route.channel_mode)));
-        // The plugin already provides dry host pass-through, so disable NJClient's
-        // local-channel monitoring to avoid doubling the track signal in the DAW.
-        client_->SetLocalChannelMonitoring(transmit_channel_index,
-                                           true,
-                                           0.0f,
-                                           true,
-                                           0.0f,
-                                           true,
-                                           true,
-                                           true,
-                                           false);
+        if (configure_channels) {
+          client_->SetLocalChannelInfo(transmit_channel_index,
+                                       channel_name.c_str(),
+                                       true,
+                                       source_channel,
+                                       true,
+                                       ClampTransmitBitrate(route.bitrate),
+                                       true,
+                                       transmit_broadcast,
+                                       true,
+                                       EncodeOutputRoute(route.output_pair_index),
+                                       true,
+                                       ChannelModeFlags(ClampChannelMode(route.channel_mode)));
+          // The plugin already provides dry host pass-through, so disable NJClient's
+          // local-channel monitoring to avoid doubling the track signal in the DAW.
+          client_->SetLocalChannelMonitoring(transmit_channel_index,
+                                             true,
+                                             0.0f,
+                                             true,
+                                             0.0f,
+                                             true,
+                                             true,
+                                             true,
+                                             false);
+        }
+        const int effective = EffectiveLiveSendAttenuation(route.live_send_attenuation,
+                                                           group_attenuation);
+        metadata_changed |= client_->SetChannelMetadataVolume(
+            transmit_channel_index, EncodeLiveSendAttenuation(effective));
         ++transmit_channel_index;
       }
-      if (connect_requested && status == NJClient::NJC_STATUS_OK) {
+      if ((configure_channels || metadata_changed) && connect_requested &&
+          status == NJClient::NJC_STATUS_OK) {
         client_->NotifyServerOfChannelChange();
       }
       local_channel_broadcast_ = transmit_broadcast;
       local_channel_input_channel_count_ = observed_input_channel_count;
       local_channel_server_limit_ = negotiated_local_channel_limit;
       applied_local_input_routes_ = local_input_routes;
+      applied_group_live_send_attenuation_ = group_attenuation;
       applied_local_channel_topology_revision_.store(
           local_channel_topology_revision, std::memory_order_release);
       DebugLogf("bridge",
@@ -1984,6 +2003,8 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
       }
       channel_info.key =
           std::to_string(user_index) + "\x1f" + std::to_string(channel_id);
+      channel_info.live_send_attenuation = DecodeLiveSendAttenuation(
+          client_->GetChannelMetadataVolume(user_index, channel_id));
       channel_info.subscribed = subscribed;
       if (user_index < kMaxRemoteUsers && channel_id < 32 &&
           !user_info.group.receive) {
@@ -2303,17 +2324,19 @@ int NinjamBridge::RemoteRouteSlotIndex(const int user_index,
 void NinjamBridge::RemoteChannelAudioCallback(
     void* user_data, const int user_index, const int channel_index,
     const float* left, const float* right, const int channel_count,
-    const int sample_offset, const int frame_count) {
+    const int sample_offset, const int frame_count, const short metadata_volume,
+    float& live_send_gain) {
   if (user_data == nullptr) return;
+  const float target_gain = LiveSendGain(DecodeLiveSendAttenuation(metadata_volume));
   static_cast<NinjamBridge*>(user_data)->MixRemoteChannelAudio(
       user_index, channel_index, left, right, channel_count, sample_offset,
-      frame_count);
+      frame_count, target_gain, &live_send_gain);
 }
 
 void NinjamBridge::MixRemoteChannelAudio(
     const int user_index, const int channel_index, const float* left,
     const float* right, const int channel_count, const int sample_offset,
-    const int frame_count) const {
+    const int frame_count, const float target_gain, float* live_send_gain) const {
   const int slot_index = RemoteRouteSlotIndex(user_index, channel_index);
   if (slot_index < 0 || left == nullptr || frame_count <= 0 ||
       sample_offset < 0 ||
@@ -2395,6 +2418,8 @@ void NinjamBridge::MixRemoteChannelAudio(
   float record_peak_right = 0.0f;
   float monitor_peak_left = 0.0f;
   float monitor_peak_right = 0.0f;
+  float live_gain = live_send_gain && *live_send_gain >= 0.0f ? *live_send_gain : target_gain;
+  const float live_step = 1.0f / static_cast<float>(std::max(1.0, sample_rate_ * 0.005));
   for (int frame = 0; frame < frame_count; ++frame) {
     const float source_left = left[frame];
     const float source_right = stereo ? right[frame] : source_left;
@@ -2404,11 +2429,12 @@ void NinjamBridge::MixRemoteChannelAudio(
     const float record_right =
         source_right * record_level *
         (record_pan < 0.0f ? 1.0f + record_pan : 1.0f) * (1.0 + std::min(0.0, group.pan));
+    live_gain += std::clamp(target_gain - live_gain, -live_step, live_step);
     const float monitor_left =
-        source_left * monitor_level *
+        source_left * (monitor_level * live_gain) *
         (monitor_pan > 0.0f ? 1.0f - monitor_pan : 1.0f) * (1.0 - std::max(0.0, group.monitor_pan));
     const float monitor_right =
-        source_right * monitor_level *
+        source_right * (monitor_level * live_gain) *
         (monitor_pan < 0.0f ? 1.0f + monitor_pan : 1.0f) * (1.0 + std::min(0.0, group.monitor_pan));
     record_peak_left = std::max(record_peak_left, std::fabs(record_left));
     record_peak_right = std::max(record_peak_right, std::fabs(record_right));
@@ -2443,6 +2469,7 @@ void NinjamBridge::MixRemoteChannelAudio(
       }
     }
   }
+  if (live_send_gain) *live_send_gain = live_gain;
   AccumulatePeakAtomic(
       &remote_record_peak_left_bits_[static_cast<std::size_t>(slot_index)],
       record_peak_left);
@@ -3132,6 +3159,7 @@ void NinjamBridge::ReplaceLocalInputRoutes(
       destination.source_channel_index = destination.source_pair_index * 2;
     destination.source_channel_count = std::clamp(destination.source_channel_count, 1, 2);
     destination.source_pair_index = destination.source_channel_index / 2;
+    destination.live_send_attenuation = std::clamp(source.live_send_attenuation, kLiveSendMute, 0);
     destination.send_level = ClampLocalInputSendLevel(source.send_level);
     destination.monitor_level = ClampLocalInputMonitorLevel(source.monitor_level);
     destination.output_pair_index =
@@ -3417,6 +3445,22 @@ void NinjamBridge::SetLocalInputRouteSendLevel(const int route_index, const doub
             route_index,
             route.source_pair_index,
             next);
+}
+
+int NinjamBridge::GetLiveSendAttenuation(const int route_index) const {
+  return route_index == -1 ? group_live_send_attenuation_.load()
+                           : GetLocalInputRouteConfig(route_index).live_send_attenuation;
+}
+
+void NinjamBridge::SetLiveSendAttenuation(const int route_index, const int value) {
+  const int attenuation = std::clamp(value, kLiveSendMute, 0);
+  if (route_index == -1) {
+    group_live_send_attenuation_.store(attenuation);
+  } else if (route_index >= 0 && route_index < kMaxSupportedLocalInputPairs) {
+    std::lock_guard<std::mutex> lock(local_input_routes_mutex_);
+    auto& route = local_input_routes_[static_cast<std::size_t>(route_index)];
+    if (route.configured) route.live_send_attenuation = attenuation;
+  }
 }
 
 void NinjamBridge::SetLocalInputRouteSendPan(const int route_index, const double value) {
@@ -4229,6 +4273,18 @@ bool NinjamBridge::ProtocolSelfTest() const {
             probe.session_capture_left_buffer_.end(), 0.0f);
   std::fill(probe.session_capture_right_buffer_.begin(),
             probe.session_capture_right_buffer_.end(), 0.0f);
+  probe.sample_rate_ = 800.0;
+  float live_gain = 1.0f;
+  NinjamBridge::RemoteChannelAudioCallback(&probe, 0, 0, left.data(), right.data(),
+                                          2, 0, static_cast<int>(kFrames),
+                                          EncodeLiveSendAttenuation(kLiveSendMute), live_gain);
+  if (!close(probe.session_capture_left_buffer_[0], 0.25f) ||
+      !close(probe.routed_output_buffers_[0].back(), 0.0f) ||
+      !close(live_gain, 0.0f)) return false;
+  std::fill(probe.session_capture_left_buffer_.begin(),
+            probe.session_capture_left_buffer_.end(), 0.0f);
+  std::fill(probe.routed_output_buffers_[0].begin(),
+            probe.routed_output_buffers_[0].end(), 0.0f);
   probe.SetRemoteUserSolo(1, true);
   probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
                               static_cast<int>(kFrames));
@@ -4242,8 +4298,11 @@ bool NinjamBridge::ProtocolSelfTest() const {
   std::fill(probe.session_capture_right_buffer_.begin(),
             probe.session_capture_right_buffer_.end(), 0.0f);
   slot.audition_record.store(true, std::memory_order_relaxed);
+  for (auto* buffer : {&probe.session_capture_right_buffer_,
+                       &probe.routed_output_buffers_[1]})
+    std::fill(buffer->begin(), buffer->end(), 0.0f);
   probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
-                              static_cast<int>(kFrames));
+                             static_cast<int>(kFrames), 0.0f, &live_gain);
   if (!close(probe.session_capture_left_buffer_[0], 0.25f) ||
       !close(probe.session_capture_right_buffer_[0], 0.125f) ||
       !close(probe.routed_output_buffers_[0][0], 0.25f) ||

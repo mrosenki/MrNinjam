@@ -234,6 +234,16 @@ Use v61 as the visual baseline and retain the later native design decisions:
 - [ ] Run the Windows and Linux DAW smoke tests, including the Windows Server
   Browser lookup.
 
+### Live Send
+
+- [x] Implement per-send and All Sends attenuation and mute, the receiver
+  indication, and linked tutorial guidance.
+- [x] Confirm in Bitwig that attenuation leaves recordings unaffected and
+  confirm that the stock NINJAM client ignores it in the tested session.
+- [ ] Check the release candidate in additional host and format combinations,
+  including reconnect, channel remapping, and restoring projects saved with
+  Live Send settings.
+
 ### `0.4.x` onward — Session-driven reliability and interoperability
 
 Use [#5](https://github.com/mrosenki/MrNinjam/issues/5) to run representative

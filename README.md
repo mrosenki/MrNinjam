@@ -6,11 +6,12 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The native rack is the editor in all builds. MrNinjam is in development.
+The 0.4.0 development preview uses the native rack and adds Live Send.
 GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
 and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
-for installation and feedback. Official binary distribution is tracked in the
-binary release roadmap.
+for installation and feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
+currently offers the 0.2.19 tester prerelease. Its archives predate the native
+rack and the features described here.
 
 Current product milestones and issue order are maintained in the
 [active development roadmap](docs/DEVELOPMENT_ROADMAP.md). Packaging and
@@ -22,6 +23,9 @@ distribution gates are maintained separately in the
 - NINJAM connection, authentication, timing, reconnect, chat, and session
   status, with explicit consent for server-provided licence agreements.
 - Configurable DAW input routes with independent SEND and local MONITOR state.
+- Live Send attenuation and mute for compatible listeners, with controls for
+  individual sends and All Sends. Transmitted audio and recording levels are
+  preserved.
 - Remote-participant RECORD and MONITOR paths with gain, pan, mute, solo,
   routing, metering, and clip indication.
 - A full monitor mix plus isolated session-return outputs for DAW routing.
@@ -97,8 +101,7 @@ version 3 or (at your option) any later version. See [LICENSE](LICENSE) and
 terms as listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 The source may be used, modified, and redistributed under the GPL and the
-applicable third-party terms. No official binary release is provided. Anyone
-distributing compiled CLAP or VST3 packages must satisfy the applicable licence
-and Corresponding Source obligations; the project's own binary distribution
-remains deferred until the package gates in the
-[Binary release roadmap](docs/public_release_roadmap.md) are complete.
+applicable third-party terms. Test archives are available as a prerelease.
+The first supported binary release is tracked in the
+[Binary release roadmap](docs/public_release_roadmap.md), which covers package
+notices and Corresponding Source.

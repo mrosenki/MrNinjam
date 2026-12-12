@@ -31,8 +31,9 @@ Licence notices within those checkouts must remain intact.
 The NINJAM `njclient` sources are GPL-2.0-or-later and are compiled into the
 plug-in runtime. GPL version 3 is selected for the distributed combined work.
 The project patch modifies `ninjam/njclient.cpp` and
-`ninjam/njclient.h`; it adds prominent notices recording the MrNinjam
-modification and its original change date, 2026-07-27.
+`ninjam/njclient.h` for audio and timing integration and Live Send channel
+metadata. The patch and repository history identify the modified files and
+record the changes.
 
 The same integration patch modifies `WDL/rng.cpp` to serialize its
 process-global RNG state for concurrent plug-in instances. The patch plainly

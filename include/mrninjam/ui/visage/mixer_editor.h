@@ -30,6 +30,7 @@ struct LocalInputState {
   bool send_enabled = true;
   float send_level = 0.72f;
   float send_pan = 0.0f;
+  int live_send_attenuation = 0;
   bool send_muted = false;
   bool send_solo = false;
   mrninjam::core::LocalInputOverload overload;
@@ -78,6 +79,7 @@ struct RemoteChannelState {
   float activity_right = 0.0f;
   float monitor_activity_left = 0.0f;
   float monitor_activity_right = 0.0f;
+  int live_send_attenuation = 0;
   int channel_count = 1;
   int choice_index = -1;
   int participant_user_index = -1;
@@ -140,6 +142,7 @@ struct RawSessionImportUiState {
 
 struct SessionUiState {
   mrninjam::core::MixerGroupSettings send_group;
+  int group_live_send_attenuation = 0;
   mrninjam::core::MonitorBusSettings monitor_buses;
   std::array<float, 2> click_peaks{};
   std::array<float, 2> local_monitor_peaks{};
@@ -248,6 +251,7 @@ struct MixerUiCallbacks {
   std::function<void(int, int, int)> on_local_input_source_mapping_changed;
   std::function<void(int, const std::string&)> on_local_input_name_changed;
   std::function<void(int, double)> on_local_input_send_level_changed;
+  std::function<void(int, int)> on_live_send_attenuation_changed;
   std::function<void(int, double)> on_local_input_send_pan_changed;
   std::function<void(int, bool)> on_local_input_send_muted_changed;
   std::function<void(int, bool)> on_local_input_send_solo_changed;

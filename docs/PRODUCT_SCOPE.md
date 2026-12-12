@@ -31,6 +31,8 @@ on macOS, Windows, and Linux.
 - NINJAM connection, authentication, server licence handling, reconnect, and
   session timing.
 - Configurable multi-input transmission and local monitoring.
+- Sender-controlled Live Send attenuation and mute in compatible listeners’
+  monitor mixes while retaining full transmitted audio.
 - Remote participant RECORD and MONITOR mixing and DAW output routing.
 - Peak/clip metering that explains live signal flow and mixer state.
 - Session chat and status presentation.

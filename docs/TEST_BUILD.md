@@ -2,6 +2,10 @@
 
 This development build contains MrNinjam CLAP and VST3 for the platform and
 architecture described in `BUILD.txt`. Use the build that matches your DAW.
+The [0.2.19 tester prerelease](https://github.com/mrosenki/MrNinjam/releases/tag/v0.2.19)
+predates the native rack. Check `BUILD.txt` for the source revision when
+comparing an archive with current documentation. Verify the SHA-256 checksum
+against the matching .sha256 file when one is supplied.
 
 ## Install
 

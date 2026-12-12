@@ -1,11 +1,23 @@
 # Validation record
 
-## Current CI runner environment
+## Current evidence
+
+The 0.3.71 native rack preview has CI builds for macOS, Windows, and Linux.
+The public 0.2.19 tester prerelease predates that work. See the
+[development roadmap](DEVELOPMENT_ROADMAP.md) for outstanding host checks.
+
+For the unreleased Live Send work, the macOS CLAP and VST3 builds passed the
+31-test local suite at implementation, including the test server metadata
+round trip, monitor and recording path isolation, and state recall. A Bitwig
+recording test confirmed that attenuation preserved recording levels. The
+stock NINJAM client ignored attenuation in the tested session. Final candidate
+validators, host coverage, and broader interoperability checks remain open.
+
+## November 2026 CI runner change
 
 On 2026-11-10, the workflow runner label changed from `macos-15` to
-`macos-latest`. The resulting macOS 26 environment has not yet been validated
-by CI. The successful 2026-11-09 validation below remains specific to the
-`macos-15` environment.
+`macos-latest`. The 2026-11-09 validation below used `macos-15`.
+CI runner versions do not establish the minimum supported macOS version.
 
 ## Permanent CLAP identity and CI platform naming
 
@@ -174,11 +186,10 @@ The repository privacy review confirmed:
 - project C/C++ differences from the baseline are limited to dependency-path
   indirection needed for build-owned patched sources.
 
-The current repository scan found no committed credential, private key,
-personal machine path, real connection configuration, recording, compiled
-plug-in, archive, or other unexpected binary. The workflow does not upload
-compiled plug-in packages. This document makes no claim that representative DAW
-hosts or final release packages have been fully validated.
+That source snapshot scan found no committed credentials, private keys,
+personal paths, real connection settings, recordings, or compiled artifacts.
+The CI workflow now uploads development packages. Representative DAW hosts
+and final release packages still require validation.
 
 ## Remaining official binary-release validation
 

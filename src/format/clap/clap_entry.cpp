@@ -739,6 +739,7 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
   snapshot.send_group = instance->runtime.GetMixerGroup(-1);
+  snapshot.group_live_send_attenuation = instance->runtime.GetLiveSendAttenuation(-1);
   snapshot.local_monitor_master_value = instance->runtime.GetLocalMonitorMaster();
   snapshot.transmit_mode_value =
       instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
@@ -798,6 +799,8 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
     snapshot.local_input_route_name[static_cast<std::size_t>(pair_index)] = route.name;
     snapshot.local_input_pair_send_level[static_cast<std::size_t>(pair_index)] =
         route.send_level;
+    snapshot.local_live_send_attenuation[static_cast<std::size_t>(pair_index)] =
+        route.live_send_attenuation;
     snapshot.local_input_send_pan[static_cast<std::size_t>(pair_index)] = route.send_pan;
     snapshot.local_input_send_muted[static_cast<std::size_t>(pair_index)] = route.send_muted;
     snapshot.local_input_send_solo[static_cast<std::size_t>(pair_index)] = route.send_solo;
@@ -1100,6 +1103,15 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
       instance_->runtime.SetLocalInputRouteSendLevel(index, value);
     }
   }
+  void SetLiveSendAttenuation(int index, int value) override {
+    if (!instance_) return;
+    instance_->runtime.SetLiveSendAttenuation(index, value);
+    const auto* host = instance_->host;
+    if (!host || !host->get_extension) return;
+    const auto* state = static_cast<const clap_host_state_t*>(host->get_extension(host, CLAP_EXT_STATE));
+    if (state && state->mark_dirty) state->mark_dirty(host);
+  }
+
   void SetLocalInputRouteSendPan(const int index, const double value) override {
     if (instance_ != nullptr) instance_->runtime.SetLocalInputRouteSendPan(index, value);
   }
@@ -2263,6 +2275,7 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
   state.local_monitor_pan = send_group.monitor_pan;
   state.send_group_enabled = send_group.receive;
   state.send_group_audition = send_group.audition;
+  state.group_live_send_attenuation = instance->runtime.GetLiveSendAttenuation(-1);
   state.transmit_mode = instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
                             ? instance->pending_transmit_mode.load(std::memory_order_acquire)
                             : instance->runtime.GetTransmitMode();
@@ -2297,6 +2310,7 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
         route.send_pan,
         route.send_muted,
         route.send_solo,
+        route.live_send_attenuation,
     };
   }
   mrninjam::core::DebugLogf("clap",
@@ -2443,8 +2457,11 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
         route.send_pan,
         route.send_muted,
         route.send_solo,
+        false,
+        route.live_send_attenuation,
     };
   }
+  instance->runtime.SetLiveSendAttenuation(-1, state.group_live_send_attenuation);
   instance->runtime.ReplaceLocalInputRoutes(restored_routes);
   instance->runtime.SetRecordingRequested(false);
   instance->pending_connect_requested.store(false, std::memory_order_relaxed);

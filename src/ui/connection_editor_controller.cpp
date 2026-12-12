@@ -271,6 +271,7 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
           .activity_right = activity_right,
           .monitor_activity_left = monitor_activity_left,
           .monitor_activity_right = monitor_activity_right,
+          .live_send_attenuation = channel.live_send_attenuation,
           .channel_count = channel_count,
       });
     }
@@ -435,6 +436,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.metronome_level_value = snapshot.metronome_level_value;
   state.metronome_enabled = snapshot.metronome_enabled;
   state.send_group = snapshot.send_group;
+  state.group_live_send_attenuation = snapshot.group_live_send_attenuation;
   state.monitor_buses = snapshot.monitor_buses;
   state.click_peaks = snapshot.click_peaks;
   state.local_monitor_peaks = snapshot.local_monitor_peaks;
@@ -522,6 +524,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
     pair_state.send_level = mrninjam::core::NinjamBridge::ClampLocalInputSendLevel(
         snapshot.local_input_pair_send_level[static_cast<std::size_t>(pair_index)]);
     pair_state.send_level_text = FormatGainAsDbText(pair_state.send_level);
+    pair_state.live_send_attenuation = snapshot.local_live_send_attenuation[route_slot];
     pair_state.send_pan = snapshot.local_input_send_pan[route_slot];
     pair_state.send_muted = snapshot.local_input_send_muted[route_slot];
     pair_state.send_solo = snapshot.local_input_send_solo[route_slot];
@@ -1077,6 +1080,10 @@ void ConnectionEditorController::LocalInputPairMonitorLevelChanged(const int pai
                 FormatGainAsDbText(clamped).c_str());
   notice_text_ = buffer;
   host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::LiveSendAttenuationChanged(int route_index, int value) {
+  if (host_) host_->SetLiveSendAttenuation(route_index, value);
 }
 
 void ConnectionEditorController::LocalInputSendPanChanged(const int route_index,
