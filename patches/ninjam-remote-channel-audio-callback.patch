@@ -7,22 +7,38 @@ index a9702260..fa0a9263 100644
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam:
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
  
  /*
-@@ -614,6 +618,10 @@ NJClient::NJClient()
+@@ -614,6 +618,12 @@ NJClient::NJClient()
    ChatMessage_User=0;
    ChannelMixer=0;
    ChannelMixer_User=0;
 +  RemoteChannelAudioCallback=0;
 +  RemoteChannelAudio_User=0;
++  RemoteReceiveCallback=0;
++  RemoteReceive_User=0;
 +  ServerTimingCallback=0;
 +  ServerTiming_User=0;
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
+@@ -692,6 +702,13 @@
+ 
+ }
+ 
++void NJClient::FlushLogFile()
++{
++  m_log_cs.Enter();
++  if (m_logFile) fflush(m_logFile);
++  m_log_cs.Leave();
++}
++
+ void NJClient::SetLogFile(char *name)
+ {
+   m_log_cs.Enter();
 @@ -742,6 +750,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
    m_bpi=bpi;
    m_beatinfo_updated=1;
@@ -32,7 +48,17 @@ index a9702260..fa0a9263 100644
  }
  
  
-@@ -1910,7 +1920,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
+@@ -1220,6 +1232,9 @@
+               RemoteUser *theuser;
+               for (x = 0; x < m_remoteusers.GetSize() && strcmp((theuser=m_remoteusers.Get(x))->name.Get(),dib.username); x ++);
+               if (x < m_remoteusers.GetSize() && dib.chidx >= 0 && dib.chidx < MAX_USER_CHANNELS)
+               {              
++                if (RemoteReceiveCallback &&
++                    !RemoteReceiveCallback(RemoteReceive_User,x,dib.username))
++                  break;
+                 //printf("Getting interval for %s, channel %d\n",dib.username,dib.chidx);
+                 if (!memcmp(dib.guid,zero_guid,sizeof(zero_guid)))
+@@ -1910,7 +1925,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
            if (m_issoloactive) muteflag = !(user->solomask & (1<<ch));
            else muteflag=(user->mutedmask & (1<<ch)) || user->muted;
  
@@ -125,25 +151,34 @@ index a9702260..fa0a9263 100644
    }
  }
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
-index 8df9dd1a..6803c85d 100644
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
-@@ -16,5 +16,11 @@
+@@ -16,6 +16,12 @@
      along with NINJAM; if not, write to the Free Software
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam:
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
 +
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
  
  /*
-@@ -200,6 +206,19 @@ public:
+ 
+@@ -169,6 +175,7 @@
+ 
+   int IsASoloActive() { return m_issoloactive; }
+ 
++  void FlushLogFile();
+   void SetLogFile(char *name=NULL);
+ 
+   void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
+@@ -199,6 +206,22 @@
+   // return 0 if you want the default behavior
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
- 
++
 +  // Optional project integration hook. When installed, decoded remote audio is
 +  // delivered before the legacy remote volume/pan/output stage so a host can
 +  // build independent record and monitor lanes without decoding twice.
@@ -152,15 +187,17 @@ index 8df9dd1a..6803c85d 100644
 +                                     int channel_count, int sample_offset, int len);
 +  void *RemoteChannelAudio_User;
 +
++  bool (*RemoteReceiveCallback)(void *userData, int useridx, const char *name);
++  void *RemoteReceive_User;
++
 +  // Called only after a SERVER_CONFIG_CHANGE_NOTIFY has been parsed. This is
 +  // intentionally distinct from authentication/connection status.
 +  void (*ServerTimingCallback)(void *userData, int bpm, int bpi);
 +  void *ServerTiming_User;
-+
+ 
    WDL_Mutex m_remotechannel_rd_mutex;
  
-   bool is_likely_lobby() const {
-@@ -260,7 +279,7 @@ protected:
+@@ -260,7 +283,7 @@
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -169,7 +206,7 @@ index 8df9dd1a..6803c85d 100644
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +289,7 @@ protected:
+@@ -270,6 +293,7 @@
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;
@@ -186,7 +223,7 @@ index 1db93026..d5821926 100644
        
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam on 2026-11-09:
++/* Modified by mrosenki for MrNinjam on 2026-11-09:
 +   serialize the process-global RNG state for concurrent plug-in instances. */
  
  /*

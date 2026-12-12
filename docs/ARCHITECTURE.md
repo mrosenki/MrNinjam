@@ -19,7 +19,7 @@ The permanent host identity established in `0.2.1` is:
 | Bundle filenames | `MrNinjam.clap`, `MrNinjam.vst3` |
 | CLAP ID | `io.github.mrosenki.mrninjam` |
 | VST3 CID | `CF3108E94031432BAEC75E1A03E0978F` |
-| Vendor | `Micah Rosenkind` |
+| Vendor | `MrOsenki` |
 
 Identity is centralized in `plugin_config.h` and locked by a descriptor-level
 test. The visible `MrNinjam` name and bundle filenames are separate from the

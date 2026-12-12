@@ -185,6 +185,55 @@ Acceptance criteria:
 - audio, networking, routing, IDs, parameters, and the current saved-state
   schema are unchanged.
 
+### Native rack parity with prototype v61
+
+The native rack, per-channel settings, tutorial navigation, compact chrome,
+Monitor Masters split, Server Browser split, licence dialog, and Add Send
+workflow are implemented. The following checks remain before parity sign-off.
+
+Use v61 as the visual baseline and retain the later native design decisions:
+
+- The Tutorials body stays at a fixed reading scale. It has a Getting
+  Started shortcut, grouped concept pages, and native display-aware wrapping.
+- The compact header slides in, and compact notices use a small muted
+  overlay above the scrollbar. The licence dialog also stays at host scale.
+- Opening a panel at the rack edge scrolls with the animation and preserves
+  previously visible trailing content when it would otherwise move offscreen.
+- Monitor Masters keeps the faders and audition list in independent views,
+  with its divider constrained to the usable fader heights.
+- Add Send chooses a free stereo pair, then a free mono input, and visibly
+  reports input or send exhaustion.
+- Server Browser remembers its divider and highlights the selected address.
+  Record presents real capture, recovery and export state, including the
+  saved-take action and the current export destination.
+- Active icons share their button border colour. Native controls retain
+  host routing, capabilities and disabled states.
+
+- [ ] Compare remaining visual details against v61 in REAPER and Bitwig,
+  including typography, control states, spacing, dropdowns and menus.
+  Check minimum and typical window sizes and several zoom levels.
+- [ ] Verify rack interactions in both hosts. Cover reorder preview and
+  edge auto-scroll, resize and saved layout, disclosure reversals, pinned
+  tutorials, and independent interaction in multiple plugin instances.
+- [ ] Verify channel settings overlays, monitor slider/rotary/fader
+  transitions, and Monitor Masters divider limits at short and tall sizes.
+- [ ] Run connected checks for ALL SENDS broadcast and audition, per-channel
+  state, routing, public server selection and licence, and Chat / Vote.
+- [x] Complete the unified recording recovery workflow. REAPER testing approved
+  single-recording recovery, checkbox selection, and the wider dialog at fixed
+  scale in 0.3.69.
+- [x] Verify Bitwig mix, stems, RAW capture and shutdown finalization.
+  Manual RAW export and the result layout passed in Bitwig and REAPER
+  on 0.3.70.
+- [x] Verify Bitwig focus, scrolling, and pinned tutorial links in use.
+  Use live links and highlights for control guidance.
+- [ ] Verify the export and recovery folder actions on Linux.
+- [x] Retire the superseded editor and build the native rack by default.
+- [x] Build, test, and package the 0.3.71 preview in CI on Windows, Linux, and
+  macOS.
+- [ ] Run the Windows and Linux DAW smoke tests, including the Windows Server
+  Browser lookup.
+
 ### `0.4.x` onward — Session-driven reliability and interoperability
 
 Use [#5](https://github.com/mrosenki/MrNinjam/issues/5) to run representative
@@ -229,3 +278,9 @@ testing unless it exposes a direct safety or compatibility problem.
   the full proposed commit for public-repository suitability.
 - Do not merge without independent approval and do not wait for CI; report a
   pending run URL when checks have not completed.
+
+
+### Optional host-specific follow-up
+
+- [ ] If REAPER continues to route Paste to its FX window while the server
+  host field has focus, consider a Paste from Clipboard button for that field.

@@ -5,9 +5,9 @@
 namespace mrninjam::format::clap {
 
 inline constexpr char kPluginId[] = "io.github.mrosenki.mrninjam";
-inline constexpr char kPluginVersion[] = "0.2.18";
+inline constexpr char kPluginVersion[] = "0.3.71";
 inline constexpr char kPluginName[] = "MrNinjam";
-inline constexpr char kPluginVendor[] = "Micah Rosenkind";
+inline constexpr char kPluginVendor[] = "MrOsenki";
 inline constexpr char kPluginUrl[] = "https://github.com/mrosenki/MrNinjam";
 inline constexpr char kVst3ClassId[] = "CF3108E94031432BAEC75E1A03E0978F";
 inline constexpr std::uint32_t kVst3ClassIdPart1 = 0xCF3108E9U;

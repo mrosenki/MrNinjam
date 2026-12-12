@@ -6,6 +6,71 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.3.71 - Native rack preview
+
+- Use MrOsenki as the host-visible vendor for CLAP and VST3.
+- Enable public room lookup in the Windows build through system WinHTTP.
+
+## 0.3.70 - Native rack preview
+
+- Wrap RAW exporter paths and messages, and keep spacing consistent as
+  export results appear. Open the output folder directly from the result.
+
+## 0.3.69 - Native rack preview
+
+- Keep the recording recovery dialog at normal size at every rack zoom.
+- Give recovery filenames a full-width line and wrap long names.
+
+## 0.3.68 - Native rack preview
+
+- Keep recovery in one dialog, with individual WAV recovery and checkbox
+  selection for batch recovery.
+- Show recovered files and clip gaps alongside remaining recordings, and
+  keep the last successful recovery available when reopening the dialog.
+
+## 0.3.67 - Native rack preview
+
+- Fix the missing Scan folder action in the recovery dialog.
+- Show the default recording location and identify the folder recovery scanned.
+
+## 0.3.66 - Native rack preview
+
+- Enable Beat in Chat / Vote for new instances.
+- Let recovery scan another folder on macOS and Windows without changing the
+  instance’s recording destination.
+
+## 0.3.65 - Native rack preview
+
+- Save rack layout and connection identity per plug-in instance. New instances
+  start with a clean layout and an anonymous username. Passwords stay out of
+  project files.
+- Refine the rack header, panel spacing and rollover feedback. Channel strip
+  headers show the track name and selected DAW input or monitor output. Flush
+  Settings tabs open individual drawers, and the panel gear opens all drawers.
+- Anchor meter colours to the dBFS scale, separate the falling peak marker from
+  the resettable maximum, and distinguish input overload from post-send
+  overload. Document that All Sends shows the hottest outgoing level on each
+  side across the sends.
+- Refine tutorial pinning and link highlights. Links such as Show Send Settings
+  highlight the entire drawer. Update the recording and recovery guidance.
+- Finish remote WAV stems on normal DAW shutdown. After a crash, recover a
+  single take or all takes in one action. Recovery repairs unfinished WAVs and
+  rebuilds missing remote stems in their original format and folder while
+  preserving existing WAVs and RAW clips.
+- Use the same RAW renderer for recovery and manual export. Stems can include
+  both mono and stereo clips. Recovery reports gaps under each affected file
+  with their times and reasons, and manual export writes **Stem gaps.txt**.
+- Show the current recovery scan first. Use **View last recovery** to revisit
+  the recovered files and open their folders.
+
+## 0.2.19 - DAW test build
+
+- Add SEND group gain, balance, and peak displays, plus local monitor balance.
+- Add per-participant RECORD gain, balance, mute, solo, and peak displays,
+  plus monitor balance.
+- Add participant-wide Receive and Audition Record controls that preserve
+  individual track settings.
+
 ## 0.2.18 - DAW test build
 
 - Add participant Solo to Receive monitoring, independent of recording.

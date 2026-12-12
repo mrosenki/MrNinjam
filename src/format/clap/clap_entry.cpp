@@ -152,6 +152,7 @@ struct MrNinjamInstance {
   mrninjam::format::clap::AudioProcessingHeartbeat audio_processing_heartbeat;
   std::atomic_bool keep_main_thread_pumping{false};
   std::atomic_bool main_thread_callback_pending{false};
+  std::string rack_layout;
   std::mutex pending_connection_settings_mutex;
   mrninjam::core::ConnectionSettings pending_connection_settings;
   std::atomic_bool pending_connection_settings_dirty{false};
@@ -718,7 +719,12 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
       instance->pending_monitor_mix_dirty.load(std::memory_order_acquire)
           ? instance->pending_monitor_mix.load(std::memory_order_acquire)
           : instance->runtime.GetMonitorMix();
-  snapshot.session_return_peak_value = instance->runtime.GetSessionReturnPeakLevel();
+  snapshot.remote_monitor_peaks = instance->runtime.ConsumeRemoteMonitorPeaks();
+  snapshot.session_return_peak_value =
+      std::max(snapshot.remote_monitor_peaks[0], snapshot.remote_monitor_peaks[1]);
+  snapshot.click_peaks = instance->runtime.ConsumeMetronomePeaks();
+  snapshot.local_monitor_peaks = instance->runtime.ConsumeLocalMonitorPeaks();
+  snapshot.monitor_buses = instance->runtime.GetMonitorBusSettings();
   snapshot.project_sample_rate = instance->runtime.GetSampleRate();
   snapshot.session_interval_progress = instance->runtime.GetSessionIntervalProgress();
   snapshot.session_interval_progress_valid = instance->runtime.HasSessionIntervalPosition();
@@ -732,6 +738,7 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
       instance->pending_metronome_enabled_dirty.load(std::memory_order_acquire)
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
+  snapshot.send_group = instance->runtime.GetMixerGroup(-1);
   snapshot.local_monitor_master_value = instance->runtime.GetLocalMonitorMaster();
   snapshot.transmit_mode_value =
       instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
@@ -772,8 +779,8 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
     snapshot.local_input_pair_monitor_peak_right[index] =
         static_cast<double>(
             instance->runtime.GetLocalInputRouteMonitorPeakLevel(route_index, 1));
-    snapshot.local_input_send_clip_latched[index] =
-        instance->runtime.IsLocalInputRouteClipLatched(route_index);
+    snapshot.local_input_overloads[index] =
+        instance->runtime.GetLocalInputRouteOverload(route_index);
   }
   for (int pair_index = 0;
        pair_index < mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount;
@@ -806,6 +813,9 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
     snapshot.local_input_bitrate[static_cast<std::size_t>(pair_index)] = route.bitrate;
   }
   snapshot.multitrack_status_text = instance->runtime.GetMultitrackCaptureStatusText();
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
+  snapshot.saved_recording_path = instance->runtime.GetSavedRecordingPath();
+#endif
   snapshot.recording_status_text =
       BuildEditorRecordingStatusText(snapshot.session_capture_enabled,
                                      snapshot.wav_stem_export_enabled,
@@ -1155,6 +1165,16 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
     if (instance_ != nullptr) instance_->runtime.SetLocalMonitorMaster(value);
   }
 
+  void SetMonitorBusSettings(const mrninjam::core::MonitorBusSettings& settings) override {
+    if (instance_ == nullptr) return;
+    instance_->runtime.SetMonitorBusSettings(settings);
+    const auto* host = instance_->host;
+    if (host != nullptr && host->get_extension != nullptr) {
+      const auto* state = static_cast<const clap_host_state_t*>(host->get_extension(host, CLAP_EXT_STATE));
+      if (state != nullptr && state->mark_dirty != nullptr) state->mark_dirty(host);
+    }
+  }
+
   void QueueConnectRequested(const bool value) override {
     ::QueueConnectRequestedOnMainThread(instance_, value);
   }
@@ -1196,6 +1216,10 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
     return instance_ != nullptr &&
            instance_->runtime.SetRemoteUserChannelSubscribed(user_index, channel_index, value);
   }
+  void SetMixerGroup(int index, const mrninjam::core::MixerGroupSettings& settings) override {
+    if (instance_ != nullptr) instance_->runtime.SetMixerGroup(index, settings);
+  }
+
   bool SetRemoteUserSolo(int user_index, bool value) override {
     return instance_ != nullptr && instance_->runtime.SetRemoteUserSolo(user_index, value);
   }
@@ -1498,7 +1522,7 @@ bool CLAP_ABI PluginInit(const clap_plugin_t* plugin) {
     instance->host_timer_support = static_cast<const clap_host_timer_support_t*>(
         instance->host->get_extension(instance->host, CLAP_EXT_TIMER_SUPPORT));
   }
-  const bool ok = instance->runtime.Initialize(48000.0);
+  const bool ok = instance->runtime.Initialize(48000.0, false);
   SyncEditorDraftSettingsFromRuntime(instance);
   mrninjam::core::DebugLogf("clap",
                                 "HostInfo name=%s vendor=%s version=%s",
@@ -2209,6 +2233,7 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
   state.connection_host = connection_settings.host;
   state.connection_user = connection_settings.user;
   state.recordings_path = connection_settings.recordings_path;
+  state.rack_layout = instance->rack_layout;
   state.gain = instance->params.GetGain();
   // A live connection request is transient runtime state. Passwords are
   // intentionally excluded from host state, so restoring this flag would
@@ -2231,6 +2256,13 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
           ? instance->pending_metronome_enabled.load(std::memory_order_acquire)
           : instance->runtime.IsMetronomeEnabled();
   state.local_monitor_master = instance->runtime.GetLocalMonitorMaster();
+  state.monitor_buses = instance->runtime.GetMonitorBusSettings();
+  const auto send_group = instance->runtime.GetMixerGroup(-1);
+  state.send_group_gain = send_group.gain;
+  state.send_group_pan = send_group.pan;
+  state.local_monitor_pan = send_group.monitor_pan;
+  state.send_group_enabled = send_group.receive;
+  state.send_group_audition = send_group.audition;
   state.transmit_mode = instance->pending_transmit_mode_dirty.load(std::memory_order_acquire)
                             ? instance->pending_transmit_mode.load(std::memory_order_acquire)
                             : instance->runtime.GetTransmitMode();
@@ -2336,6 +2368,7 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
     return false;
   }
 
+  instance->rack_layout = state.rack_layout;
   instance->params.SetGain(mrninjam::core::ParameterModel::ClampGain(state.gain));
   if (state.has_instance_connection_settings) {
     auto restored_settings = instance->runtime.GetConnectionSettings();
@@ -2364,6 +2397,12 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
   instance->runtime.SetMetronomeLevel(state.metronome_level);
   instance->runtime.SetMetronomeEnabled(state.metronome_enabled);
   instance->runtime.SetLocalMonitorMaster(state.local_monitor_master);
+  instance->runtime.SetMonitorBusSettings(state.monitor_buses);
+  instance->runtime.SetMixerGroup(-1, {.gain = state.send_group_gain,
+                                      .pan = state.send_group_pan,
+                                      .monitor_pan = state.local_monitor_pan,
+                                      .receive = state.send_group_enabled,
+                                      .audition = state.send_group_audition});
   instance->runtime.SetTransmitMode(
       mrninjam::core::NinjamBridge::ClampTransmitMode(state.transmit_mode));
   instance->runtime.SetTransmitBitrate(
@@ -2458,6 +2497,8 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
                                 state.transmit_bitrate,
                                 state.session_capture_enabled ? 1 : 0,
                                 state.multitrack_capture_enabled ? 1 : 0);
+  if (instance->editor_shell)
+    instance->editor_shell->RestoreRackLayout(instance->rack_layout);
   if (instance->editor_controller != nullptr) {
     SyncEditorDraftSettingsFromRuntime(instance, true);
   }
@@ -2592,6 +2633,15 @@ bool CLAP_ABI GuiCreate(const clap_plugin_t* plugin, const char* api, const bool
   mrninjam::ui::EditorShellConfig config;
   config.title = mrninjam::format::clap::kPluginName;
   config.show_reaper_keyboard_hint = instance->is_reaper_host;
+  config.rack_layout = instance->rack_layout;
+  config.on_rack_layout_changed = [instance](std::string layout) {
+    if (instance->rack_layout == layout) return;
+    instance->rack_layout = std::move(layout);
+    const auto* host = instance->host;
+    if (!host || !host->get_extension) return;
+    const auto* state = static_cast<const clap_host_state_t*>(host->get_extension(host, CLAP_EXT_STATE));
+    if (state && state->mark_dirty) state->mark_dirty(host);
+  };
   config.width = 1024;
   config.height = 680;
   instance->editor_shell = mrninjam::ui::CreateEditorShell(config, api, is_floating);

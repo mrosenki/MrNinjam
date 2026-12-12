@@ -526,6 +526,7 @@ int main() {
   secondary_routes[0] = routes[0];
   secondary_bridge.ReplaceLocalInputRoutes(secondary_routes);
   bridge.SetMultitrackCaptureEnabled(true);
+  bridge.SetWavStemExportEnabled(true);
   bridge.SetRecordingRequested(true);
   bridge.SetConnectRequested(true);
   secondary_bridge.SetConnectRequested(true);
@@ -864,8 +865,82 @@ int main() {
 
   const std::filesystem::path completed_multitrack =
       bridge.GetMultitrackCaptureDirectory();
-  bridge.SetRecordingRequested(false);
-  bridge.MainThreadTick();
+  bridge.StopProcessing();
+  bridge.Deactivate();
+  std::filesystem::path remote_stem;
+  std::filesystem::path local_stem;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root)) {
+    if (entry.path().extension() != ".wav") continue;
+    const auto name = entry.path().filename().string();
+    if (name.find("_remote-") != std::string::npos) remote_stem = entry.path();
+    if (name.find("-local-") != std::string::npos) local_stem = entry.path();
+  }
+  if (remote_stem.empty() || local_stem.empty() ||
+      !mrninjam::core::ScanInterruptedTakes(recordings_root.string()).empty()) {
+    std::cerr << "capture teardown did not complete the take\n";
+    return 5;
+  }
+  const auto local_partial = std::filesystem::path(local_stem.string() + ".partial");
+  std::filesystem::rename(local_stem, local_partial);
+  std::filesystem::remove(remote_stem);
+  auto recovery = mrninjam::core::ScanInterruptedTakes(recordings_root.string());
+  if (recovery.size() != 1 || recovery.front().partials.size() != 1 ||
+      std::find(recovery.front().remote_stems.begin(), recovery.front().remote_stems.end(),
+                remote_stem.filename().string()) == recovery.front().remote_stems.end() ||
+      recovery.front().options.output_directory != local_stem.parent_path().string() ||
+      recovery.front().options.recovery_sample_rate != 48000) {
+    std::cerr << "recovery did not match the missing remote stem and local partial\n";
+    return 5;
+  }
+  if (!mrninjam::core::FinalizeIncompleteSessionCapture(local_partial.string(), nullptr, nullptr)) {
+    std::cerr << "could not repair local stem during recovery\n";
+    return 5;
+  }
+  recovery = mrninjam::core::ScanInterruptedTakes(recordings_root.string());
+  mrninjam::core::RemixStemExporter recovery_export;
+  if (recovery.size() != 1 || !recovery.front().partials.empty()) {
+    std::cerr << "remote-only recovery did not find the take\n";
+    return 5;
+  }
+  auto selected_options = recovery.front().options;
+  selected_options.recovery_filenames = {"different-stem.wav"};
+  for (const auto& raw : recovery.front().raw_directories) {
+    if (!mrninjam::core::FindMissingRemoteStems(raw, selected_options).empty()) {
+      std::cerr << "recovery offered an unselected remote stem\n";
+      return 5;
+    }
+    if (!recovery_export.Start(raw, selected_options)) {
+      std::cerr << "could not test filtered remote export\n";
+      return 5;
+    }
+    recovery_export.Wait();
+    if (std::filesystem::exists(remote_stem)) {
+      std::cerr << "recovery exported an unselected remote stem\n";
+      return 5;
+    }
+  }
+  selected_options.recovery_filenames = {remote_stem.filename().string()};
+  std::vector<std::string> recovered_paths;
+  for (const auto& raw : recovery.front().raw_directories) {
+    if (mrninjam::core::FindMissingRemoteStems(raw, recovery.front().options).empty()) continue;
+    if (!recovery_export.Start(raw, selected_options)) {
+      std::cerr << "remote-only recovery did not start\n";
+      return 5;
+    }
+    recovery_export.Wait();
+    const auto progress = recovery_export.GetProgress();
+    recovered_paths.insert(recovered_paths.end(), progress.recovered_files.begin(),
+                           progress.recovered_files.end());
+  }
+  if (std::find(recovered_paths.begin(), recovered_paths.end(), remote_stem.string()) ==
+          recovered_paths.end() ||
+      !std::filesystem::is_regular_file(remote_stem) ||
+      !std::filesystem::is_regular_file(completed_multitrack / "clipsort.log") ||
+      !mrninjam::core::ScanInterruptedTakes(recordings_root.string()).empty() ||
+      !bridge.Activate(512U) || !bridge.StartProcessing()) {
+    std::cerr << "remote recovery did not recreate the original stem or preserve its source\n";
+    return 5;
+  }
   std::ifstream clipsort(completed_multitrack / "clipsort.log");
   const std::string clipsort_text{
       std::istreambuf_iterator<char>(clipsort), std::istreambuf_iterator<char>()};

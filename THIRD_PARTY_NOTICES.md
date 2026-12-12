@@ -34,6 +34,7 @@ Technologies GmbH.”
 | --- | --- | --- |
 | Visage, Vital Audio, LLC | Editor framework | MIT-style licence |
 | Lato Regular 1.104 | Embedded editor font | Copyright 2010-2011 tyPoland Lukasz Dziedzic; SIL Open Font License 1.1; Reserved Font Name “Lato”. |
+| Lato Bold, [Google Fonts revision 7085eb8](https://github.com/google/fonts/tree/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/lato) | Embedded editor headings | Copyright 2010-2014 tyPoland Lukasz Dziedzic. SIL Open Font License 1.1 with Reserved Font Name “Lato”. See `third_party/licenses/Lato-Bold-OFL-1.1.txt`. |
 | Droid Sans Mono 1.00 | Embedded editor font | Digitized data copyright 2007 Google Corporation; Apache-2.0. |
 | Twemoji Mozilla 0.7.0 | Linux embedded emoji font | Code/font work copyright 2016-2018 Mozilla Foundation under Apache-2.0; incorporated Twemoji visual design under CC BY 4.0. Credit Twemoji and link the CC BY 4.0 terms; indicate changes if the asset is modified. |
 | Visage shaders and SVG icons | Embedded editor resources | Present in the separately fetched pinned Visage source. No separate notice was found for the three SVG icons; `menu.svg` carries an IcoMoon generation marker. Exact icon provenance remains an official-binary-release requirement. |

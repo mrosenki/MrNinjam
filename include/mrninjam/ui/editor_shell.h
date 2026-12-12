@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -17,9 +18,12 @@ struct EditorShellConfig {
   uint32_t width = 560;
   uint32_t height = 270;
   bool show_reaper_keyboard_hint = false;
+  std::string rack_layout;
+  std::function<void(std::string)> on_rack_layout_changed;
 };
 
 struct RemoteMixerRowViewState {
+  mrninjam::core::MixerGroupSettings participant_group;
   bool participant_solo = false;
   std::string title;
   std::string detail;
@@ -77,7 +81,7 @@ struct LocalInputPairViewState {
   double send_pan = 0.0;
   bool send_muted = false;
   bool send_solo = false;
-  bool send_clip_latched = false;
+  mrninjam::core::LocalInputOverload overload;
   double monitor_level = 1.0;
   std::string monitor_level_text = "0.0 dB";
   double monitor_pan = 0.0;
@@ -114,6 +118,11 @@ struct EditorActionCapabilities {
 };
 
 struct ConnectionEditorViewState {
+  mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   mrninjam::core::ConnectionSettings settings;
   std::string config_path;
   std::string connection_state_text;
@@ -133,6 +142,7 @@ struct ConnectionEditorViewState {
   std::string selected_remote_channel_text;
   std::string selected_remote_channel_level_text;
   std::string recording_status_text;
+  std::string saved_recording_path;
   std::string multitrack_status_text;
   std::string detail_text;
   std::string notice_text;
@@ -184,8 +194,14 @@ struct ConnectionEditorViewState {
   bool replace_form_fields = false;
   bool session_interval_progress_valid = false;
   bool session_proposal_synced = false;
+  std::string default_recordings_directory;
+  std::string recovery_scan_directory;
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures;
+  std::vector<std::string> recovered_files;
+  std::vector<mrninjam::core::StemGap> recovery_gaps;
+  std::string recovery_status;
+  bool recovery_running = false;
   mrninjam::core::RemixSessionPreflight raw_session_preflight;
   mrninjam::core::RemixStemExportProgress raw_export_progress;
 };
@@ -238,11 +254,12 @@ class ConnectionEditorDelegate {
                                            int source_channel_count) = 0;
   virtual void LocalInputRouteRemoveRequested(int pair_index) = 0;
   virtual void LocalMonitorMasterChanged(double value) = 0;
+  virtual void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings&) {}
   virtual bool ChatMessageSendRequested(const std::string& text) = 0;
   virtual void RecordingsPathChanged(const std::string& value) = 0;
-  virtual void RecordingRecoveryRefreshRequested() = 0;
+  virtual void RecordingRecoveryRefreshRequested(const std::string& folder) = 0;
   virtual void RecordingRecoveryFinalizeRequested(
-      const std::string& partial_file_path) = 0;
+      const std::vector<std::string>& recording_paths) = 0;
   virtual void RawSessionFolderSelected(const std::string& session_directory) = 0;
   virtual void RawSessionExportRequested(
       const mrninjam::core::RemixStemExportOptions& options) = 0;
@@ -260,6 +277,7 @@ class ConnectionEditorDelegate {
   virtual void RemoteChannelOutputPairChanged(int output_pair_index) = 0;
   virtual void RemoteMixerRowPressed(int row_index) = 0;
   virtual void RemoteParticipantMuteChanged(int user_index, bool value) = 0;
+  virtual void MixerGroupChanged(int, const mrninjam::core::MixerGroupSettings&) {}
   virtual void RemoteParticipantSoloChanged(int, bool) {}
   virtual void RemoteParticipantLevelChanged(int user_index, double value) = 0;
   virtual void RemoteMixerRowSubscriptionChanged(int index, bool value) = 0;
@@ -272,6 +290,7 @@ class EditorShell {
   virtual ~EditorShell() = default;
 
   virtual void SetDelegate(ConnectionEditorDelegate* delegate) = 0;
+  virtual void RestoreRackLayout(const std::string&) {}
   virtual void UpdateViewState(const ConnectionEditorViewState& state) = 0;
   virtual uint32_t GetWidth() const = 0;
   virtual uint32_t GetHeight() const = 0;

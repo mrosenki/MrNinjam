@@ -6,12 +6,11 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The current DAW test build is version `0.2.18`. It is a development-stage
-source-code preview, not a production-ready release. The GPL-licensed source is
-available for inspection, building, testing, and contribution, but the project
-does not provide official CLAP or VST3 binaries. Binary packaging,
-representative host testing, release notices, reproducible codec resolution,
-signing, and final release certification remain open.
+The native rack is the editor in all builds. MrNinjam is in development.
+GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
+and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
+for installation and feedback. Official binary distribution is tracked in the
+binary release roadmap.
 
 Current product milestones and issue order are maintained in the
 [active development roadmap](docs/DEVELOPMENT_ROADMAP.md). Packaging and
@@ -27,7 +26,7 @@ distribution gates are maintained separately in the
   routing, metering, and clip indication.
 - A full monitor mix plus isolated session-return outputs for DAW routing.
 - Session-mix and native NINJAM multitrack capture, interrupted-recording
-  recovery, RAW session import, and WAV stem export.
+  [recovery](docs/RECORDING_RELIABILITY.md#recover-an-interrupted-take), RAW session import, and WAV stem export.
 - A Visage editor shared by the CLAP implementation and VST3 wrapper.
 - Versioned per-instance DAW project state, including connection identity and
   recording location; passwords remain outside project state.
@@ -91,7 +90,7 @@ Current automated, validator, and hands-on evidence is summarized in
 
 ## Licence
 
-Copyright © 2026 Micah Rosenkind. Except where otherwise indicated, original
+Copyright © 2026 mrosenki. Except where otherwise indicated, original
 MrNinjam material is licensed under the GNU General Public License,
 version 3 or (at your option) any later version. See [LICENSE](LICENSE) and
 [Licensing](docs/LICENSING.md). Third-party code and assets retain their own

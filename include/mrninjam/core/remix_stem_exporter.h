@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdio>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -33,12 +34,38 @@ struct RemixStemExportOptions {
   bool use_output_directory_directly = false;
   int track_number_offset = 0;
   int bits_per_sample = 32;
+  bool recover_missing_only = false;
+  std::vector<std::string> recovery_filenames;
+  int recovery_sample_rate = 0;
+  std::string rebuild_existing_filename;
 };
+
+struct StemGap {
+  std::string output_path;
+  double position_ms = 0.0;
+  std::string reason;
+
+  bool operator==(const StemGap&) const = default;
+};
+
+inline std::string DescribeStemGap(const StemGap& gap) {
+  const auto milliseconds = static_cast<long long>(gap.position_ms > 0 ? gap.position_ms : 0);
+  const auto seconds = milliseconds / 1000;
+  char time[40];
+  if (milliseconds % 1000 != 0)
+    std::snprintf(time, sizeof(time), "%lld:%02lld.%03lld", seconds / 60, seconds % 60,
+                  milliseconds % 1000);
+  else
+    std::snprintf(time, sizeof(time), "%lld:%02lld", seconds / 60, seconds % 60);
+  return gap.reason + " at " + time;
+}
 
 struct RemixStemExportProgress {
   std::string current_track_name;
   std::string output_directory;
   std::string status_text;
+  std::vector<std::string> recovered_files;
+  std::vector<StemGap> gaps;
   int tracks_completed = 0;
   int tracks_total = 0;
   int clips_completed = 0;
@@ -51,6 +78,9 @@ struct RemixStemExportProgress {
 };
 
 RemixSessionPreflight InspectRemixSession(const std::string& session_directory);
+
+std::vector<std::string> FindMissingRemoteStems(
+    const std::string& session_directory, const RemixStemExportOptions& options);
 
 class RemixStemExporter {
  public:

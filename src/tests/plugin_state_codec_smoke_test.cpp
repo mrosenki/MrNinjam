@@ -26,6 +26,12 @@ int main() {
   source.monitor_mix = 0.75;
   source.metronome_level = 0.25;
   source.metronome_enabled = false;
+  source.send_group_enabled = false;
+  source.send_group_audition = true;
+  source.monitor_buses.pan = {0.25, -0.5, 1.0};
+  source.monitor_buses.mute_mask = 1;
+  source.monitor_buses.solo_mask = 4;
+  source.monitor_buses.click_output_route = 2;
   source.transmit_mode = 0;
   source.transmit_bitrate = 192;
   source.active_daw_input_channel_count = 16;
@@ -72,6 +78,9 @@ int main() {
       !NearlyEqual(parsed.monitor_mix, source.monitor_mix) ||
       !NearlyEqual(parsed.metronome_level, source.metronome_level) ||
       parsed.metronome_enabled != source.metronome_enabled ||
+      parsed.send_group_enabled != source.send_group_enabled ||
+      parsed.send_group_audition != source.send_group_audition ||
+      parsed.monitor_buses != source.monitor_buses ||
       parsed.transmit_mode != source.transmit_mode ||
       parsed.transmit_bitrate != source.transmit_bitrate ||
       parsed.active_daw_input_channel_count != source.active_daw_input_channel_count ||

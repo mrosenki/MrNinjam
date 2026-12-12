@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/core/remix_stem_exporter.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +41,21 @@ struct IncompleteSessionCaptureInfo {
   bool metadata_valid = false;
   bool recoverable = false;
 };
+
+struct InterruptedTake {
+  std::string key;
+  std::vector<std::string> raw_directories;
+  std::string reveal_path;
+  std::vector<IncompleteSessionCaptureInfo> partials;
+  std::vector<std::string> remote_stems;
+  RemixStemExportOptions options;
+};
+
+void SaveStemRecoveryInfo(const std::string& raw_directory,
+                          const std::string& stem_directory,
+                          const std::string& mix_partial,
+                          int sample_rate, int bits, int local_count);
+std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory);
 
 // Performs read-only discovery and validation. No file is repaired, renamed,
 // or deleted until FinalizeIncompleteSessionCapture is explicitly called.

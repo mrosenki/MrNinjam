@@ -1,5 +1,8 @@
 #pragma once
 
+#include "mrninjam/core/remix_stem_exporter.h"
+
+#include "mrninjam/core/ninjam_bridge.h"
 #include "mrninjam/core/server_license_consent.h"
 
 #include <visage/app.h>
@@ -29,7 +32,7 @@ struct LocalInputState {
   float send_pan = 0.0f;
   bool send_muted = false;
   bool send_solo = false;
-  bool send_clip_latched = false;
+  mrninjam::core::LocalInputOverload overload;
   float monitor_level = 0.86f;
   float monitor_pan = 0.0f;
   bool monitor_muted = false;
@@ -40,6 +43,7 @@ struct LocalInputState {
   int bitrate = 128;
   std::vector<std::string> source_choices;
   std::vector<SourceChoice> source_menu_choices;
+  int source_channel_index = 0;
   int selected_source_index = 0;
   bool available = true;
   bool server_limited = false;
@@ -55,6 +59,7 @@ struct LocalInputState {
 };
 
 struct RemoteChannelState {
+  mrninjam::core::MixerGroupSettings participant_group;
   std::string participant;
   std::string channel;
   bool receive_enabled = true;
@@ -112,6 +117,7 @@ struct RawSessionImportUiState {
   std::string validation_message;
   std::string current_track_name;
   std::string output_directory;
+  std::string export_status;
   std::vector<std::string> local_track_names;
   std::vector<std::string> remote_track_names;
   int track_count = 0;
@@ -133,6 +139,11 @@ struct RawSessionImportUiState {
 };
 
 struct SessionUiState {
+  mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   bool uses_live_backend = false;
   std::string version_text = "prototype";
   std::string connection_state_text = "Connected";
@@ -146,6 +157,7 @@ struct SessionUiState {
   std::string actual_bpm_text = "120.0";
   std::string actual_bpi_text = "8";
   std::string recording_status_text = "Record ready";
+  std::string saved_recording_path;
   double actual_bpm = 120.0;
   int actual_bpi = 8;
   double target_bpm = 120.0;
@@ -190,7 +202,13 @@ struct SessionUiState {
   bool wav_stem_export_enabled = false;
   bool multitrack_capture_enabled = false;
   std::string recordings_path;
+  std::string default_recordings_directory;
+  std::string recovery_scan_directory;
   std::vector<IncompleteCaptureUiState> incomplete_session_captures;
+  std::vector<std::string> recovered_files;
+  std::vector<mrninjam::core::StemGap> recovery_gaps;
+  std::string recovery_status;
+  bool recovery_running = false;
   RawSessionImportUiState raw_session_import;
 
   bool operator==(const SessionUiState&) const = default;
@@ -212,6 +230,7 @@ struct RawExportUiOptions {
 };
 
 struct MixerUiCallbacks {
+  std::function<void(int, const mrninjam::core::MixerGroupSettings&)> on_group_changed;
   std::function<void(const ConnectionUiDraft&)> on_connect_requested;
   std::function<void()> on_disconnect_requested;
   std::function<void()> on_server_license_accepted;
@@ -247,6 +266,7 @@ struct MixerUiCallbacks {
   std::function<void(int)> on_active_daw_output_channel_count_changed;
   std::function<void(int)> on_local_input_remove_requested;
   std::function<void(double)> on_local_monitor_master_changed;
+  std::function<void(const mrninjam::core::MonitorBusSettings&)> on_monitor_bus_settings_changed;
   std::function<void(int, bool)> on_remote_channel_subscribed_changed;
   std::function<void(int, bool)> on_remote_participant_muted_changed;
   std::function<void(int, bool)> on_remote_participant_solo_changed;
@@ -273,7 +293,8 @@ struct MixerUiCallbacks {
   std::function<void(bool)> on_wav_stem_export_enabled_changed;
   std::function<void(bool)> on_multitrack_capture_enabled_changed;
   std::function<void()> on_recovery_refresh_requested;
-  std::function<void(const std::string&)> on_recovery_finalize_requested;
+  std::function<void()> on_recovery_folder_scan_requested;
+  std::function<void(const std::vector<std::string>&)> on_recovery_finalize_requested;
   std::function<void(const std::string&)> on_reveal_file_requested;
   std::function<std::string()> on_raw_session_browse_requested;
   std::function<void(const std::string&)> on_raw_session_selected;
@@ -287,13 +308,21 @@ MixerScenario MakeMixerScenario(std::string name, int local_input_count,
 class MixerEditor : public visage::ApplicationWindow {
 public:
   explicit MixerEditor(MixerScenario scenario,
-                                bool persist_layout_preferences = true);
+                                bool persist_layout_preferences = true,
+                                std::string rack_layout = {},
+                                std::function<void(std::string)> on_layout_changed = {});
   ~MixerEditor() override;
+  void restoreRackLayout(const std::string& layout);
 
   std::vector<std::string> validateLayout() const;
+  std::vector<std::string> validateSettingsZoomLayout();
   std::vector<std::string> validateInteractions();
   void setPanelVisibility(bool show_session, bool show_recording);
   void setRowsCollapsed(bool send, bool receive, bool chat);
+  void showChannelSettingsForPreview();
+  void showMonitorMastersForPreview();
+  void showConnectionAndChatForPreview();
+  void showTutorialForPreview();
   bool panelVisibilityMatches(bool show_session, bool show_recording) const;
   void updateSessionUiState(const SessionUiState& state);
   void setUiCallbacks(MixerUiCallbacks callbacks);

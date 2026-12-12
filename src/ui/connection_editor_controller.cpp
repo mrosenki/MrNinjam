@@ -199,6 +199,7 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
       user_detail += user.channels.size() == 1 ? " channel hidden" : " channels hidden";
     }
     rows.push_back(RemoteMixerRowViewState{
+        .participant_group = user.group,
         .participant_solo = user.monitor_solo,
         .title = (collapsed ? "[+] " : "[-] ") + user.name,
         .detail = user_detail,
@@ -237,30 +238,14 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
 
       const int choice_index =
           find_choice_index(channel.runtime_user_index, channel.runtime_channel_index);
-      const double activity_left =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(host->GetRemoteUserChannelPeakLevel(
-                    channel.runtime_user_index, channel.runtime_channel_index, 0));
-      const double activity_right =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(host->GetRemoteUserChannelPeakLevel(
-                    channel.runtime_user_index, channel.runtime_channel_index, 1));
+      const auto user = channel.runtime_user_index;
+      const auto track = channel.runtime_channel_index;
+      const double activity_left = host ? host->GetRemoteUserChannelPeakLevel(user, track, 0) : 0.0;
+      const double activity_right = host ? host->GetRemoteUserChannelPeakLevel(user, track, 1) : 0.0;
       const double monitor_activity_left =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(
-                    host->GetRemoteUserChannelMonitorPeakLevel(
-                        channel.runtime_user_index,
-                        channel.runtime_channel_index, 0));
+          host ? host->GetRemoteUserChannelMonitorPeakLevel(user, track, 0) : 0.0;
       const double monitor_activity_right =
-          host == nullptr
-              ? 0.0
-              : ClampAudioLevelBarValue(
-                    host->GetRemoteUserChannelMonitorPeakLevel(
-                        channel.runtime_user_index,
-                        channel.runtime_channel_index, 1));
+          host ? host->GetRemoteUserChannelMonitorPeakLevel(user, track, 1) : 0.0;
       const int channel_count = std::clamp(channel.channel_count, 1, 2);
       rows.push_back(RemoteMixerRowViewState{
           .title = channel.name,
@@ -376,6 +361,9 @@ EditorActionCapabilities BuildEditorActionCapabilities(
 
 ConnectionEditorController::ConnectionEditorController(ConnectionEditorControllerHost* host)
     : host_(host) {
+  recovery_exporter_.SetProgressNotification([this](const bool force) {
+    if (host_ != nullptr) host_->RequestViewRefreshAsync(force);
+  });
   raw_session_exporter_.SetProgressNotification([this](const bool force) {
     if (host_ != nullptr) {
       host_->RequestViewRefreshAsync(force);
@@ -384,6 +372,8 @@ ConnectionEditorController::ConnectionEditorController(ConnectionEditorControlle
 }
 
 ConnectionEditorController::~ConnectionEditorController() {
+  recovery_exporter_.SetProgressNotification({});
+  recovery_exporter_.Wait();
   raw_session_exporter_.SetProgressNotification({});
   raw_session_exporter_.Wait();
 }
@@ -434,6 +424,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.transmit_mode_text = snapshot.transmit_mode_text;
   state.transmit_bitrate_text = snapshot.transmit_bitrate_text;
   state.recording_status_text = snapshot.recording_status_text;
+  state.saved_recording_path = snapshot.saved_recording_path;
   state.multitrack_status_text = snapshot.multitrack_status_text;
   state.server_license_agreement = snapshot.server_license_agreement;
   state.audio_processing_paused = snapshot.audio_processing_paused;
@@ -443,6 +434,11 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.project_sample_rate = snapshot.project_sample_rate;
   state.metronome_level_value = snapshot.metronome_level_value;
   state.metronome_enabled = snapshot.metronome_enabled;
+  state.send_group = snapshot.send_group;
+  state.monitor_buses = snapshot.monitor_buses;
+  state.click_peaks = snapshot.click_peaks;
+  state.local_monitor_peaks = snapshot.local_monitor_peaks;
+  state.remote_monitor_peaks = snapshot.remote_monitor_peaks;
   state.local_monitor_master_value = snapshot.local_monitor_master_value;
   state.active_daw_input_channel_count = snapshot.active_daw_input_channel_count;
   state.active_daw_output_channel_count = snapshot.active_daw_output_channel_count;
@@ -501,9 +497,9 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
         LocalInputPairViewState::SourceChoice choice;
         choice.source_channel_index = start;
         choice.source_channel_count = count;
-        choice.label = count == 1 ? "Mono " + std::to_string(start + 1)
-                                  : "Stereo " + std::to_string(start + 1) + "/" +
-                                        std::to_string(start + 2);
+        choice.label = "INPUT " + std::to_string(start + 1);
+        if (count == 2)
+          choice.label += "/" + std::to_string(start + 2) + " (Stereo)";
         choice.selected = start == source_channel_index && count == source_channel_count;
         choice.enabled = true;
         for (int owner_index = 0; owner_index < mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount;
@@ -529,7 +525,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
     pair_state.send_pan = snapshot.local_input_send_pan[route_slot];
     pair_state.send_muted = snapshot.local_input_send_muted[route_slot];
     pair_state.send_solo = snapshot.local_input_send_solo[route_slot];
-    pair_state.send_clip_latched = snapshot.local_input_send_clip_latched[route_slot];
+    pair_state.overload = snapshot.local_input_overloads[route_slot];
     pair_state.monitor_level = mrninjam::core::NinjamBridge::ClampLocalInputMonitorLevel(
         snapshot.local_input_pair_monitor_level[static_cast<std::size_t>(pair_index)]);
     pair_state.monitor_level_text = FormatGainAsDbText(pair_state.monitor_level);
@@ -610,9 +606,11 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.metronome_level_bar.enabled = true;
   state.metronome_level_bar.accessibility_text = "Metronome Level preview";
   double selected_channel_peak = 0.0;
-  if (host_ != nullptr && selected_remote_channel.controls_enabled) {
-    selected_channel_peak = host_->GetRemoteUserChannelPeakLevel(selected_remote_user_index_,
-                                                                 selected_remote_channel_index_);
+  for (const auto& row : state.remote_mixer_rows) {
+    if (row.is_selected && row.controls_enabled) {
+      selected_channel_peak = std::max(row.activity_left, row.activity_right);
+      break;
+    }
   }
   state.selected_remote_channel_bar.normalized_value =
       ClampAudioLevelBarValue(selected_channel_peak);
@@ -629,6 +627,19 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
 
   state.detail_text =
       draft_settings_.user.empty() ? "Profile: anonymous" : "Profile: " + draft_settings_.user;
+  if (recovery_export_pending_ && !recovery_exporter_.IsActive()) {
+    const auto progress = recovery_exporter_.GetProgress();
+    recovery_export_incomplete_ |= !progress.succeeded || (progress.partial && progress.gaps.empty());
+    recovered_files_.insert(recovered_files_.end(), progress.recovered_files.begin(),
+                            progress.recovered_files.end());
+    recovery_gaps_.insert(recovery_gaps_.end(), progress.gaps.begin(), progress.gaps.end());
+    recovery_export_pending_ = false;
+    AdvanceRecovery();
+  }
+  state.recovered_files = recovered_files_;
+  state.recovery_gaps = recovery_gaps_;
+  state.recovery_status = recovery_status_;
+  state.recovery_running = recovery_export_pending_;
   state.notice_text = notice_text_;
   const bool terminal_connection_failure =
       snapshot.connection_state ==
@@ -643,14 +654,18 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.save_enabled = true;
   state.reload_enabled = true;
   state.replace_form_fields = replace_form_fields;
+  state.default_recordings_directory = mrninjam::core::GetDefaultSessionCaptureDirectory();
   const std::string recordings_directory =
       draft_settings_.recordings_path.empty()
-          ? mrninjam::core::GetDefaultSessionCaptureDirectory()
+          ? state.default_recordings_directory
           : draft_settings_.recordings_path;
   if (recovery_directory_ != recordings_directory) {
     recovery_directory_ = recordings_directory;
     RefreshRecoveryCache();
   }
+  state.recovery_scan_directory = manual_recovery_directory_.empty()
+                                      ? recovery_directory_
+                                      : manual_recovery_directory_;
   state.incomplete_session_captures = incomplete_session_captures_;
   state.raw_session_preflight = raw_session_preflight_;
   state.raw_export_progress = raw_session_exporter_.GetProgress();
@@ -1194,6 +1209,13 @@ void ConnectionEditorController::LocalMonitorMasterChanged(const double value) {
   host_->RequestViewRefresh(false);
 }
 
+void ConnectionEditorController::MonitorBusSettingsChanged(
+    const mrninjam::core::MonitorBusSettings& settings) {
+  if (host_ == nullptr) return;
+  host_->SetMonitorBusSettings(settings);
+  host_->RequestViewRefresh(false);
+}
+
 bool ConnectionEditorController::ChatMessageSendRequested(const std::string& text) {
   if (host_ == nullptr) {
     return false;
@@ -1222,6 +1244,7 @@ void ConnectionEditorController::RecordingsPathChanged(const std::string& value)
     return;
   }
 
+  manual_recovery_directory_.clear();
   draft_settings_.recordings_path = value;
   draft_settings_initialized_ = true;
   recovery_directory_ = value.empty()
@@ -1243,11 +1266,35 @@ void ConnectionEditorController::RefreshRecoveryCache() {
                               ? mrninjam::core::GetDefaultSessionCaptureDirectory()
                               : draft_settings_.recordings_path;
   }
-  incomplete_session_captures_ =
-      mrninjam::core::ScanIncompleteSessionCaptures(recovery_directory_);
+  interrupted_takes_ = mrninjam::core::ScanInterruptedTakes(
+      manual_recovery_directory_.empty() ? recovery_directory_ : manual_recovery_directory_);
+  incomplete_session_captures_.clear();
+  for (const auto& take : interrupted_takes_) {
+    for (auto item : take.partials) {
+      item.validation_message = item.recoverable ? "Repair WAV" : item.validation_message;
+      incomplete_session_captures_.push_back(std::move(item));
+    }
+    for (const auto& name : take.remote_stems) {
+      mrninjam::core::IncompleteSessionCaptureInfo item;
+      item.partial_file_path =
+          (std::filesystem::path(take.options.output_directory) / name).string();
+      item.proposed_final_file_path = take.reveal_path;
+      item.file_name = name;
+      item.validation_message = "Rebuild remote stem from saved session";
+      item.sample_rate = static_cast<std::uint32_t>(take.options.recovery_sample_rate);
+      item.bits_per_sample = static_cast<std::uint16_t>(take.options.bits_per_sample);
+      item.recoverable = true;
+      incomplete_session_captures_.push_back(std::move(item));
+    }
+  }
 }
 
-void ConnectionEditorController::RecordingRecoveryRefreshRequested() {
+void ConnectionEditorController::RecordingRecoveryRefreshRequested(const std::string& folder) {
+  if (recovery_export_pending_) return;
+  manual_recovery_directory_ = folder;
+  recovered_files_.clear();
+  recovery_gaps_.clear();
+  recovery_status_.clear();
   RefreshRecoveryCache();
   notice_text_ = incomplete_session_captures_.empty()
                      ? "No incomplete recordings found."
@@ -1259,7 +1306,7 @@ void ConnectionEditorController::RecordingRecoveryRefreshRequested() {
 }
 
 void ConnectionEditorController::RecordingRecoveryFinalizeRequested(
-    const std::string& partial_file_path) {
+    const std::vector<std::string>& recording_paths) {
   if (host_ == nullptr) {
     return;
   }
@@ -1268,17 +1315,65 @@ void ConnectionEditorController::RecordingRecoveryFinalizeRequested(
     host_->RequestViewRefresh(false);
     return;
   }
-  std::string finalized_path;
-  std::string error;
-  if (!mrninjam::core::FinalizeIncompleteSessionCapture(
-          partial_file_path, &finalized_path, &error)) {
-    notice_text_ = "Recovery failed: " + error;
-  } else {
-    notice_text_ =
-        "Recovered " + std::filesystem::path(finalized_path).filename().string();
+  if (recovery_export_pending_) return;
+  recovery_jobs_.clear();
+  recovery_export_incomplete_ = false;
+  const auto selected = [&](const std::string& path) {
+    return recording_paths.empty() ||
+           std::find(recording_paths.begin(), recording_paths.end(), path) != recording_paths.end();
+  };
+  for (const auto& take : interrupted_takes_) {
+    for (const auto& partial : take.partials) {
+      if (!partial.recoverable || !selected(partial.partial_file_path)) continue;
+      std::string finalized;
+      if (mrninjam::core::FinalizeIncompleteSessionCapture(
+              partial.partial_file_path, &finalized, nullptr)) {
+        recovered_files_.push_back(std::move(finalized));
+      } else {
+        recovery_export_incomplete_ = true;
+      }
+    }
+    auto options = take.options;
+    for (const auto& name : take.remote_stems) {
+      const auto path = (std::filesystem::path(options.output_directory) / name).string();
+      if (selected(path)) options.recovery_filenames.push_back(name);
+    }
+    if (options.recovery_filenames.empty()) continue;
+    for (const auto& source : take.raw_directories)
+      recovery_jobs_.push_back({source, options});
   }
-  RefreshRecoveryCache();
+  std::reverse(recovery_jobs_.begin(), recovery_jobs_.end());
+  AdvanceRecovery();
   host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::AdvanceRecovery() {
+  while (!recovery_jobs_.empty()) {
+    auto job = std::move(recovery_jobs_.back());
+    recovery_jobs_.pop_back();
+    if (mrninjam::core::FindMissingRemoteStems(job.source, job.options).empty()) continue;
+    if (recovery_exporter_.Start(job.source, job.options)) {
+      recovery_export_pending_ = true;
+      recovery_status_ = notice_text_ = "Rebuilding missing remote WAV stems…";
+      return;
+    }
+    recovery_export_incomplete_ = true;
+  }
+  const auto count = recovered_files_.size();
+  recovery_status_ = "Recovered " + std::to_string(count) +
+      (count == 1 ? " file." : " files.");
+  std::vector<std::string> affected;
+  for (const auto& gap : recovery_gaps_) {
+    if (std::find(affected.begin(), affected.end(), gap.output_path) == affected.end())
+      affected.push_back(gap.output_path);
+  }
+  if (!affected.empty())
+    recovery_status_ += " " + std::to_string(affected.size()) +
+        (affected.size() == 1 ? " stem has reported clip gaps." : " stems have reported clip gaps.");
+  if (recovery_export_incomplete_)
+    recovery_status_ += " Some files could not be recovered.";
+  notice_text_ = recovery_status_;
+  RefreshRecoveryCache();
 }
 
 void ConnectionEditorController::RawSessionFolderSelected(
@@ -1602,6 +1697,13 @@ void ConnectionEditorController::RemoteParticipantMuteChanged(const int user_ind
     notice_text_ = value ? "Participant muted." : "Participant unmuted.";
   }
   if (host_ != nullptr) host_->RequestViewRefresh(false);
+}
+
+void ConnectionEditorController::MixerGroupChanged(
+    int index, const mrninjam::core::MixerGroupSettings& settings) {
+  if (host_ == nullptr) return;
+  host_->SetMixerGroup(index, settings);
+  host_->RequestViewRefresh(false);
 }
 
 void ConnectionEditorController::RemoteParticipantSoloChanged(int user_index, bool value) {

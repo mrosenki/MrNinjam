@@ -114,6 +114,8 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << "connection_host_hex=" << HexEncode(state.connection_host) << '\n';
   output << "connection_user_hex=" << HexEncode(state.connection_user) << '\n';
   output << "recordings_path_hex=" << HexEncode(state.recordings_path) << '\n';
+  if (!state.rack_layout.empty())
+    output << "rack_layout_hex=" << HexEncode(state.rack_layout) << '\n';
   output << "gain=" << state.gain << '\n';
   output << "connect_requested=" << (state.connect_requested ? 1 : 0) << '\n';
   output << "session_bpm=" << state.session_bpm << '\n';
@@ -121,7 +123,18 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << "monitor_mix=" << state.monitor_mix << '\n';
   output << "metronome_level=" << state.metronome_level << '\n';
   output << "metronome_enabled=" << (state.metronome_enabled ? 1 : 0) << '\n';
+  output << "monitor_bus_pan_local=" << state.monitor_buses.pan[MonitorBusSettings::Local] << '\n';
+  output << "monitor_bus_pan_remote=" << state.monitor_buses.pan[MonitorBusSettings::Remote] << '\n';
+  output << "monitor_bus_pan_click=" << state.monitor_buses.pan[MonitorBusSettings::Click] << '\n';
+  output << "monitor_bus_mute=" << state.monitor_buses.mute_mask << '\n';
+  output << "monitor_bus_solo=" << state.monitor_buses.solo_mask << '\n';
+  output << "click_output_route=" << state.monitor_buses.click_output_route << '\n';
   output << "local_monitor_master=" << state.local_monitor_master << '\n';
+  output << "send_group_gain=" << state.send_group_gain << '\n';
+  output << "send_group_pan=" << state.send_group_pan << '\n';
+  output << "send_group_enabled=" << (state.send_group_enabled ? 1 : 0) << '\n';
+  output << "send_group_audition=" << (state.send_group_audition ? 1 : 0) << '\n';
+  output << "local_monitor_pan=" << state.local_monitor_pan << '\n';
   output << "transmit_mode=" << state.transmit_mode << '\n';
   output << "transmit_bitrate=" << state.transmit_bitrate << '\n';
   output << "active_daw_input_channels=" << state.active_daw_input_channel_count << '\n';
@@ -258,6 +271,12 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
       continue;
     }
 
+    if (key == "rack_layout_hex") {
+      if (!parsed.rack_layout.empty() || value.empty() || !HexDecode(value, &parsed.rack_layout))
+        return false;
+      continue;
+    }
+
     if (key == "gain") {
       if (gain_seen || !ParseDoubleStrict(value, &parsed.gain)) {
         return false;
@@ -310,6 +329,45 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
         return false;
       }
       metronome_enabled_seen = true;
+      continue;
+    }
+    if (key == "send_group_gain") {
+      if (!ParseDoubleStrict(value, &parsed.send_group_gain)) return false;
+      continue;
+    }
+    if (key == "send_group_pan") {
+      if (!ParseDoubleStrict(value, &parsed.send_group_pan)) return false;
+      continue;
+    }
+    if (key == "send_group_enabled") {
+      if (!ParseBool01(value, &parsed.send_group_enabled)) return false;
+      continue;
+    }
+    if (key == "send_group_audition") {
+      if (!ParseBool01(value, &parsed.send_group_audition)) return false;
+      continue;
+    }
+    if (key == "local_monitor_pan") {
+      if (!ParseDoubleStrict(value, &parsed.local_monitor_pan)) return false;
+      continue;
+    }
+    if (key == "monitor_bus_pan_local" || key == "monitor_bus_pan_remote" ||
+        key == "monitor_bus_pan_click") {
+      const auto bus = key == "monitor_bus_pan_local" ? MonitorBusSettings::Local :
+                       key == "monitor_bus_pan_remote" ? MonitorBusSettings::Remote :
+                                                         MonitorBusSettings::Click;
+      if (!ParseDoubleStrict(value, &parsed.monitor_buses.pan[bus])) return false;
+      continue;
+    }
+    if (key == "monitor_bus_mute" || key == "monitor_bus_solo" || key == "click_output_route") {
+      int number = 0;
+      if (!ParseIntStrict(value, &number) || number < 0) return false;
+      if (key == "monitor_bus_mute")
+        parsed.monitor_buses.mute_mask = static_cast<std::uint32_t>(number);
+      else if (key == "monitor_bus_solo")
+        parsed.monitor_buses.solo_mask = static_cast<std::uint32_t>(number);
+      else
+        parsed.monitor_buses.click_output_route = number;
       continue;
     }
     if (key == "local_monitor_master") {

@@ -106,6 +106,10 @@ elseif(WIN32)
     ui/native_folder_picker_win32.cpp
   )
   target_link_libraries(mrninjam_ui_shell PRIVATE shell32 ole32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(mrninjam_ui_shell PRIVATE
+    ui/native_folder_picker_linux.cpp
+  )
 else()
   target_sources(mrninjam_ui_shell PRIVATE
     ui/native_folder_picker_stub.cpp

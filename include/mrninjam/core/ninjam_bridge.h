@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/core/monitor_bus_settings.h"
+
 #include <atomic>
 #include <array>
 #include <bit>
@@ -40,7 +42,19 @@ struct RemoteUserChannelInfo {
   int channel_count = 0;
 };
 
+struct MixerGroupSettings {
+  double gain = 1.0;
+  double pan = 0.0;
+  double monitor_pan = 0.0;
+  bool muted = false;
+  bool solo = false;
+  bool receive = true;
+  bool audition = false;
+  bool operator==(const MixerGroupSettings&) const = default;
+};
+
 struct RemoteUserInfo {
+  MixerGroupSettings group;
   bool monitor_solo = false;
   int runtime_user_index = -1;
   std::string name;
@@ -62,6 +76,14 @@ struct HostTransportState {
   bool playing = false;
   bool seeked = false;
   double position_seconds = -1.0;
+};
+
+struct LocalInputOverload {
+  bool input = false;
+  bool send = false;
+
+  [[nodiscard]] bool any() const { return input || send; }
+  bool operator==(const LocalInputOverload&) const = default;
 };
 
 struct LocalInputChannelConfig {
@@ -139,7 +161,7 @@ class NinjamBridge {
   NinjamBridge(const NinjamBridge&) = delete;
   NinjamBridge& operator=(const NinjamBridge&) = delete;
 
-  bool Initialize(double sample_rate);
+  bool Initialize(double sample_rate, bool load_connection_defaults = true);
   bool Activate(std::size_t maximum_frame_count);
   void Deactivate();
   bool StartProcessing();
@@ -235,6 +257,11 @@ class NinjamBridge {
   void SetMonitorMix(double value);
   double GetMonitorMix() const;
   static double ClampMonitorMix(double value);
+  MonitorBusSettings GetMonitorBusSettings() const;
+  void SetMonitorBusSettings(const MonitorBusSettings& settings);
+  std::array<float, 2> ConsumeMetronomePeaks() const;
+  std::array<float, 2> ConsumeLocalMonitorPeaks() const;
+  std::array<float, 2> ConsumeRemoteMonitorPeaks() const;
   void SetMetronomeLevel(double value);
   double GetMetronomeLevel() const;
   void SetMetronomeEnabled(bool value);
@@ -253,6 +280,7 @@ class NinjamBridge {
   SessionCaptureState GetSessionCaptureState() const;
   std::string GetSessionCaptureStatusText() const;
   std::string GetSessionCaptureDirectory() const;
+  std::string GetSavedRecordingPath() const;
   void SetRecordingRequested(bool value);
   bool IsRecordingRequested() const;
   void SetMultitrackCaptureEnabled(bool value);
@@ -301,6 +329,7 @@ class NinjamBridge {
   float GetLocalInputPairPeakLevel(int source_pair_index, int channel_index) const;
   float GetLocalInputRoutePeakLevel(int route_index, int channel_index) const;
   float GetLocalInputRouteMonitorPeakLevel(int route_index, int channel_index) const;
+  LocalInputOverload GetLocalInputRouteOverload(int route_index) const;
   bool IsLocalInputRouteClipLatched(int route_index) const;
   void ClearLocalInputRouteClipLatch(int route_index);
   LocalInputChannelConfig GetLocalInputChannelConfig(int index) const;
@@ -333,6 +362,8 @@ class NinjamBridge {
   void SetLocalInputRouteChannelMode(int route_index, int channel_mode);
   void SetLocalInputRouteBitrate(int route_index, int bitrate);
   static int ClampChannelMode(int value);
+  MixerGroupSettings GetMixerGroup(int user_index) const;
+  void SetMixerGroup(int user_index, const MixerGroupSettings& settings);
   void SetLocalMonitorMaster(double value);
   double GetLocalMonitorMaster() const;
   void SetLocalInputChannelEnabled(int index, bool value);
@@ -450,6 +481,7 @@ class NinjamBridge {
   void ServiceLocalStemCaptureRecorders();
   void StopLocalStemCaptureRecorders();
   void FinishLifecycleWorkers();
+  void FinishMultitrackCapture();
   void StartKeepaliveThread();
   void StopKeepaliveThread();
   void KeepaliveThreadLoop();
@@ -551,6 +583,11 @@ class NinjamBridge {
   mutable std::atomic<std::uint32_t> local_input_routing_readers_acquiring_{0};
   std::atomic<std::uint32_t> published_local_input_routing_snapshot_{0};
   std::atomic<double> local_monitor_master_{1.0};
+  std::array<std::atomic<double>, MonitorBusSettings::Count> monitor_bus_pan_{};
+  std::atomic<std::uint32_t> monitor_bus_mute_mask_{0};
+  std::atomic<std::uint32_t> monitor_bus_solo_mask_{0};
+  std::atomic<int> click_output_route_{0};
+  mutable std::array<std::atomic<std::uint32_t>, 2> local_monitor_bus_peaks_{};
   mutable std::array<std::vector<float>, kMaxSupportedAudioChannels> routed_output_buffers_{};
   mutable std::vector<float> session_capture_left_buffer_;
   mutable std::vector<float> session_capture_right_buffer_;
@@ -578,11 +615,19 @@ class NinjamBridge {
       local_input_monitor_peak_left_bits_{};
   mutable std::array<std::atomic<std::uint32_t>, kMaxSupportedLocalInputPairs>
       local_input_monitor_peak_right_bits_{};
-  mutable std::array<std::atomic_bool, kMaxSupportedLocalInputPairs>
-      local_input_clip_latched_{};
+  mutable std::array<std::atomic<std::uint32_t>, kMaxSupportedLocalInputPairs>
+      local_input_overload_flags_{};
   std::array<RemoteRouteSlot, kMaxRemoteRouteSlots> remote_route_slots_{};
   std::array<std::atomic<double>, kMaxRemoteUsers> remote_user_monitor_levels_{};
   std::array<std::atomic_bool, kMaxRemoteUsers> remote_user_monitor_muted_{};
+  struct GroupControls {
+    std::atomic<double> gain{1.0}, pan{0.0}, monitor_pan{0.0};
+    std::atomic_bool muted{false}, receive{true}, audition{false};
+    std::uint32_t disabled_tracks = 0;  // Protected by client_mutex_.
+  };
+  GroupControls send_group_;
+  std::array<GroupControls, kMaxRemoteUsers> remote_groups_{};
+  std::atomic<std::uint32_t> record_group_solo_mask_{0};
   mutable std::atomic<std::uint32_t> remote_user_solo_mask_{0};
   mutable std::array<std::string, kMaxRemoteUsers> remote_solo_roster_{};
   mutable std::array<std::atomic<int>, kMaxRemoteRouteSlots>
@@ -614,6 +659,11 @@ class NinjamBridge {
   std::atomic_bool local_stem_capture_active_{false};
   bool local_stem_capture_start_attempted_ = false;
   std::string local_stem_capture_directory_;
+  std::string saved_local_stems_directory_;
+  std::string saved_raw_directory_;
+  bool take_started_mix_ = false;
+  int take_local_stem_count_ = 0;
+  bool take_started_stem_export_ = false;
   bool multitrack_capture_active_ = false;
   std::string multitrack_capture_directory_;
   std::string multitrack_capture_status_text_ = "Idle";

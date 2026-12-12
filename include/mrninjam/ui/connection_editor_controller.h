@@ -19,6 +19,11 @@ EditorActionCapabilities BuildEditorActionCapabilities(int connection_state,
                                                         bool connect_requested);
 
 struct ConnectionEditorRuntimeSnapshot {
+  mrninjam::core::MixerGroupSettings send_group;
+  mrninjam::core::MonitorBusSettings monitor_buses;
+  std::array<float, 2> click_peaks{};
+  std::array<float, 2> local_monitor_peaks{};
+  std::array<float, 2> remote_monitor_peaks{};
   mrninjam::core::SessionOverview overview;
   std::string config_path;
   std::string connection_state_text;
@@ -34,6 +39,7 @@ struct ConnectionEditorRuntimeSnapshot {
   std::string transmit_mode_text;
   std::string transmit_bitrate_text;
   std::string recording_status_text;
+  std::string saved_recording_path;
   std::string wav_stem_export_status_text;
   std::string multitrack_status_text;
   mrninjam::core::ServerLicenseAgreement server_license_agreement;
@@ -88,8 +94,9 @@ struct ConnectionEditorRuntimeSnapshot {
       local_input_send_muted{};
   std::array<bool, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
       local_input_send_solo{};
-  std::array<bool, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
-      local_input_send_clip_latched{};
+  std::array<mrninjam::core::LocalInputOverload,
+             mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
+      local_input_overloads{};
   std::array<double, mrninjam::core::NinjamBridge::kMaxLocalInputChannelCount>
       local_input_pair_monitor_level{
           mrninjam::core::NinjamBridge::kLocalInputMonitorLevelDefault,
@@ -195,6 +202,7 @@ class ConnectionEditorControllerHost {
   virtual bool RemoveLocalInputRoute(int index) = 0;
   virtual double GetLocalMonitorMaster() const = 0;
   virtual void SetLocalMonitorMaster(double value) = 0;
+  virtual void SetMonitorBusSettings(const mrninjam::core::MonitorBusSettings&) {}
 
   virtual void QueueConnectRequested(bool value) = 0;
   virtual void QueueTargetSessionBpm(double value) = 0;
@@ -208,6 +216,7 @@ class ConnectionEditorControllerHost {
 
   virtual bool SetRemoteUserChannelSubscribed(int user_index, int channel_index, bool value) = 0;
   virtual bool SetRemoteUserMuted(int user_index, bool value) = 0;
+  virtual void SetMixerGroup(int, const mrninjam::core::MixerGroupSettings&) {}
   virtual bool SetRemoteUserSolo(int, bool) { return false; }
   virtual bool SetRemoteUserVolume(int user_index, double value) = 0;
   virtual bool SetRemoteUserChannelMuted(int user_index, int channel_index, bool value) = 0;
@@ -284,11 +293,12 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
                                    int source_channel_count) override;
   void LocalInputRouteRemoveRequested(int pair_index) override;
   void LocalMonitorMasterChanged(double value) override;
+  void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings& settings) override;
   bool ChatMessageSendRequested(const std::string& text) override;
   void RecordingsPathChanged(const std::string& value) override;
-  void RecordingRecoveryRefreshRequested() override;
+  void RecordingRecoveryRefreshRequested(const std::string& folder) override;
   void RecordingRecoveryFinalizeRequested(
-      const std::string& partial_file_path) override;
+      const std::vector<std::string>& recording_paths) override;
   void RawSessionFolderSelected(const std::string& session_directory) override;
   void RawSessionExportRequested(
       const mrninjam::core::RemixStemExportOptions& options) override;
@@ -306,6 +316,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void RemoteChannelOutputPairChanged(int output_pair_index) override;
   void RemoteMixerRowPressed(int row_index) override;
   void RemoteParticipantMuteChanged(int user_index, bool value) override;
+  void MixerGroupChanged(int index, const mrninjam::core::MixerGroupSettings& settings) override;
   void RemoteParticipantSoloChanged(int user_index, bool value) override;
   void RemoteParticipantLevelChanged(int user_index, double value) override;
   void RemoteMixerRowSubscriptionChanged(int index, bool value) override;
@@ -336,6 +347,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
                                          int* out_channel_index) const;
   bool ApplyRemoteChannelSelectionAndNotify(int choice_index);
   void RefreshRecoveryCache();
+  void AdvanceRecovery();
   EditorActionCapabilities CurrentActionCapabilities() const;
   bool HasEligibleRecordingOutput() const;
 
@@ -350,9 +362,22 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   std::vector<RemoteMixerRowViewState> last_remote_mixer_rows_;
   bool expand_selected_remote_user_pending_ = false;
   std::string recovery_directory_;
+  std::string manual_recovery_directory_;
   std::vector<mrninjam::core::IncompleteSessionCaptureInfo>
       incomplete_session_captures_;
   mrninjam::core::RemixSessionPreflight raw_session_preflight_;
+  std::vector<mrninjam::core::InterruptedTake> interrupted_takes_;
+  mrninjam::core::RemixStemExporter recovery_exporter_;
+  bool recovery_export_pending_ = false;
+  bool recovery_export_incomplete_ = false;
+  struct RecoveryExportJob {
+    std::string source;
+    mrninjam::core::RemixStemExportOptions options;
+  };
+  std::vector<RecoveryExportJob> recovery_jobs_;
+  std::vector<std::string> recovered_files_;
+  std::vector<mrninjam::core::StemGap> recovery_gaps_;
+  std::string recovery_status_;
   mrninjam::core::RemixStemExporter raw_session_exporter_;
 };
 

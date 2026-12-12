@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -155,6 +156,46 @@ bool RunSessionSeekTest() {
   return true;
 }
 
+bool RunMetronomeRoutingTest() {
+  MrNinjamNJClient client;
+  client.SetRealtimeWorkerPausedForTesting(true);
+  if (!client.PrepareAudio(128)) return false;
+  client.SetRealtimeAudioEnabledForTesting();
+  client.config_metronome = 0.5F;
+  client.config_metronome_mute = false;
+  client.config_metronome_pan = 1.0F;
+  client.SetMetronomeChannel(2);
+  std::array<std::array<float, 128>, 4> output{};
+  float* pointers[] = {output[0].data(), output[1].data(), output[2].data(), output[3].data()};
+  client.AudioProc(nullptr, 0, pointers, 4, 128, kSampleRate);
+  const auto peaks = client.ConsumeMetronomePeaks();
+  float actual_peak = 0;
+  for (float sample : output[3]) actual_peak = std::max(actual_peak, std::fabs(sample));
+  const auto silent = [](const auto& channel) {
+    return std::all_of(channel.begin(), channel.end(), [](float sample) { return sample == 0.0F; });
+  };
+  if (!silent(output[0]) || !silent(output[1]) || !silent(output[2]) ||
+      actual_peak <= 0 || peaks[0] != 0 || !Close(peaks[1], actual_peak)) {
+    std::cerr << "Click output 3/4 or click peak did not follow pan\n";
+    return false;
+  }
+  if (client.ConsumeMetronomePeaks() != std::array<float, 2>{}) return false;
+
+  client.SetMetronomeChannel(1024 | 2);
+  client.AudioProc(nullptr, 0, pointers, 4, 128, kSampleRate);
+  if (silent(output[2]) || !silent(output[3]) || client.ConsumeMetronomePeaks()[0] <= 0) {
+    std::cerr << "Click did not reach the selected mono output\n";
+    return false;
+  }
+  client.config_metronome_mute = true;
+  client.AudioProc(nullptr, 0, pointers, 4, 128, kSampleRate);
+  if (!silent(output[2]) || client.ConsumeMetronomePeaks() != std::array<float, 2>{}) {
+    std::cerr << "Muted click continued to reach the output or meter\n";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -162,7 +203,7 @@ int main() {
   if (!RunContinuityTest(Mode::kNormal, "normal") ||
       !RunContinuityTest(Mode::kVoice, "voice") ||
       !RunContinuityTest(Mode::kSession, "session") ||
-      !RunSessionSeekTest())
+      !RunSessionSeekTest() || !RunMetronomeRoutingTest())
     return 1;
   std::cout << "remote packet continuity passed\n";
   return 0;
