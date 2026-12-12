@@ -223,11 +223,15 @@ struct MrNinjamNJClient::RealtimeState {
   std::atomic_bool prepared{false};
   std::size_t maximum_frames = 0U;
   std::size_t memory_bytes = 0U;
-  void (*callback)(void*, int, int, const float*, const float*, int, int, int) = nullptr;
+  decltype(NJClient::RemoteChannelAudioCallback) callback = nullptr;
+  std::array<std::atomic<short>, kRemoteSlots> remote_metadata{};
+  std::array<float, kRemoteSlots> live_send_gains{};
+  std::uint64_t live_send_topology = 0U;
   void* callback_user = nullptr;
 
   std::array<LocalSnapshot, MAX_LOCAL_CHANNELS> local_snapshot{};
   std::atomic<int> sample_rate{48000};
+  std::array<std::atomic<std::uint32_t>, 2> metronome_peaks{};
   std::atomic<int> pending_bpm{120};
   std::atomic<int> pending_bpi{32};
   std::atomic_bool audio_enabled{false};
@@ -475,6 +479,7 @@ void MrNinjamNJClient::PublishControlSnapshot() {
   }
   m_locchan_cs.Leave();
 
+  std::array<short, kRemoteSlots> metadata{};
   int normal = 0;
   int voice = 0;
   int session = 0;
@@ -488,6 +493,9 @@ void MrNinjamNJClient::PublishControlSnapshot() {
     for (int channel = 0; channel < MAX_USER_CHANNELS; ++channel) {
       const int mask = 1 << channel;
       if ((user->chanpresentmask & user->submask & mask) == 0) continue;
+      const int slot = user_index * MAX_USER_CHANNELS + channel;
+      if (slot < kRemoteSlots)
+        metadata[static_cast<std::size_t>(slot)] = user->channels[channel].channel_metadata_volume;
       const int flags = user->channels[channel].flags;
       hash = Hash(hash, static_cast<std::uint64_t>(
           user_index * MAX_USER_CHANNELS + channel + (flags << 16)));
@@ -497,6 +505,10 @@ void MrNinjamNJClient::PublishControlSnapshot() {
     }
   }
   m_users_cs.Leave();
+  for (std::size_t slot = 0; slot < metadata.size(); ++slot) {
+    if (state.remote_metadata[slot].load(std::memory_order_relaxed) != metadata[slot])
+      state.remote_metadata[slot].store(metadata[slot], std::memory_order_release);
+  }
   state.normal_count.store(normal, std::memory_order_release);
   state.voice_count.store(voice, std::memory_order_release);
   state.session_count.store(session, std::memory_order_release);
@@ -555,6 +567,7 @@ void MrNinjamNJClient::AudioProc(
       state.connection_generation.load(std::memory_order_acquire);
   if (connection_generation != state.audio_connection_generation) {
     state.audio_connection_generation = connection_generation;
+    state.live_send_gains.fill(-1.0f);
     state.interval_position = -1;
     state.metronome_state = 0;
     state.metronome_position = 0.0;
@@ -621,12 +634,21 @@ void MrNinjamNJClient::AudioProc(
   }
 
   const auto topology = state.topology_generation.load(std::memory_order_acquire);
+  if (topology != state.live_send_topology) {
+    state.live_send_topology = topology;
+    state.live_send_gains.fill(-1.0f);
+  }
   auto deliver = [&](const RemotePacket& packet, int source_offset,
                      int output_offset, int count) {
     if (state.callback != nullptr) {
+      const int index = packet.user * MAX_USER_CHANNELS + packet.channel;
+      if (index < 0 || index >= kRemoteSlots) return;
+      const auto slot = static_cast<std::size_t>(index);
       state.callback(state.callback_user, packet.user, packet.channel,
           packet.left.data() + source_offset, packet.right.data() + source_offset,
-          packet.channels, output_offset, count);
+          packet.channels, output_offset, count,
+          state.remote_metadata[slot].load(std::memory_order_acquire),
+          state.live_send_gains[slot]);
       return;
     }
     int route_count = output_channels >= 2 && (packet.output & 1024) == 0 ? 2 : 1;
@@ -932,12 +954,31 @@ void MrNinjamNJClient::AudioProc(
   double metro_right_gain = metro_left_gain;
   if (config_metronome_pan > 0.0F) metro_left_gain *= 1.0F - config_metronome_pan;
   else if (config_metronome_pan < 0.0F) metro_right_gain *= 1.0F + config_metronome_pan;
-  if (config_metronome > 0.0001F)
+  std::array<float, 2> click_peaks{};
+  if (!config_metronome_mute && config_metronome > 0.0001F) {
+    const bool mono = (m_metro_chidx & 1024) != 0;
     for (int frame = 0; frame < frames; ++frame) {
       const float value = state.metronome_scratch[static_cast<std::size_t>(frame)];
-      if (metro_left) metro_left[frame] += static_cast<float>(value * metro_left_gain);
-      if (metro_right) metro_right[frame] += static_cast<float>(value * metro_right_gain);
+      const float click_left = static_cast<float>(value *
+          (mono ? (metro_left_gain + metro_right_gain) * 0.5 : metro_left_gain));
+      const float click_right = static_cast<float>(value * metro_right_gain);
+      if (metro_left) {
+        metro_left[frame] += click_left;
+        click_peaks[0] = std::max(click_peaks[0], std::fabs(click_left));
+      }
+      if (metro_right) {
+        metro_right[frame] += click_right;
+        click_peaks[1] = std::max(click_peaks[1], std::fabs(click_right));
+      }
     }
+  }
+  for (std::size_t i = 0; i < click_peaks.size(); ++i) {
+    auto& peak = state.metronome_peaks[i];
+    const auto bits = FloatBits(click_peaks[i]);
+    auto previous = peak.load(std::memory_order_relaxed);
+    while (bits > previous &&
+           !peak.compare_exchange_weak(previous, bits, std::memory_order_relaxed)) {}
+  }
   state.audio_timeline += static_cast<std::uint64_t>(frames);
   if (input != nullptr) {
     state.published_local_connection_generation.store(
@@ -945,6 +986,11 @@ void MrNinjamNJClient::AudioProc(
     state.published_local_timeline_end.store(
         state.audio_timeline, std::memory_order_release);
   }
+}
+
+std::array<float, 2> MrNinjamNJClient::ConsumeMetronomePeaks() const {
+  return {BitsFloat(realtime_->metronome_peaks[0].exchange(0, std::memory_order_relaxed)),
+          BitsFloat(realtime_->metronome_peaks[1].exchange(0, std::memory_order_relaxed))};
 }
 
 void MrNinjamNJClient::BeginWorkerInterval(const std::uint64_t generation,

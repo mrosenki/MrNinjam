@@ -1,13 +1,19 @@
 set(MRNINJAM_VISAGE_UI_SOURCES
   layout_preferences.cpp
   mixer_editor.cpp
+  server_directory.cpp
+)
+
+set(MRNINJAM_EDITOR_FONT_FILES
+  "${MRNINJAM_VISAGE_SOURCE_DIR}/examples/fonts/Lato-Regular.ttf"
+  "${PROJECT_SOURCE_DIR}/third_party/fonts/Lato-Bold.ttf"
 )
 
 add_embedded_resources(
   MrNinjamVisageFonts
   "mrninjam_visage_fonts.h"
   "mrninjam::ui::mixer::fonts"
-  "${MRNINJAM_VISAGE_SOURCE_DIR}/examples/fonts/Lato-Regular.ttf"
+  "${MRNINJAM_EDITOR_FONT_FILES}"
 )
 
 add_library(mrninjam_visage_ui OBJECT
@@ -29,6 +35,21 @@ target_link_libraries(mrninjam_visage_ui
     MrNinjamVisageFonts
 )
 
+if(APPLE)
+  target_link_libraries(mrninjam_visage_ui PUBLIC curl)
+  target_compile_definitions(mrninjam_visage_ui PRIVATE MRNINJAM_SERVER_DIRECTORY_CURL=1)
+elseif(WIN32)
+  target_link_libraries(mrninjam_visage_ui PUBLIC winhttp)
+else()
+  find_package(CURL QUIET)
+  if(CURL_FOUND AND NOT CURL_LIBRARIES MATCHES "\\.a$")
+    target_link_libraries(mrninjam_visage_ui PUBLIC CURL::libcurl)
+    target_compile_definitions(mrninjam_visage_ui PRIVATE MRNINJAM_SERVER_DIRECTORY_CURL=1)
+  else()
+    target_compile_definitions(mrninjam_visage_ui PRIVATE MRNINJAM_SERVER_DIRECTORY_CURL=0)
+  endif()
+endif()
+
 target_compile_features(mrninjam_visage_ui PUBLIC cxx_std_20)
 
 if(MRNINJAM_ENABLE_STRICT_WARNINGS)
@@ -45,6 +66,7 @@ if(MRNINJAM_BUILD_UI_HARNESS)
       mrninjam_visage_ui
   )
 
+  target_include_directories(mrninjam_ui_harness PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_compile_features(mrninjam_ui_harness PRIVATE cxx_std_20)
   set_target_properties(mrninjam_ui_harness PROPERTIES
     OUTPUT_NAME "MrNinjamUiHarness"

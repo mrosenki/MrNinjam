@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,7 @@ class MrNinjamNJClient final : public NJClient {
                  int srate, bool justmonitor = false, bool isPlaying = true,
                  bool isSeek = false, double cursessionpos = -1.0);
   void GetPosition(int* pos, int* length);
+  std::array<float, 2> ConsumeMetronomePeaks() const;
   // The replacement audio path owns interval activation, so its atomically
   // published timing must hide NJClient's legacy AudioProc-owned getters too.
   float GetActualBPM() const;

@@ -73,6 +73,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.actual_bpm_text = state.actual_session_bpm_text;
   session.actual_bpi_text = state.actual_session_bpi_text;
   session.recording_status_text = state.recording_status_text;
+  session.saved_recording_path = state.saved_recording_path;
   session.session_feed_text = state.session_feed_text;
   session.chat_send_enabled = state.chat_send_enabled;
   session.timing_vote_enabled = state.capabilities.timing_vote.available;
@@ -83,6 +84,12 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.audio_processing_paused = state.audio_processing_paused;
   session.remote_return_level = state.remote_return_value;
   session.remote_return_activity = state.remote_return_bar.normalized_value;
+  session.send_group = state.send_group;
+  session.group_live_send_attenuation = state.group_live_send_attenuation;
+  session.monitor_buses = state.monitor_buses;
+  session.click_peaks = state.click_peaks;
+  session.local_monitor_peaks = state.local_monitor_peaks;
+  session.remote_monitor_peaks = state.remote_monitor_peaks;
   session.local_monitor_master = state.local_monitor_master_value;
   session.recording_requested = state.recording_requested;
   session.recording_active = state.recording_active;
@@ -93,6 +100,12 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.wav_stem_export_enabled = state.wav_stem_export_enabled;
   session.multitrack_capture_enabled = state.multitrack_capture_enabled;
   session.recordings_path = state.settings.recordings_path;
+  session.default_recordings_directory = state.default_recordings_directory;
+  session.recovery_scan_directory = state.recovery_scan_directory;
+  session.recovered_files = state.recovered_files;
+  session.recovery_gaps = state.recovery_gaps;
+  session.recovery_status = state.recovery_status;
+  session.recovery_running = state.recovery_running;
   for (const auto& capture : state.incomplete_session_captures) {
     session.incomplete_session_captures.push_back({
         .partial_file_path = capture.partial_file_path,
@@ -114,6 +127,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
       .validation_message = state.raw_session_preflight.validation_message,
       .current_track_name = state.raw_export_progress.current_track_name,
       .output_directory = state.raw_export_progress.output_directory,
+      .export_status = state.raw_export_progress.status_text,
       .local_track_names = state.raw_session_preflight.local_track_names,
       .remote_track_names = state.raw_session_preflight.remote_track_names,
       .track_count = state.raw_session_preflight.track_count,
@@ -164,10 +178,11 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
     local.send_enabled = pair.enabled;
     local.server_limited = pair.server_limited;
     local.send_level = static_cast<float>(pair.send_level);
+    local.live_send_attenuation = pair.live_send_attenuation;
     local.send_pan = static_cast<float>(pair.send_pan);
     local.send_muted = pair.send_muted;
     local.send_solo = pair.send_solo;
-    local.send_clip_latched = pair.send_clip_latched;
+    local.overload = pair.overload;
     local.monitor_level = static_cast<float>(pair.monitor_level);
     local.monitor_pan = static_cast<float>(pair.monitor_pan);
     local.monitor_muted = pair.monitor_muted;
@@ -181,6 +196,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
       local.source_menu_choices.push_back({choice.label, choice.source_channel_index,
                                            choice.source_channel_count, choice.enabled,
                                            choice.selected});
+    local.source_channel_index = pair.source_channel_index;
     local.selected_source_index = pair.selected_source_index;
     local.source_channel_count = pair.source_channel_count;
     local.available = pair.available;
@@ -204,6 +220,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   std::string participant;
   int participant_user_index = -1;
   bool participant_muted = false;
+  mrninjam::core::MixerGroupSettings participant_group;
   bool participant_solo = false;
   float participant_level = 1.0f;
   for (const auto& row : state.remote_mixer_rows) {
@@ -213,6 +230,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
         participant.erase(0, 4);
       participant_user_index = row.runtime_user_index;
       participant_muted = row.muted;
+      participant_group = row.participant_group;
       participant_solo = row.participant_solo;
       participant_level = static_cast<float>(row.level);
       continue;
@@ -220,6 +238,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
     if (!row.controls_enabled)
       continue;
     session.remote_channels.push_back({
+        .participant_group = participant_group,
         .participant = participant.empty() ? "Remote participant" : participant,
         .channel = row.title,
         .receive_enabled = row.subscribed,
@@ -240,6 +259,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
             static_cast<float>(row.monitor_activity_left),
         .monitor_activity_right =
             static_cast<float>(row.monitor_activity_right),
+        .live_send_attenuation = row.live_send_attenuation,
         .channel_count = row.channel_count,
         .choice_index = row.remote_channel_choice_index,
         .participant_user_index = participant_user_index,
@@ -257,10 +277,14 @@ public:
   explicit VisageEditorShell(EditorShellConfig config)
       : config_(std::move(config)),
         editor_(mrninjam::ui::mixer::MakeMixerScenario(
-            "CLAP host embedding / live data", 0, 0, 0)) {
+            "CLAP host embedding / live data", 0, 0, 0), false, config_.rack_layout,
+                config_.on_rack_layout_changed) {
     editor_.onCloseRequested() += [] { return true; };
     editor_.setReaperKeyboardHint(config_.show_reaper_keyboard_hint);
     editor_.setUiCallbacks({
+        .on_group_changed = [this](int index, const auto& settings) {
+          if (delegate_ != nullptr) delegate_->MixerGroupChanged(index, settings);
+        },
         .on_connect_requested = [this](const mrninjam::ui::mixer::ConnectionUiDraft& draft) {
           if (delegate_ != nullptr)
             delegate_->ConnectRequested(SettingsFromDraft(draft));
@@ -326,6 +350,9 @@ public:
           if (delegate_ != nullptr)
             delegate_->LocalInputPairSendLevelChanged(route_index, value);
         },
+        .on_live_send_attenuation_changed = [this](int route_index, int value) {
+          if (delegate_) delegate_->LiveSendAttenuationChanged(route_index, value);
+        },
         .on_local_input_send_pan_changed = [this](int route_index, double value) {
           if (delegate_ != nullptr) delegate_->LocalInputSendPanChanged(route_index, value);
         },
@@ -381,6 +408,9 @@ public:
         },
         .on_local_monitor_master_changed = [this](double value) {
           if (delegate_ != nullptr) delegate_->LocalMonitorMasterChanged(value);
+        },
+        .on_monitor_bus_settings_changed = [this](const auto& settings) {
+          if (delegate_ != nullptr) delegate_->MonitorBusSettingsChanged(settings);
         },
         .on_remote_channel_subscribed_changed = [this](int index, bool value) {
           if (delegate_ != nullptr) {
@@ -498,11 +528,18 @@ public:
           if (delegate_ != nullptr) delegate_->MultitrackCaptureEnabledChanged(value);
         },
         .on_recovery_refresh_requested = [this]() {
-          if (delegate_ != nullptr) delegate_->RecordingRecoveryRefreshRequested();
+          if (delegate_ != nullptr) delegate_->RecordingRecoveryRefreshRequested({});
         },
-        .on_recovery_finalize_requested = [this](const std::string& path) {
+#if defined(__APPLE__) || defined(_WIN32)
+        .on_recovery_folder_scan_requested = [this]() {
+          const auto folder = BrowseForFolder({}, "Select the folder containing the interrupted take", false);
+          if (!folder.empty() && delegate_ != nullptr)
+            delegate_->RecordingRecoveryRefreshRequested(folder);
+        },
+#endif
+        .on_recovery_finalize_requested = [this](const std::vector<std::string>& paths) {
           if (delegate_ != nullptr)
-            delegate_->RecordingRecoveryFinalizeRequested(path);
+            delegate_->RecordingRecoveryFinalizeRequested(paths);
         },
         .on_reveal_file_requested = [](const std::string& path) {
           RevealInFileBrowser(path);
@@ -536,6 +573,8 @@ public:
   }
 
   ~VisageEditorShell() override { editor_.close(); }
+
+  void RestoreRackLayout(const std::string& layout) override { editor_.restoreRackLayout(layout); }
 
   void SetDelegate(ConnectionEditorDelegate* delegate) override { delegate_ = delegate; }
 

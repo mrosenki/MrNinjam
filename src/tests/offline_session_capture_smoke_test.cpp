@@ -110,6 +110,12 @@ int main() {
     return EXIT_FAILURE;
   }
 
+  if (fs::path(bridge.GetSavedRecordingPath()) != recording_path) {
+    std::cerr << "Reveal path does not point to the finalized mix WAV\n";
+    fs::remove_all(test_directory, error);
+    return EXIT_FAILURE;
+  }
+
   std::ifstream input(recording_path, std::ios::binary);
   std::vector<unsigned char> bytes(static_cast<std::size_t>(expected_size));
   input.read(reinterpret_cast<char*>(bytes.data()),
@@ -130,7 +136,8 @@ int main() {
   bridge.MainThreadTick();
   const fs::path stem_directory(bridge.GetWavStemExportDirectory());
   if (bridge.IsConnectRequested() || bridge.IsConnected() ||
-      !bridge.IsMultitrackCaptureActive() || stem_directory.empty()) {
+      !bridge.IsMultitrackCaptureActive() || stem_directory.empty() ||
+      !bridge.GetSavedRecordingPath().empty()) {
     std::cerr << "Local WAV stem recorder did not start while disconnected\n";
     fs::remove_all(test_directory, error);
     return EXIT_FAILURE;
@@ -155,6 +162,12 @@ int main() {
     }
   }
   bridge.SetRecordingRequested(false);
+
+  if (fs::path(bridge.GetSavedRecordingPath()) != stem_directory) {
+    std::cerr << "Reveal path does not point to the finalized stem directory\n";
+    fs::remove_all(test_directory, error);
+    return EXIT_FAILURE;
+  }
 
   fs::path first_stem_path;
   fs::path second_stem_path;

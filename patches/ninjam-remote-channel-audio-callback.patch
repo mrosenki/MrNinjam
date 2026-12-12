@@ -1,29 +1,63 @@
 diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
-index a9702260..fa0a9263 100644
+index a970226..6ed611d 100644
 --- a/ninjam/njclient.cpp
 +++ b/ninjam/njclient.cpp
-@@ -16,5 +16,9 @@
-     along with NINJAM; if not, write to the Free Software
+@@ -17,6 +17,10 @@
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-+
-+/* Modified by Micah Rosenkind for MrNinjam:
+ 
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
- 
++
  /*
-@@ -614,6 +618,10 @@ NJClient::NJClient()
+ 
+   For a full description of everything here, see njclient.h
+@@ -283,6 +287,8 @@ class RemoteUser_Channel
+     int out_chan_index;
+ 
+     int flags;
++    short channel_metadata_volume = 0;
++    float live_send_gain = 1.0f;
+ 
+     WDL_String name;
+ 
+@@ -405,6 +411,7 @@ public:
+   ~Local_Channel();
+ 
+   int channel_idx;
++  short channel_metadata_volume = 0;
+ 
+   int src_channel; // 0 or 1 etc.. &1024 = stereo!
+   int bitrate;
+@@ -614,6 +621,12 @@ NJClient::NJClient()
    ChatMessage_User=0;
    ChannelMixer=0;
    ChannelMixer_User=0;
 +  RemoteChannelAudioCallback=0;
 +  RemoteChannelAudio_User=0;
++  RemoteReceiveCallback=0;
++  RemoteReceive_User=0;
 +  ServerTimingCallback=0;
 +  ServerTiming_User=0;
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
-@@ -742,6 +750,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
+@@ -692,6 +705,13 @@ void NJClient::writeLog(const char *fmt, ...)
+ 
+ }
+ 
++void NJClient::FlushLogFile()
++{
++  m_log_cs.Enter();
++  if (m_logFile) fflush(m_logFile);
++  m_log_cs.Leave();
++}
++
+ void NJClient::SetLogFile(char *name)
+ {
+   m_log_cs.Enter();
+@@ -746,6 +766,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
    m_bpi=bpi;
    m_beatinfo_updated=1;
    m_misc_cs.Leave();
@@ -32,7 +66,35 @@ index a9702260..fa0a9263 100644
  }
  
  
-@@ -1910,7 +1920,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
+@@ -1145,6 +1167,17 @@ int NJClient::Run() // nonzero if sleep ok
+ //                      OutputDebugString("channel flags changed, flushing sources\n");
+                     }
++                    // A volume-only update must preserve the listener's subscription.
++                    if ((theuser->chanpresentmask & (1 << cid)) &&
++                        theuser->channels[cid].flags == f &&
++                        !strcmp(theuser->channels[cid].name.Get(), chn) &&
++                        theuser->channels[cid].channel_metadata_volume != v)
++                    {
++                      theuser->channels[cid].channel_metadata_volume = v;
++                      m_users_cs.Leave();
++                      continue;
++                    }
+                     theuser->channels[cid].flags = f;
++                    theuser->channels[cid].channel_metadata_volume = v;
+ 
+                     if (!(theuser->channels[cid].flags&4))
+                     {
+@@ -1217,6 +1240,9 @@ int NJClient::Run() // nonzero if sleep ok
+               for (x = 0; x < m_remoteusers.GetSize() && strcmp((theuser=m_remoteusers.Get(x))->name.Get(),dib.username); x ++);
+               if (x < m_remoteusers.GetSize() && dib.chidx >= 0 && dib.chidx < MAX_USER_CHANNELS)
+               {              
++                if (RemoteReceiveCallback &&
++                    !RemoteReceiveCallback(RemoteReceive_User,x,dib.username))
++                  break;
+                 //printf("Getting interval for %s, channel %d\n",dib.username,dib.chidx);
+                 if (!memcmp(dib.guid,zero_guid,sizeof(zero_guid)))
+                 {
+@@ -1910,7 +1936,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
            if (m_issoloactive) muteflag = !(user->solomask & (1<<ch));
            else muteflag=(user->mutedmask & (1<<ch)) || user->muted;
  
@@ -41,7 +103,7 @@ index a9702260..fa0a9263 100644
              user->volume*user->channels[ch].volume,lpan,
                outbuf,user->channels[ch].out_chan_index + m_remote_chanoffs,len,srate,outnch,offset,decay,isPlaying,isSeek,cursessionpos);
          }
-@@ -2120,7 +2130,7 @@ static void mixFloatsNIOutput(float *src, int src_srate, int src_nch,  // length
+@@ -2120,7 +2146,7 @@ static void mixFloatsNIOutput(float *src, int src_srate, int src_nch,  // length
  
  
  
@@ -50,7 +112,7 @@ index a9702260..fa0a9263 100644
                              bool muted, float vol, float pan, float **outbuf, int out_channel, 
                              int len, int srate, int outnch, int offs, double vudecay,
                              bool isPlaying, bool isSeek, double playPos)
-@@ -2304,7 +2314,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2304,7 +2330,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
      float *sptr=chan->decode_codec->Get();
  
      // process VU meter, yay for powerful CPUs
@@ -59,7 +121,7 @@ index a9702260..fa0a9263 100644
      {
        float *p=sptr;
        int l=(needed)*srcnch;
-@@ -2353,20 +2363,44 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2353,20 +2379,44 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
  
        float lvol=vol;
        float *tmpbuf[2]={outbuf[idx]+offs,use_nch > 1 ? (outbuf[idx+1]+offs) : 0};
@@ -86,7 +148,7 @@ index a9702260..fa0a9263 100644
 +                chan->decode_codec->Available() / srcnch);
 +        RemoteChannelAudioCallback(RemoteChannelAudio_User,useridx,chanidx,
 +                                   scratch_left,scratch_right,scratch_channels,
-+                                   offs,len_out);
++                                   offs,len_out,userchan->channel_metadata_volume,userchan->live_send_gain);
        }
 +      else
 +      {
@@ -115,7 +177,7 @@ index a9702260..fa0a9263 100644
      }
  
      // advance the queue
-@@ -2399,7 +2438,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2399,7 +2449,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
          writeUserChanLog("v",user,userchan,chanidx);
      }
      if (sessionmode || (chan && chan->decode_codec && (chan->decode_fp||chan->decode_buf))) 
@@ -124,23 +186,79 @@ index a9702260..fa0a9263 100644
          isPlaying,false,playPos + len_out/(double)srate);
    }
  }
+@@ -2851,7 +2901,7 @@ void NJClient::NotifyServerOfChannelChange()
+       if (!ch && idx > mv) break;
+ 
+       if (ch)
+-        sci.build_add_rec(ch->name.Get(),0,0,ch->flags);
++        sci.build_add_rec(ch->name.Get(),ch->channel_metadata_volume,0,ch->flags);
+       else
+         sci.build_add_rec("",0,0,0x80);
+     }
+@@ -2859,6 +2909,28 @@ void NJClient::NotifyServerOfChannelChange()
+   }
+ }
+ 
++bool NJClient::SetChannelMetadataVolume(int channel, short volume)
++{
++  WDL_MutexLock lock(&m_locchan_cs);
++  for (int i=0; i<m_locchannels.GetSize(); ++i)
++  {
++    Local_Channel *candidate=m_locchannels.Get(i);
++    if (candidate->channel_idx != channel) continue;
++    if (candidate->channel_metadata_volume == volume) return false;
++    candidate->channel_metadata_volume=volume;
++    return true;
++  }
++  return false;
++}
++
++short NJClient::GetChannelMetadataVolume(int user, int channel)
++{
++  WDL_MutexLock lock(&m_users_cs);
++  RemoteUser *candidate=m_remoteusers.Get(user);
++  return candidate && channel >= 0 && channel < MAX_USER_CHANNELS
++         ? candidate->channels[channel].channel_metadata_volume : 0;
++}
++
+ void NJClient::SetWorkDir(char *path)
+ {
+   m_workdir.Set(path?path:"");
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
-index 8df9dd1a..6803c85d 100644
+index 8df9dd1..c2a6222 100644
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
-@@ -16,5 +16,11 @@
-     along with NINJAM; if not, write to the Free Software
+@@ -17,6 +17,12 @@
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-+
-+/* Modified by Micah Rosenkind for MrNinjam:
+ 
++/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   authoritative server timing notifications. */
 +
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
- 
++
  /*
-@@ -200,6 +206,19 @@ public:
+ 
+   This file defines the interface for the NJClient class, which handles 
+@@ -157,6 +163,8 @@ public:
+   float GetLocalChannelPeak(int ch, int whichch=-1);
+   void SetLocalChannelProcessor(int ch, void (*cbf)(float *, int ns, void *), void *inst);
+   void GetLocalChannelProcessor(int ch, void **func, void **inst);
++  bool SetChannelMetadataVolume(int channel, short volume);
++  short GetChannelMetadataVolume(int user, int channel);
+   void SetLocalChannelInfo(int ch, const char *name, bool setsrcch, int srcch, bool setbitrate, int bitrate, bool setbcast, bool broadcast, bool setoutch=false, int outch=0, bool setflags=false, int flags=0);
+   char *GetLocalChannelInfo(int ch, int *srcch, int *bitrate, bool *broadcast, int *outch=0, int *flags=0);
+   void SetLocalChannelMonitoring(int ch, bool setvol, float vol, bool setpan, float pan, bool setmute, bool mute, bool setsolo, bool solo);
+@@ -169,6 +177,7 @@ public:
+ 
+   int IsASoloActive() { return m_issoloactive; }
+ 
++  void FlushLogFile();
+   void SetLogFile(char *name=NULL);
+ 
+   void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
+@@ -200,6 +209,23 @@ public:
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
  
@@ -149,8 +267,12 @@ index 8df9dd1a..6803c85d 100644
 +  // build independent record and monitor lanes without decoding twice.
 +  void (*RemoteChannelAudioCallback)(void *userData, int useridx, int channelidx,
 +                                     const float *left, const float *right,
-+                                     int channel_count, int sample_offset, int len);
++                                     int channel_count, int sample_offset, int len,
++                                     short metadata_volume, float &live_send_gain);
 +  void *RemoteChannelAudio_User;
++
++  bool (*RemoteReceiveCallback)(void *userData, int useridx, const char *name);
++  void *RemoteReceive_User;
 +
 +  // Called only after a SERVER_CONFIG_CHANGE_NOTIFY has been parsed. This is
 +  // intentionally distinct from authentication/connection status.
@@ -160,7 +282,7 @@ index 8df9dd1a..6803c85d 100644
    WDL_Mutex m_remotechannel_rd_mutex;
  
    bool is_likely_lobby() const {
-@@ -260,7 +279,7 @@ protected:
+@@ -260,7 +286,7 @@ protected:
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -169,7 +291,7 @@ index 8df9dd1a..6803c85d 100644
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +289,7 @@ protected:
+@@ -270,6 +296,7 @@ protected:
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;
@@ -186,7 +308,7 @@ index 1db93026..d5821926 100644
        
  */
 +
-+/* Modified by Micah Rosenkind for MrNinjam on 2026-11-09:
++/* Modified by mrosenki for MrNinjam on 2026-11-09:
 +   serialize the process-global RNG state for concurrent plug-in instances. */
  
  /*

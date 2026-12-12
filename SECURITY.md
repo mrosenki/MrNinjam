@@ -2,18 +2,20 @@
 
 ## Development status
 
-MrNinjam `0.2.1` is a development-stage source-code preview. The project
-has not published an official binary release and does not currently designate
-any released version as supported for security updates. Reports against the
-current `main` source are still welcome and will be assessed on their merits.
+MrNinjam is in development. GitHub prereleases and CI artifacts are for
+testing. There are currently no versions designated for security updates.
+Security reports against the current `main` source and test builds are welcome.
+Include the version or commit, operating system, DAW, and plug-in format in
+your private report.
 
 ## Reporting a vulnerability
 
 Do not include vulnerability details, credentials, private server information,
 or personal data in a public issue.
 
-If GitHub displays **Report a vulnerability** for this repository, use that
-private reporting form. If it is unavailable, open a minimal public issue
+If **Report a vulnerability** is available under
+[Security advisories](https://github.com/mrosenki/MrNinjam/security/advisories),
+use that private reporting form. If it is unavailable, open a minimal public issue
 asking the maintainer to establish a private contact channel, without including
 the sensitive details.
 

@@ -1,5 +1,4 @@
 diff --git a/visage_widgets/text_editor.cpp b/visage_widgets/text_editor.cpp
-index dadc138..bf76aa0 100644
 --- a/visage_widgets/text_editor.cpp
 +++ b/visage_widgets/text_editor.cpp
 @@ -27,12 +27,12 @@
@@ -18,7 +17,7 @@ index dadc138..bf76aa0 100644
  
    VISAGE_THEME_IMPLEMENT_VALUE(TextEditor, TextEditorRounding, 5.0f);
    VISAGE_THEME_IMPLEMENT_VALUE(TextEditor, TextEditorMarginX, 9.0f);
-@@ -108,7 +108,7 @@ namespace visage {
+@@ -111,7 +111,7 @@
      canvas.setColor(background_color_id_);
      canvas.roundedRectangle(0, 0, width(), height(), background_rounding_);
      canvas.setColor(TextEditorBorder);
@@ -27,3 +26,1027 @@ index dadc138..bf76aa0 100644
    }
  
    void TextEditor::selectionRectangle(Canvas& canvas, float x, float y, float w, float h) const {
+diff --git a/visage_app/application_editor.h b/visage_app/application_editor.h
+--- a/visage_app/application_editor.h
++++ b/visage_app/application_editor.h
+@@ -59,6 +59,9 @@
+     void notifyContentsResized();
+     const Screenshot& takeScreenshot();
+     void setCanvasDetails();
++    void syncWindowGeometry(bool repaint = false);
++    void setUiScale(float scale);
++    float uiScale() const { return ui_scale_; }
+ 
+     void addToWindow(Window* window);
+     void setWindowless(int width, int height);
+@@ -107,6 +110,7 @@
+     }
+ 
+   private:
++    float ui_scale_ = 1.0f;
+     Window* window_ = nullptr;
+     FrameEventHandler event_handler_;
+     std::unique_ptr<Canvas> canvas_;
+diff --git a/visage_app/application_editor.cpp b/visage_app/application_editor.cpp
+--- a/visage_app/application_editor.cpp
++++ b/visage_app/application_editor.cpp
+@@ -33,8 +33,7 @@
+   TopLevelFrame::~TopLevelFrame() = default;
+ 
+   void TopLevelFrame::resized() {
+-    if (editor_->window())
+-      setDpiScale(editor_->window()->dpiScale());
++    setDpiScale(editor_->uiScale() * (editor_->window() ? editor_->window()->dpiScale() : 1.0f));
+ 
+     editor_->setNativeBounds(nativeLocalBounds());
+     editor_->setCanvasDetails();
+@@ -107,8 +106,39 @@
+   void ApplicationEditor::setCanvasDetails() {
+     canvas_->setDimensions(nativeWidth(), nativeHeight());
+ 
+-    if (window_)
+-      canvas_->setDpiScale(window_->dpiScale());
++    canvas_->setDpiScale(dpiScale());
++  }
++
++  void ApplicationEditor::setUiScale(float scale) {
++    if (scale <= 0 || scale == ui_scale_)
++      return;
++    ui_scale_ = scale;
++    const IBounds native_bounds = top_level_->nativeLocalBounds();
++    top_level_->setDpiScale(ui_scale_ * (window_ ? window_->dpiScale() : 1.0f));
++    top_level_->setNativeBounds(native_bounds);
++  }
++
++  void ApplicationEditor::syncWindowGeometry(bool repaint) {
++    if (!window_ || window_->clientWidth() <= 0 || window_->clientHeight() <= 0)
++      return;
++
++    const float scale = window_->dpiScale() * ui_scale_;
++    const IBounds bounds(0, 0, window_->clientWidth(), window_->clientHeight());
++    const bool changed = nativeLocalBounds() != bounds || dpiScale() != scale ||
++                         canvas_->dpiScale() != scale || canvas_->width() != bounds.width() ||
++                         canvas_->height() != bounds.height();
++    if (!changed && !repaint)
++      return;
++
++    if (top_level_->dpiScale() != scale || dpiScale() != scale)
++      top_level_->setDpiScale(scale);
++    top_level_->setNativeBounds(bounds);
++    // Reattachment can reuse the same top-level bounds while the editor's
++    // child layout or its newly paired canvas still uses the previous scale.
++    setNativeBounds(bounds);
++    computeLayout();
++    setCanvasDetails();
++    top_level_->redrawAll();
+   }
+ 
+   void ApplicationEditor::addToWindow(Window* window) {
+@@ -116,8 +146,7 @@
+ 
+     Renderer::instance().initialize(window_->initWindow(), window->globalDisplay());
+     canvas_->pairToWindow(window_->nativeHandle(), window->clientWidth(), window->clientHeight());
+-    top_level_->setDpiScale(window_->dpiScale());
+-    top_level_->setNativeBounds(0, 0, window->clientWidth(), window->clientHeight());
++    syncWindowGeometry(true);
+     window_->setFixedAspectRatio(fixed_aspect_ratio_ != 0.0f);
+ 
+     window_event_handler_ = std::make_unique<WindowEventHandler>(this, top_level_.get());
+diff --git a/visage_app/window_event_handler.h b/visage_app/window_event_handler.h
+--- a/visage_app/window_event_handler.h
++++ b/visage_app/window_event_handler.h
+@@ -41,8 +41,8 @@
+     void giveUpFocus(Frame* frame);
+ 
+     Point lastMousePosition() const { return last_mouse_position_; }
+-    IPoint convertToNative(const Point& point) const { return window_->convertToNative(point); }
+-    Point convertToLogical(const IPoint& point) const { return window_->convertToLogical(point); }
++    IPoint convertToNative(const Point& point) const;
++    Point convertToLogical(const IPoint& point) const;
+ 
+     MouseEvent mouseEvent(int x, int y, int button_state, int modifiers);
+     MouseEvent buttonMouseEvent(MouseButton button_id, int x, int y, int button_state, int modifiers);
+diff --git a/visage_app/window_event_handler.cpp b/visage_app/window_event_handler.cpp
+--- a/visage_app/window_event_handler.cpp
++++ b/visage_app/window_event_handler.cpp
+@@ -75,14 +75,14 @@
+   }
+ 
+   void WindowEventHandler::handleFocusGained() {
++    editor_->syncWindowGeometry(true);
+     if (keyboard_focused_frame_)
+       keyboard_focused_frame_->processFocusChanged(true, false);
+   }
+ 
+   void WindowEventHandler::handleResized(int width, int height) {
+     VISAGE_ASSERT(width >= 0 && height >= 0);
+-    content_frame_->setNativeBounds(0, 0, width, height);
+-    content_frame_->redraw();
++    editor_->syncWindowGeometry();
+   }
+ 
+   void WindowEventHandler::handleAdjustResize(int* width, int* height, bool horizontal_resize,
+@@ -91,6 +91,7 @@
+   }
+ 
+   void WindowEventHandler::handleWindowShown() {
++    editor_->syncWindowGeometry(true);
+     editor_->onShow().callback();
+   }
+ 
+@@ -210,6 +211,16 @@
+     bool result = temporary_frame_ != nullptr;
+     temporary_frame_ = nullptr;
+     return result;
++  }
++
++  IPoint WindowEventHandler::convertToNative(const Point& point) const {
++    const float scale = content_frame_->dpiScale();
++    return { static_cast<int>(std::round(point.x * scale)),
++             static_cast<int>(std::round(point.y * scale)) };
++  }
++
++  Point WindowEventHandler::convertToLogical(const IPoint& point) const {
++    return Point(point) * (1.0f / content_frame_->dpiScale());
+   }
+ 
+   MouseEvent WindowEventHandler::mouseEvent(int x, int y, int button_state, int modifiers) {
+diff --git a/visage_windowing/macos/windowing_macos.mm b/visage_windowing/macos/windowing_macos.mm
+--- a/visage_windowing/macos/windowing_macos.mm
++++ b/visage_windowing/macos/windowing_macos.mm
+@@ -336,14 +336,25 @@
+ }
+ 
+ - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {
+-  self.visage_window->handleNativeResize(size.width, size.height);
++  if (self.visage_window && size.width > 0 && size.height > 0) {
++    self.visage_window->resetBackingScale();
++    self.visage_window->handleNativeResize(size.width, size.height);
++  }
+ }
+ 
+ - (void)drawInMTKView:(MTKView*)view {
+-  if (!view.currentDrawable || !view.currentRenderPassDescriptor)
++  auto* window = self.visage_window;
++  id<CAMetalDrawable> drawable = view.currentDrawable;
++  if (!window || !drawable || !view.currentRenderPassDescriptor)
+     return;
+ 
+-  view.layer.contentsScale = self.visage_window->dpiScale();
++  const int width = static_cast<int>(drawable.texture.width);
++  const int height = static_cast<int>(drawable.texture.height);
++  if (width != window->clientWidth() || height != window->clientHeight()) {
++    window->resetBackingScale();
++    window->handleNativeResize(width, height);
++  }
++  view.layer.contentsScale = window->dpiScale();
+   [self drawWindow];
+ }
+ @end
+@@ -619,6 +630,9 @@
+ 
+ - (void)viewWillMoveToWindow:(NSWindow*)new_window {
+   [super viewWillMoveToWindow:new_window];
++  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
++  [center removeObserver:self name:NSWindowDidChangeOcclusionStateNotification object:nil];
++  [center removeObserver:self name:NSApplicationDidBecomeActiveNotification object:nil];
+ 
+   if (new_window) {
+     [new_window setAcceptsMouseMovedEvents:YES];
+@@ -627,19 +641,42 @@
+     if (self.visage_window)
+       self.visage_window->setParentWindow(new_window);
+ 
+-    [[NSNotificationCenter defaultCenter] addObserver:self
+-                                             selector:@selector(windowOcclusionChanged:)
+-                                                 name:NSWindowDidChangeOcclusionStateNotification
+-                                               object:new_window];
++    [center addObserver:self selector:@selector(windowOcclusionChanged:)
++                   name:NSWindowDidChangeOcclusionStateNotification object:new_window];
++    [center addObserver:self selector:@selector(applicationDidBecomeActive:)
++                   name:NSApplicationDidBecomeActiveNotification object:NSApp];
+   }
+   else if (self.visage_window)
+     self.visage_window->closeWindow();
+ }
+ 
++- (void)viewDidUnhide {
++  [super viewDidUnhide];
++  if (self.visage_window && self.window &&
++      (self.window.occlusionState & NSWindowOcclusionStateVisible)) {
++    self.visage_window->setVisible(true);
++    self.visage_window->resetBackingScale();
++    self.visage_window->handleWindowShown();
++  }
++}
++
+ - (void)windowOcclusionChanged:(NSNotification*)notification {
+   NSWindow* window = notification.object;
+-  if (self.visage_window)
+-    self.visage_window->setVisible(window.occlusionState & NSWindowOcclusionStateVisible);
++  if (self.visage_window) {
++    const bool visible = window.occlusionState & NSWindowOcclusionStateVisible;
++    self.visage_window->setVisible(visible);
++    if (visible) self.visage_window->handleWindowShown();
++  }
++}
++
++- (void)applicationDidBecomeActive:(NSNotification*)notification {
++  if (self.visage_window && self.window &&
++      (self.window.occlusionState & NSWindowOcclusionStateVisible) &&
++      !self.hiddenOrHasHiddenAncestor) {
++    self.visage_window->setVisible(true);
++    self.visage_window->resetBackingScale();
++    self.visage_window->handleFocusGained();
++  }
+ }
+ 
+ - (std::vector<std::string>)dropFileList:(id<NSDraggingInfo>)sender {
+diff --git a/visage_graphics/canvas.h b/visage_graphics/canvas.h
+--- a/visage_graphics/canvas.h
++++ b/visage_graphics/canvas.h
+@@ -524,10 +524,13 @@
+       saveState();
+       state_.x = 0;
+       state_.y = 0;
++      // Regions store framebuffer pixels, even when drawing commands use
++      // logical coordinates. Do not scale their clip a second time.
++      setNativePixelScale();
++      setClampBounds(0, 0, region->width(), region->height());
+       setLogicalPixelScale();
+       state_.brush = nullptr;
+       state_.blend_mode = BlendMode::Alpha;
+-      setClampBounds(0, 0, region->width(), region->height());
+       state_.current_region = region;
+     }
+ 
+diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
+--- a/visage_ui/popup_menu.cpp
++++ b/visage_ui/popup_menu.cpp
+@@ -25,17 +25,17 @@
+ #include "visage_graphics/theme.h"
+ 
+ namespace visage {
+-  VISAGE_THEME_COLOR(PopupMenuBackground, 0xff262a2e);
+-  VISAGE_THEME_COLOR(PopupMenuBorder, 0xff606265);
+-  VISAGE_THEME_COLOR(PopupMenuText, 0xffeeeeee);
+-  VISAGE_THEME_COLOR(PopupMenuDisabledText, 0xff888888);
+-  VISAGE_THEME_COLOR(PopupMenuSelection, 0xffaa88ff);
+-  VISAGE_THEME_COLOR(PopupMenuSelectionText, 0xffffffff);
+-
+-  VISAGE_THEME_VALUE(PopupOptionHeight, 22.0f);
++  VISAGE_THEME_COLOR(PopupMenuBackground, 0xff172c36);
++  VISAGE_THEME_COLOR(PopupMenuBorder, 0xff46646e);
++  VISAGE_THEME_COLOR(PopupMenuText, 0xffeaf2f4);
++  VISAGE_THEME_COLOR(PopupMenuDisabledText, 0xff819ba6);
++  VISAGE_THEME_COLOR(PopupMenuSelection, 0xff274853);
++  VISAGE_THEME_COLOR(PopupMenuSelectionText, 0xffeaf2f4);
++
++  VISAGE_THEME_VALUE(PopupOptionHeight, 26.0f);
+   VISAGE_THEME_VALUE(PopupMinWidth, 175.0f);
+   VISAGE_THEME_VALUE(PopupTextPadding, 9.0f);
+-  VISAGE_THEME_VALUE(PopupFontSize, 14.0f);
++  VISAGE_THEME_VALUE(PopupFontSize, 12.0f);
+   VISAGE_THEME_VALUE(PopupSelectionPadding, 4.0f);
+ 
+   void PopupMenu::show(Frame* source, Point position) {
+diff --git a/visage_ui/frame.h b/visage_ui/frame.h
+--- a/visage_ui/frame.h
++++ b/visage_ui/frame.h
+@@ -285,6 +285,9 @@
+     Bounds localBounds() const { return { 0.0f, 0.0f, width(), height() }; }
+     IBounds nativeLocalBounds() const { return { 0, 0, nativeWidth(), nativeHeight() }; }
+     Point positionInWindow() const;
++    float windowScale() const;
++    Point fromWindow(Point point) const;
++    void setSubtreeScale(float scale);
+     Bounds relativeBounds(const Frame* other) const;
+ 
+     bool acceptsKeystrokes() const { return accepts_keystrokes_; }
+@@ -306,6 +309,7 @@
+     void drawToRegion(Canvas& canvas);
+ 
+     void setDpiScale(float dpi_scale) {
++      dpi_scale *= subtree_scale_;
+       bool changed = dpi_scale_ != dpi_scale;
+       dpi_scale_ = dpi_scale;
+ 
+@@ -464,6 +468,7 @@
+     FrameEventHandler* event_handler_ = nullptr;
+ 
+     float dpi_scale_ = 1.0f;
++    float subtree_scale_ = 1.0f;
+     Palette* palette_ = nullptr;
+     theme::OverrideId palette_override_;
+     bool initialized_ = false;
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -130,19 +130,16 @@
+ 
+   Frame* Frame::frameAtPoint(Point point) {
+     if (pass_mouse_events_to_children_) {
+-      for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
+-        auto& child = *it;
+-        if (child->isOnTop() && child->isVisible() && child->containsPoint(point)) {
+-          Frame* result = child->frameAtPoint(point - child->topLeft());
+-          if (result)
+-            return result;
+-        }
+-      }
+-      for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
+-        auto& child = *it;
+-        if (!child->isOnTop() && child->isVisible() && child->containsPoint(point)) {
+-          Frame* result = child->frameAtPoint(point - child->topLeft());
+-          if (result)
++      const Point native_point = point * dpi_scale_;
++      for (bool on_top : { true, false }) {
++        for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
++          auto* child = *it;
++          if (child->isOnTop() != on_top || !child->isVisible() ||
++              !Bounds(child->native_bounds_).contains(native_point))
++            continue;
++          const auto local = (native_point - Point(child->native_bounds_.topLeft())) *
++                             (1.0f / child->dpiScale());
++          if (auto* result = child->frameAtPoint(local))
+             return result;
+         }
+       }
+@@ -255,23 +252,51 @@
+     child->setNativeBounds(x, y, w, h);
+   }
+ 
++  void Frame::setSubtreeScale(float scale) {
++    if (!(scale > 0) || scale == subtree_scale_)
++      return;
++    const auto viewport = native_bounds_;
++    const float inherited_scale = dpi_scale_ / subtree_scale_;
++    subtree_scale_ = scale;
++    setDpiScale(inherited_scale);
++    setNativeBounds(viewport);
++
++    // Refresh manually positioned descendants as well as flex children.
++    auto refresh = [](auto&& self, Frame* frame) -> void {
++      for (auto* child : frame->children_) {
++        child->setBounds(child->bounds());
++        self(self, child);
++      }
++    };
++    refresh(refresh, this);
++  }
++
++  float Frame::windowScale() const {
++    const Frame* root = this;
++    while (root->parent_)
++      root = root->parent_;
++    return dpi_scale_ / root->dpi_scale_;
++  }
++
+   Point Frame::positionInWindow() const {
+-    Point global_position = topLeft();
+-    Frame* frame = parent_;
+-    while (frame) {
+-      global_position = global_position + frame->topLeft();
++    const Frame* frame = this;
++    Point position;
++    while (frame->parent_) {
++      position = position + Point(frame->native_bounds_.topLeft());
+       frame = frame->parent_;
+     }
+-
+-    return global_position;
++    position = position + Point(frame->native_bounds_.topLeft());
++    return position * (1.0f / frame->dpi_scale_);
++  }
++
++  Point Frame::fromWindow(Point point) const {
++    return (point - positionInWindow()) * (1.0f / windowScale());
+   }
+ 
+   Bounds Frame::relativeBounds(const Frame* other) const {
+-    Point position = positionInWindow();
+-    Point other_position = other->positionInWindow();
+-    float width = other->bounds().width();
+-    float height = other->bounds().height();
+-    return { other_position.x - position.x, other_position.y - position.y, width, height };
++    const auto origin = fromWindow(other->positionInWindow());
++    const float scale = other->windowScale() / windowScale();
++    return { origin.x, origin.y, other->width() * scale, other->height() * scale };
+   }
+ 
+   bool Frame::tryFocusTextReceiver() {
+@@ -345,6 +370,8 @@
+       return;
+     }
+ 
++    const float old_scale = canvas.dpiScale();
++    canvas.setDpiScale(dpi_scale_);
+     canvas.beginRegion(&region_);
+ 
+     if (!palette_override_.isDefault())
+@@ -359,6 +386,7 @@
+       canvas.fill(0, 0, width(), height());
+     }
+     canvas.endRegion();
++    canvas.setDpiScale(old_scale);
+   }
+ 
+   void Frame::destroyChildren() {
+diff --git a/visage_ui/events.cpp b/visage_ui/events.cpp
+--- a/visage_ui/events.cpp
++++ b/visage_ui/events.cpp
+@@ -90,7 +90,7 @@
+ 
+   MouseEvent MouseEvent::relativeTo(const Frame* new_frame) const {
+     MouseEvent copy = *this;
+-    copy.position = copy.window_position - new_frame->positionInWindow();
++    copy.position = new_frame->fromWindow(copy.window_position);
+     copy.event_frame = new_frame;
+     return copy;
+   }
+diff --git a/visage_app/window_event_handler.cpp b/visage_app/window_event_handler.cpp
+--- a/visage_app/window_event_handler.cpp
++++ b/visage_app/window_event_handler.cpp
+@@ -253,7 +253,7 @@
+     if (hovered_frame == nullptr)
+       current_hit_test_ = HitTestResult::Client;
+     else {
+-      Point position = window_position - hovered_frame->positionInWindow();
++      Point position = hovered_frame->fromWindow(window_position);
+       current_hit_test_ = hovered_frame->hitTest(position);
+     }
+     return current_hit_test_;
+@@ -265,7 +265,7 @@
+       return;
+ 
+     if (mouse_down_frame_) {
+-      mouse_event.position = mouse_event.window_position - mouse_down_frame_->positionInWindow();
++      mouse_event.position = mouse_down_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_down_frame_;
+       mouse_down_frame_->processMouseDrag(mouse_event);
+       return;
+@@ -274,13 +274,13 @@
+     temporary_frame_ = content_frame_->frameAtPoint(mouse_event.window_position);
+     if (temporary_frame_ != mouse_hovered_frame_) {
+       if (mouse_hovered_frame_) {
+-        mouse_event.position = mouse_event.window_position - mouse_hovered_frame_->positionInWindow();
++        mouse_event.position = mouse_hovered_frame_->fromWindow(mouse_event.window_position);
+         mouse_event.event_frame = mouse_hovered_frame_;
+         mouse_hovered_frame_->processMouseExit(mouse_event);
+       }
+ 
+       if (temporary_frame_) {
+-        mouse_event.position = mouse_event.window_position - temporary_frame_->positionInWindow();
++        mouse_event.position = temporary_frame_->fromWindow(mouse_event.window_position);
+         mouse_event.event_frame = temporary_frame_;
+         temporary_frame_->processMouseEnter(mouse_event);
+       }
+@@ -288,7 +288,7 @@
+       temporary_frame_ = nullptr;
+     }
+     else if (mouse_hovered_frame_) {
+-      mouse_event.position = mouse_event.window_position - mouse_hovered_frame_->positionInWindow();
++      mouse_event.position = mouse_hovered_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_hovered_frame_;
+       mouse_hovered_frame_->processMouseMove(mouse_event);
+     }
+@@ -313,7 +313,7 @@
+       keyboard_focused_frame_->processFocusChanged(true, true);
+ 
+     if (mouse_down_frame_) {
+-      mouse_event.position = mouse_event.window_position - mouse_down_frame_->positionInWindow();
++      mouse_event.position = mouse_down_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_down_frame_;
+       mouse_down_frame_->processMouseDown(mouse_event);
+     }
+@@ -328,7 +328,7 @@
+     bool exited = mouse_hovered_frame_ != mouse_down_frame_;
+ 
+     if (mouse_down_frame_) {
+-      mouse_event.position = mouse_event.window_position - mouse_down_frame_->positionInWindow();
++      mouse_event.position = mouse_down_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_down_frame_;
+       auto frame = mouse_down_frame_;
+       mouse_down_frame_ = nullptr;
+@@ -350,7 +350,7 @@
+     if (mouse_hovered_frame_) {
+       MouseEvent mouse_event = mouseEvent(last_mouse_position_.x, last_mouse_position_.y,
+                                           button_state, modifiers);
+-      mouse_event.position = mouse_event.window_position - mouse_hovered_frame_->positionInWindow();
++      mouse_event.position = mouse_hovered_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_hovered_frame_;
+       mouse_hovered_frame_->processMouseExit(mouse_event);
+       mouse_hovered_frame_ = nullptr;
+@@ -377,7 +377,7 @@
+           temporary_frame_ = temporary_frame_->parent();
+ 
+         if (temporary_frame_) {
+-          mouse_event.position = mouse_event.window_position - temporary_frame_->positionInWindow();
++          mouse_event.position = temporary_frame_->fromWindow(mouse_event.window_position);
+           used = temporary_frame_->processMouseWheel(mouse_event);
+           if (temporary_frame_)
+             temporary_frame_ = temporary_frame_->parent();
+diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
+--- a/visage_ui/popup_menu.cpp
++++ b/visage_ui/popup_menu.cpp
+@@ -264,12 +264,13 @@
+     int w = lists_[0].renderWidth();
+ 
+     Bounds window_bounds = parent_->relativeBounds(source);
+-    int x = point.x == PopupMenu::kNotSet ? window_bounds.x() : window_bounds.x() + point.x;
+-    int y = point.y == PopupMenu::kNotSet ? window_bounds.bottom() : window_bounds.y() + point.y;
++    const float source_scale = source->windowScale() / parent_->windowScale();
++    int x = point.x == PopupMenu::kNotSet ? window_bounds.x() : window_bounds.x() + point.x * source_scale;
++    int y = point.y == PopupMenu::kNotSet ? window_bounds.bottom() : window_bounds.y() + point.y * source_scale;
+     int bottom = y + h;
+     int right = x + w;
+     if (bottom > height()) {
+-      int top = point.y == PopupMenu::kNotSet ? window_bounds.y() : point.y;
++      int top = point.y == PopupMenu::kNotSet ? window_bounds.y() : window_bounds.y() + point.y * source_scale;
+       y = std::max(0, top - h);
+     }
+     if (right > width())
+diff --git a/visage_windowing/macos/windowing_macos.mm b/visage_windowing/macos/windowing_macos.mm
+--- a/visage_windowing/macos/windowing_macos.mm
++++ b/visage_windowing/macos/windowing_macos.mm
+@@ -355,6 +355,12 @@
+     window->handleNativeResize(width, height);
+   }
+   view.layer.contentsScale = window->dpiScale();
++  // Embedded hosts can expose a view without sending a visibility notification.
++  if (!window->isVisible() && view.window && !view.hiddenOrHasHiddenAncestor &&
++      (view.window.occlusionState & NSWindowOcclusionStateVisible)) {
++    window->setVisible(true);
++    window->handleWindowShown();
++  }
+   [self drawWindow];
+ }
+ @end
+@@ -633,6 +639,8 @@
+   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+   [center removeObserver:self name:NSWindowDidChangeOcclusionStateNotification object:nil];
+   [center removeObserver:self name:NSApplicationDidBecomeActiveNotification object:nil];
++  [center removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
++  [center removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+ 
+   if (new_window) {
+     [new_window setAcceptsMouseMovedEvents:YES];
+@@ -643,40 +651,55 @@
+ 
+     [center addObserver:self selector:@selector(windowOcclusionChanged:)
+                    name:NSWindowDidChangeOcclusionStateNotification object:new_window];
+-    [center addObserver:self selector:@selector(applicationDidBecomeActive:)
++    [center addObserver:self selector:@selector(refreshWindowFocus:)
+                    name:NSApplicationDidBecomeActiveNotification object:NSApp];
++    [center addObserver:self selector:@selector(refreshWindowFocus:)
++                   name:NSWindowDidBecomeKeyNotification object:new_window];
++    [center addObserver:self selector:@selector(windowDidResignKey:)
++                   name:NSWindowDidResignKeyNotification object:new_window];
+   }
+   else if (self.visage_window)
+     self.visage_window->closeWindow();
+ }
+ 
++- (void)refreshWindowPresentation {
++  auto* window = self.visage_window;
++  if (!window) return;
++  const bool was_visible = window->isVisible();
++  const bool visible = self.window && !self.hiddenOrHasHiddenAncestor &&
++                       (self.window.occlusionState & NSWindowOcclusionStateVisible);
++  window->setVisible(visible);
++  if (visible) {
++    window->resetBackingScale();
++    window->handleWindowShown();
++  } else if (was_visible) {
++    window->handleWindowHidden();
++  }
++}
++
++- (void)viewDidHide {
++  [super viewDidHide];
++  [self refreshWindowPresentation];
++}
++
+ - (void)viewDidUnhide {
+   [super viewDidUnhide];
+-  if (self.visage_window && self.window &&
+-      (self.window.occlusionState & NSWindowOcclusionStateVisible)) {
+-    self.visage_window->setVisible(true);
+-    self.visage_window->resetBackingScale();
+-    self.visage_window->handleWindowShown();
+-  }
++  [self refreshWindowPresentation];
+ }
+ 
+ - (void)windowOcclusionChanged:(NSNotification*)notification {
+-  NSWindow* window = notification.object;
+-  if (self.visage_window) {
+-    const bool visible = window.occlusionState & NSWindowOcclusionStateVisible;
+-    self.visage_window->setVisible(visible);
+-    if (visible) self.visage_window->handleWindowShown();
+-  }
+-}
+-
+-- (void)applicationDidBecomeActive:(NSNotification*)notification {
+-  if (self.visage_window && self.window &&
+-      (self.window.occlusionState & NSWindowOcclusionStateVisible) &&
+-      !self.hiddenOrHasHiddenAncestor) {
+-    self.visage_window->setVisible(true);
+-    self.visage_window->resetBackingScale();
++  [self refreshWindowPresentation];
++}
++
++- (void)refreshWindowFocus:(NSNotification*)notification {
++  [self refreshWindowPresentation];
++  if (self.visage_window && self.visage_window->isVisible() && self.window.isKeyWindow)
+     self.visage_window->handleFocusGained();
+-  }
++}
++
++- (void)windowDidResignKey:(NSNotification*)notification {
++  if (self.visage_window)
++    self.visage_window->handleFocusLost();
+ }
+ 
+ - (std::vector<std::string>)dropFileList:(id<NSDraggingInfo>)sender {
+diff --git a/visage_app/window_event_handler.cpp b/visage_app/window_event_handler.cpp
+--- a/visage_app/window_event_handler.cpp
++++ b/visage_app/window_event_handler.cpp
+@@ -63,14 +63,23 @@
+   void WindowEventHandler::handleFocusLost() {
+     if (keyboard_focused_frame_)
+       keyboard_focused_frame_->processFocusChanged(false, false);
+-    if (mouse_down_frame_) {
+-      mouse_down_frame_->processMouseUp(mouseEvent(last_mouse_position_.x, last_mouse_position_.y, 0, 0));
++    cancelPointerInteraction();
++  }
++
++  void WindowEventHandler::cancelPointerInteraction() {
++    MouseEvent event;
++    event.window_position = last_mouse_position_;
++    if (auto* pressed = mouse_down_frame_) {
+       mouse_down_frame_ = nullptr;
+-    }
+-    if (mouse_hovered_frame_) {
+-      mouse_hovered_frame_->processMouseExit(mouseEvent(last_mouse_position_.x,
+-                                                        last_mouse_position_.y, 0, 0));
++      event.position = pressed->fromWindow(event.window_position);
++      event.event_frame = pressed;
++      pressed->processMouseUp(event);
++    }
++    if (auto* hovered = mouse_hovered_frame_) {
+       mouse_hovered_frame_ = nullptr;
++      event.position = hovered->fromWindow(event.window_position);
++      event.event_frame = hovered;
++      hovered->processMouseExit(event);
+     }
+   }
+ 
+@@ -96,6 +105,7 @@
+   }
+ 
+   void WindowEventHandler::handleWindowHidden() {
++    handleFocusLost();
+     editor_->onHide().callback();
+   }
+ 
+@@ -264,6 +274,10 @@
+     if (window_->mouseRelativeMode() && mouse_event.relative_position == Point(0, 0))
+       return;
+ 
++    // A host can eat the release when it switches views during a drag.
++    // Recover on the next ordinary pointer motion even if focus events were missed.
++    if (mouse_down_frame_ && button_state == 0)
++      cancelPointerInteraction();
+     if (mouse_down_frame_) {
+       mouse_event.position = mouse_down_frame_->fromWindow(mouse_event.window_position);
+       mouse_event.event_frame = mouse_down_frame_;
+diff --git a/visage_app/window_event_handler.h b/visage_app/window_event_handler.h
+--- a/visage_app/window_event_handler.h
++++ b/visage_app/window_event_handler.h
+@@ -39,6 +39,7 @@
+     Frame* contentFrame() const { return content_frame_; }
+     void setKeyboardFocus(Frame* frame);
+     void giveUpFocus(Frame* frame);
++    void cancelPointerInteraction();
+ 
+     Point lastMousePosition() const { return last_mouse_position_; }
+     IPoint convertToNative(const Point& point) const;
+diff --git a/visage_ui/frame.h b/visage_ui/frame.h
+--- a/visage_ui/frame.h
++++ b/visage_ui/frame.h
+@@ -256,6 +256,9 @@
+     void computeLayout(Frame* child);
+     const Bounds& bounds() const { return bounds_; }
+     void setTopLeft(float x, float y) { setBounds(x, y, width(), height()); }
++
++    // Translate a laid-out frame without resizing or rebuilding its drawing.
++    void moveTo(float x, float y);
+     Point topLeft() const { return { bounds_.x(), bounds_.y() }; }
+ 
+     bool hasLayout() const { return layout_ != nullptr; }
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -178,6 +178,22 @@
+     redraw();
+   }
+ 
++  void Frame::moveTo(float x, float y) {
++    const Bounds bounds(x, y, width(), height());
++    const auto native = (bounds * dpi_scale_).round();
++    if (native.width() != nativeWidth() || native.height() != nativeHeight()) {
++      setBounds(bounds);
++      return;
++    }
++    bounds_ = bounds;
++    if (native == native_bounds_)
++      return;
++    native_bounds_ = native;
++    region_.setBounds(native.x(), native.y(), native.width(), native.height());
++    if (parent_)
++      parent_->on_child_bounds_changed_.callback(this);
++  }
++
+   void Frame::setNativeBounds(IBounds native_bounds) {
+     setBounds(Bounds(native_bounds) * (1.0f / dpi_scale_));
+   }
+diff --git a/visage_app/application_editor.h b/visage_app/application_editor.h
+--- a/visage_app/application_editor.h
++++ b/visage_app/application_editor.h
+@@ -51,6 +51,7 @@
+     ApplicationEditor();
+     ~ApplicationEditor() override;
+ 
++    auto& onRenderFrame() { return on_render_frame_; }
+     auto& onShow() { return on_show_; }
+     auto& onHide() { return on_hide_; }
+     auto& onCloseRequested() { return on_close_requested_; }
+@@ -117,6 +118,7 @@
+     std::unique_ptr<TopLevelFrame> top_level_;
+ 
+     std::unique_ptr<WindowEventHandler> window_event_handler_;
++    CallbackList<void(double)> on_render_frame_;
+     CallbackList<void()> on_show_;
+     CallbackList<void()> on_hide_;
+     CallbackList<bool()> on_close_requested_;
+diff --git a/visage_app/application_editor.cpp b/visage_app/application_editor.cpp
+--- a/visage_app/application_editor.cpp
++++ b/visage_app/application_editor.cpp
+@@ -155,6 +155,8 @@
+     window_->setDrawCallback([this](double time) {
+       canvas_->updateTime(time);
+       EventManager::instance().checkEventTimers();
++      if (window_->isVisible())
++        on_render_frame_.callback(time);
+       drawWindow();
+     });
+ 
+diff --git a/visage_graphics/canvas.h b/visage_graphics/canvas.h
+--- a/visage_graphics/canvas.h
++++ b/visage_graphics/canvas.h
+@@ -97,6 +97,14 @@
+     void setLogicalPixelScale() { state_.scale = dpi_scale_; }
+ 
+     float dpiScale() const { return dpi_scale_; }
++
++    void setPressedPointer(Point point, bool active) {
++      pressed_pointer_ = point;
++      pointer_pressed_ = active;
++    }
++    bool pointerPressedIn(Bounds bounds) const {
++      return pointer_pressed_ && bounds.contains(pressed_pointer_);
++    }
+     void updateTime(double time);
+     double time() const { return render_time_; }
+     double deltaTime() const { return delta_time_; }
+@@ -812,6 +820,8 @@
+     State state_;
+ 
+     GradientAtlas gradient_atlas_;
++    Point pressed_pointer_;
++    bool pointer_pressed_ = false;
+     PathAtlas path_atlas_;
+     ImageAtlas image_atlas_;
+     ImageAtlas data_atlas_;
+diff --git a/visage_ui/frame.h b/visage_ui/frame.h
+--- a/visage_ui/frame.h
++++ b/visage_ui/frame.h
+@@ -376,8 +376,21 @@
+ 
+     void processMouseEnter(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseEnter); }
+     void processMouseExit(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseExit); }
+-    void processMouseDown(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseDown); }
+-    void processMouseUp(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseUp); }
++    void processMouseDown(const MouseEvent& e) {
++      if (e.isLeftButton()) {
++        pointer_pressed_ = true;
++        pressed_pointer_ = e.position;
++        redraw();
++      }
++      propagateMouseEvent(e, &Frame::onMouseDown);
++    }
++    void processMouseUp(const MouseEvent& e) {
++      if (pointer_pressed_) {
++        pointer_pressed_ = false;
++        redraw();
++      }
++      propagateMouseEvent(e, &Frame::onMouseUp);
++    }
+     void processMouseMove(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseMove); }
+     void processMouseDrag(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseDrag); }
+     bool processMouseWheel(const MouseEvent& e) { return on_mouse_wheel_.callback(e); }
+@@ -472,6 +485,8 @@
+ 
+     float dpi_scale_ = 1.0f;
+     float subtree_scale_ = 1.0f;
++    Point pressed_pointer_;
++    bool pointer_pressed_ = false;
+     Palette* palette_ = nullptr;
+     theme::OverrideId palette_override_;
+     bool initialized_ = false;
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -395,7 +395,9 @@
+     if (palette_)
+       canvas.setPalette(palette_);
+ 
++    canvas.setPressedPointer(pressed_pointer_, pointer_pressed_);
+     on_draw_.callback(canvas);
++    canvas.setPressedPointer({}, false);
+     if (alpha_transparency_ != 1.0f) {
+       canvas.setBlendMode(BlendMode::Mult);
+       canvas.setColor(Color(0xffffffff).withAlpha(alpha_transparency_));
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -44,6 +44,8 @@
+       return;
+ 
+     drawing_ = drawing;
++    if (!drawing_)
++      pointer_pressed_ = false;
+     if (drawing_)
+       redraw();
+     else
+@@ -414,6 +416,7 @@
+   }
+ 
+   void Frame::eraseChild(Frame* child) {
++    child->pointer_pressed_ = false;
+     child->parent_ = nullptr;
+     child->setEventHandler(nullptr);
+     region_.removeRegion(child->region());
+diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
+--- a/visage_ui/popup_menu.cpp
++++ b/visage_ui/popup_menu.cpp
+@@ -53,9 +53,11 @@
+   float PopupList::renderWidth() const {
+     float width = paletteValue(PopupMinWidth);
+     float x_padding = paletteValue(PopupSelectionPadding) + paletteValue(PopupTextPadding);
++    const auto font = font_.withDpiScale(dpiScale());
+     for (const PopupMenu& option : options_) {
+-      float string_width = font_.stringWidth(option.name().c_str(), option.name().size()) + 2 * x_padding;
+-      width = std::max(width, string_width);
++      const float accessory = option.hasOptions() || option.selected() ? 14.0f : 0.0f;
++      const float string_width = font.stringWidth(option.name().c_str(), option.name().size());
++      width = std::max(width, string_width + 2 * x_padding + accessory);
+     }
+ 
+     return width;
+@@ -139,13 +141,22 @@
+ 
+           int popup_font_size = paletteValue(PopupFontSize);
+           Font font = font_.withSize(popup_font_size);
+-          canvas.text(options_[i].name(), font, Font::kLeft, x_padding, y, width(), option_height);
+-
+-          if (options_[i].hasOptions()) {
++          const bool submenu = options_[i].hasOptions();
++          const bool checked = options_[i].selected() && !submenu;
++          const float accessory = submenu || checked ? 14.0f : 0.0f;
++          canvas.text(options_[i].name(), font, Font::kLeft, x_padding, y,
++                      width() - 2 * x_padding - accessory, option_height);
++
++          if (submenu) {
+             int triangle_width = popup_font_size * kTriangleWidthRatio;
+             int triangle_x = width() - x_padding - triangle_width;
+             int triangle_y = y + option_height / 2 - triangle_width;
+             canvas.triangleRight(triangle_x, triangle_y, triangle_width);
++          } else if (checked) {
++            const float check_x = width() - x_padding - 9.0f;
++            const float mid = y + option_height * 0.5f;
++            canvas.segment(check_x, mid, check_x + 3, mid + 3, 1.4f, true);
++            canvas.segment(check_x + 3, mid + 3, check_x + 9, mid - 4, 1.4f, true);
+           }
+         }
+       }
+diff --git a/visage_graphics/canvas.h b/visage_graphics/canvas.h
+--- a/visage_graphics/canvas.h
++++ b/visage_graphics/canvas.h
+@@ -105,6 +105,16 @@
+     bool pointerPressedIn(Bounds bounds) const {
+       return pointer_pressed_ && bounds.contains(pressed_pointer_);
+     }
++    void setHoverPointer(Point point, bool active, std::vector<Bounds>* bounds = nullptr) {
++      hover_bounds_ = bounds;
++      hover_pointer_ = point;
++      pointer_hovered_ = active;
++    }
++    bool pointerHoveredIn(Bounds bounds) const {
++      if (hover_bounds_)
++        hover_bounds_->push_back(bounds);
++      return pointer_hovered_ && bounds.contains(hover_pointer_);
++    }
+     void updateTime(double time);
+     double time() const { return render_time_; }
+     double deltaTime() const { return delta_time_; }
+@@ -820,6 +830,9 @@
+     State state_;
+ 
+     GradientAtlas gradient_atlas_;
++    Point hover_pointer_;
++    bool pointer_hovered_ = false;
++    std::vector<Bounds>* hover_bounds_ = nullptr;
+     Point pressed_pointer_;
+     bool pointer_pressed_ = false;
+     PathAtlas path_atlas_;
+diff --git a/visage_ui/frame.h b/visage_ui/frame.h
+--- a/visage_ui/frame.h
++++ b/visage_ui/frame.h
+@@ -374,8 +374,14 @@
+         event_handler_->set_clipboard_text(text);
+     }
+ 
+-    void processMouseEnter(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseEnter); }
+-    void processMouseExit(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseExit); }
++    void processMouseEnter(const MouseEvent& e) {
++      updateHover(e.position, true);
++      propagateMouseEvent(e, &Frame::onMouseEnter);
++    }
++    void processMouseExit(const MouseEvent& e) {
++      updateHover({}, false);
++      propagateMouseEvent(e, &Frame::onMouseExit);
++    }
+     void processMouseDown(const MouseEvent& e) {
+       if (e.isLeftButton()) {
+         pointer_pressed_ = true;
+@@ -391,7 +397,10 @@
+       }
+       propagateMouseEvent(e, &Frame::onMouseUp);
+     }
+-    void processMouseMove(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseMove); }
++    void processMouseMove(const MouseEvent& e) {
++      updateHover(e.position, true);
++      propagateMouseEvent(e, &Frame::onMouseMove);
++    }
+     void processMouseDrag(const MouseEvent& e) { propagateMouseEvent(e, &Frame::onMouseDrag); }
+     bool processMouseWheel(const MouseEvent& e) { return on_mouse_wheel_.callback(e); }
+     void processFocusChanged(bool is_focused, bool was_clicked) {
+@@ -485,6 +494,10 @@
+ 
+     float dpi_scale_ = 1.0f;
+     float subtree_scale_ = 1.0f;
++    void updateHover(Point point, bool active);
++    Point hover_pointer_;
++    bool pointer_hovered_ = false;
++    std::vector<Bounds> hover_bounds_;
+     Point pressed_pointer_;
+     bool pointer_pressed_ = false;
+     Palette* palette_ = nullptr;
+diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
+--- a/visage_ui/frame.cpp
++++ b/visage_ui/frame.cpp
+@@ -397,9 +397,12 @@
+     if (palette_)
+       canvas.setPalette(palette_);
+ 
++    hover_bounds_.clear();
++    canvas.setHoverPointer(hover_pointer_, pointer_hovered_, &hover_bounds_);
+     canvas.setPressedPointer(pressed_pointer_, pointer_pressed_);
+     on_draw_.callback(canvas);
+     canvas.setPressedPointer({}, false);
++    canvas.setHoverPointer({}, false);
+     if (alpha_transparency_ != 1.0f) {
+       canvas.setBlendMode(BlendMode::Mult);
+       canvas.setColor(Color(0xffffffff).withAlpha(alpha_transparency_));
+@@ -415,7 +418,19 @@
+       child->destroy();
+   }
+ 
++  void Frame::updateHover(Point point, bool active) {
++    const bool changed = std::any_of(hover_bounds_.begin(), hover_bounds_.end(), [&](Bounds bounds) {
++      return (active && bounds.contains(point)) !=
++             (pointer_hovered_ && bounds.contains(hover_pointer_));
++    });
++    hover_pointer_ = point;
++    pointer_hovered_ = active;
++    if (changed)
++      redraw();
++  }
++
+   void Frame::eraseChild(Frame* child) {
++    child->pointer_hovered_ = false;
+     child->pointer_pressed_ = false;
+     child->parent_ = nullptr;
+     child->setEventHandler(nullptr);

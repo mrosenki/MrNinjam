@@ -32,6 +32,12 @@ std::string BrowseForFolder(const std::string&,
 }
 
 void RevealInFileBrowser(const std::string& path) {
+  const auto item = std::filesystem::path(path);
+  std::error_code error;
+  if (std::filesystem::is_directory(item, error)) {
+    ShellExecuteW(nullptr, L"open", item.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return;
+  }
   const std::wstring argument =
       L"/select,\"" + std::filesystem::path(path).wstring() + L"\"";
   ShellExecuteW(nullptr, L"open", L"explorer.exe", argument.c_str(), nullptr, SW_SHOWNORMAL);

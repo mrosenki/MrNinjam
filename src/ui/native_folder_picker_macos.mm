@@ -38,8 +38,12 @@ void RevealInFileBrowser(const std::string& path) {
     NSString* value = [NSString stringWithUTF8String:path.c_str()];
     if (value == nil)
       return;
-    [[NSWorkspace sharedWorkspace]
-        activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:value]]];
+    NSURL* url = [NSURL fileURLWithPath:value];
+    BOOL directory = NO;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:value isDirectory:&directory] && directory)
+      [[NSWorkspace sharedWorkspace] openURL:url];
+    else
+      [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[url]];
   }
 }
 

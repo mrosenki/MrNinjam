@@ -307,9 +307,22 @@ class FixtureServer {
             }
             break;
           }
-          case MESSAGE_CLIENT_SET_CHANNEL_INFO:
+          case MESSAGE_CLIENT_SET_CHANNEL_INFO: {
             channel_updates_.fetch_add(1, std::memory_order_relaxed);
+            mpb_client_set_channel_info channels;
+            const char* name = nullptr;
+            short volume = 0;
+            int pan = 0;
+            int flags = 0;
+            if (!channels.parse(raw) && channels.parse_get_rec(0, &name, &volume, &pan, &flags) > 0 &&
+                volume != echoed_live_send_volume_) {
+              echoed_live_send_volume_ = volume;
+              mpb_server_userinfo_change_notify users;
+              users.build_add_rec(1, 0, volume, 0, 0, "peer", "Normal");
+              Send(&connection, users.build());
+            }
             break;
+          }
           case MESSAGE_CLIENT_UPLOAD_INTERVAL_WRITE: {
             mpb_client_upload_interval_write upload;
             if (!upload.parse(raw)) {
@@ -397,6 +410,7 @@ class FixtureServer {
   std::atomic<int> bpi_votes_{0};
   std::atomic<int> upload_begins_{0};
   std::atomic<int> channel_updates_{0};
+  short echoed_live_send_volume_ = 0;
   std::atomic<int> presence_updates_{0};
   std::atomic<int> current_audio_block_{-1};
   std::atomic<int> first_voice_upload_block_{-1};
@@ -526,6 +540,7 @@ int main() {
   secondary_routes[0] = routes[0];
   secondary_bridge.ReplaceLocalInputRoutes(secondary_routes);
   bridge.SetMultitrackCaptureEnabled(true);
+  bridge.SetWavStemExportEnabled(true);
   bridge.SetRecordingRequested(true);
   bridge.SetConnectRequested(true);
   secondary_bridge.SetConnectRequested(true);
@@ -849,6 +864,35 @@ int main() {
     CooperativeSchedule(block, 16);
   }
   report_phase("reconnect-audio-complete");
+  const auto peer_attenuation_is = [&](int expected) {
+    for (const auto& user : bridge.GetSessionOverview().remote_users) {
+      for (const auto& channel : user.channels) {
+        if (channel.runtime_channel_index == 0 &&
+            channel.live_send_attenuation == expected) return true;
+      }
+    }
+    return false;
+  };
+  const auto wait_for_attenuation = [&](int expected) {
+    return WaitFor(std::chrono::seconds(3), [&] { return peer_attenuation_is(expected); },
+                   [&] { bridge.MainThreadTick(); });
+  };
+  bridge.SetLiveSendAttenuation(0, -120);
+  bridge.SetLiveSendAttenuation(-1, mrninjam::core::kLiveSendMute);
+  if (!wait_for_attenuation(mrninjam::core::kLiveSendMute)) {
+    std::cerr << "Live Send group mute did not round trip through channel metadata\n";
+    return 5;
+  }
+  bridge.SetLiveSendAttenuation(-1, 0);
+  if (!wait_for_attenuation(-120)) {
+    std::cerr << "Lifting group mute did not restore the channel attenuation\n";
+    return 5;
+  }
+  bridge.SetLiveSendAttenuation(0, 0);
+  if (!wait_for_attenuation(0)) {
+    std::cerr << "Live Send reset did not restore unity\n";
+    return 5;
+  }
   const bool interval_valid = bridge.HasSessionIntervalPosition();
   const double interval_progress = bridge.GetSessionIntervalProgress();
   const double actual_bpm = bridge.GetActualSessionBpm();
@@ -864,8 +908,82 @@ int main() {
 
   const std::filesystem::path completed_multitrack =
       bridge.GetMultitrackCaptureDirectory();
-  bridge.SetRecordingRequested(false);
-  bridge.MainThreadTick();
+  bridge.StopProcessing();
+  bridge.Deactivate();
+  std::filesystem::path remote_stem;
+  std::filesystem::path local_stem;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root)) {
+    if (entry.path().extension() != ".wav") continue;
+    const auto name = entry.path().filename().string();
+    if (name.find("_remote-") != std::string::npos) remote_stem = entry.path();
+    if (name.find("-local-") != std::string::npos) local_stem = entry.path();
+  }
+  if (remote_stem.empty() || local_stem.empty() ||
+      !mrninjam::core::ScanInterruptedTakes(recordings_root.string()).empty()) {
+    std::cerr << "capture teardown did not complete the take\n";
+    return 5;
+  }
+  const auto local_partial = std::filesystem::path(local_stem.string() + ".partial");
+  std::filesystem::rename(local_stem, local_partial);
+  std::filesystem::remove(remote_stem);
+  auto recovery = mrninjam::core::ScanInterruptedTakes(recordings_root.string());
+  if (recovery.size() != 1 || recovery.front().partials.size() != 1 ||
+      std::find(recovery.front().remote_stems.begin(), recovery.front().remote_stems.end(),
+                remote_stem.filename().string()) == recovery.front().remote_stems.end() ||
+      recovery.front().options.output_directory != local_stem.parent_path().string() ||
+      recovery.front().options.recovery_sample_rate != 48000) {
+    std::cerr << "recovery did not match the missing remote stem and local partial\n";
+    return 5;
+  }
+  if (!mrninjam::core::FinalizeIncompleteSessionCapture(local_partial.string(), nullptr, nullptr)) {
+    std::cerr << "could not repair local stem during recovery\n";
+    return 5;
+  }
+  recovery = mrninjam::core::ScanInterruptedTakes(recordings_root.string());
+  mrninjam::core::RemixStemExporter recovery_export;
+  if (recovery.size() != 1 || !recovery.front().partials.empty()) {
+    std::cerr << "remote-only recovery did not find the take\n";
+    return 5;
+  }
+  auto selected_options = recovery.front().options;
+  selected_options.recovery_filenames = {"different-stem.wav"};
+  for (const auto& raw : recovery.front().raw_directories) {
+    if (!mrninjam::core::FindMissingRemoteStems(raw, selected_options).empty()) {
+      std::cerr << "recovery offered an unselected remote stem\n";
+      return 5;
+    }
+    if (!recovery_export.Start(raw, selected_options)) {
+      std::cerr << "could not test filtered remote export\n";
+      return 5;
+    }
+    recovery_export.Wait();
+    if (std::filesystem::exists(remote_stem)) {
+      std::cerr << "recovery exported an unselected remote stem\n";
+      return 5;
+    }
+  }
+  selected_options.recovery_filenames = {remote_stem.filename().string()};
+  std::vector<std::string> recovered_paths;
+  for (const auto& raw : recovery.front().raw_directories) {
+    if (mrninjam::core::FindMissingRemoteStems(raw, recovery.front().options).empty()) continue;
+    if (!recovery_export.Start(raw, selected_options)) {
+      std::cerr << "remote-only recovery did not start\n";
+      return 5;
+    }
+    recovery_export.Wait();
+    const auto progress = recovery_export.GetProgress();
+    recovered_paths.insert(recovered_paths.end(), progress.recovered_files.begin(),
+                           progress.recovered_files.end());
+  }
+  if (std::find(recovered_paths.begin(), recovered_paths.end(), remote_stem.string()) ==
+          recovered_paths.end() ||
+      !std::filesystem::is_regular_file(remote_stem) ||
+      !std::filesystem::is_regular_file(completed_multitrack / "clipsort.log") ||
+      !mrninjam::core::ScanInterruptedTakes(recordings_root.string()).empty() ||
+      !bridge.Activate(512U) || !bridge.StartProcessing()) {
+    std::cerr << "remote recovery did not recreate the original stem or preserve its source\n";
+    return 5;
+  }
   std::ifstream clipsort(completed_multitrack / "clipsort.log");
   const std::string clipsort_text{
       std::istreambuf_iterator<char>(clipsort), std::istreambuf_iterator<char>()};

@@ -313,6 +313,14 @@ int main() {
       std::ofstream collision(existing_final, std::ios::binary);
       collision << "existing";
     }
+    const fs::path stems = test_dir / "wav-stems-20261210-152949-local-2";
+    const fs::path unrelated = test_dir / "unrelated.ninjam";
+    fs::create_directories(stems);
+    fs::create_directories(unrelated);
+    const fs::path local_partial = stems / "01-local-input-1.wav.partial";
+    const fs::path ignored_partial = unrelated / "ignored.wav.partial";
+    fs::copy_file(interrupted_copy, local_partial);
+    fs::copy_file(interrupted_copy, ignored_partial);
     const std::uintmax_t size_before_scan = fs::file_size(interrupted_copy);
     const auto incomplete =
         mrninjam::core::ScanIncompleteSessionCaptures(test_dir.string());
@@ -327,6 +335,21 @@ int main() {
         matching->duration_seconds < 0.9 ||
         fs::file_size(interrupted_copy) != size_before_scan) {
       std::cerr << "Read-only incomplete capture discovery returned bad data\n";
+      return EXIT_FAILURE;
+    }
+
+    const auto local_stem = std::find_if(
+        incomplete.begin(), incomplete.end(), [&](const auto& item) {
+          return item.partial_file_path == local_partial.string();
+        });
+    if (incomplete.size() != 2 || local_stem == incomplete.end() ||
+        !local_stem->recoverable ||
+        !mrninjam::core::FinalizeIncompleteSessionCapture(
+            local_stem->partial_file_path, nullptr, nullptr) ||
+        !fs::exists(stems / "01-local-input-1.wav") || fs::exists(local_partial) ||
+        !fs::exists(ignored_partial) ||
+        mrninjam::core::ScanIncompleteSessionCaptures(test_dir.string()).size() != 1) {
+      std::cerr << "Recovery did not discover and finalize the nested local stem\n";
       return EXIT_FAILURE;
     }
 

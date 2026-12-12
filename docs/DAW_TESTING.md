@@ -95,6 +95,13 @@ uses only the current instance's in-memory decision; and changed terms prompt
 again. Repeat in REAPER and Bitwig and confirm a new plug-in instance has no
 inherited consent. Do not place real credentials or agreement text in reports.
 
+For Live Send, use two compatible instances. Compare unity, attenuation, and
+mute while recording a steady source. Check the receiver’s monitor level,
+recorded WAV and RECORD audition. Repeat for All Sends, after reconnecting,
+and with a stock client for comparison. Use a disposable project copy if
+testing a rollback. Builds from before Live Send may reject project state that
+contains a non-default Live Send setting.
+
 Once that condition is met, follow
 [issue #5](https://github.com/mrosenki/MrNinjam/issues/5) for connection,
 reconnect, participant reuse, routing, timing, chat, interoperability and later
