@@ -6,12 +6,11 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The native rack is the editor in all builds. This is a development-stage
-source-code preview. The GPL-licensed source is
-available for inspection, building, testing, and contribution, but the project
-does not provide official CLAP or VST3 binaries. Binary packaging,
-representative host testing, release notices, reproducible codec resolution,
-signing, and final release certification remain open.
+The native rack is the editor in all builds. MrNinjam is in development.
+GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
+and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
+for installation and feedback. Official binary distribution is tracked in the
+binary release roadmap.
 
 Current product milestones and issue order are maintained in the
 [active development roadmap](docs/DEVELOPMENT_ROADMAP.md). Packaging and

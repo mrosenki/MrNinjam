@@ -229,8 +229,10 @@ Use v61 as the visual baseline and retain the later native design decisions:
   Use live links and highlights for control guidance.
 - [ ] Verify the export and recovery folder actions on Linux.
 - [x] Retire the superseded editor and build the native rack by default.
-- [ ] Verify Windows and Linux builds and run the final supported-host smoke
-  tests.
+- [x] Build, test, and package the 0.3.71 preview in CI on Windows, Linux, and
+  macOS.
+- [ ] Run the Windows and Linux DAW smoke tests, including the Windows Server
+  Browser lookup.
 
 ### `0.4.x` onward — Session-driven reliability and interoperability
 
