@@ -21,16 +21,31 @@ This is the living product roadmap. Separate official-binary gates remain in
 Passing CI is not DAW validation, and a locally installable build is not an
 official binary release.
 
-## Current baseline
+## Current preview and proposed milestones
 
-The current merged baseline is `0.2.17`. Recording reliability (#1) and the
-controlled interoperability work (#5) are closed. The Windows x64 Actions
-package is available for later hands-on validation.
+The 0.4.6 tester build is on [PR #27](https://github.com/mrosenki/MrNinjam/pull/27),
+based on [PR #26](https://github.com/mrosenki/MrNinjam/pull/26). At build time
+main was 0.2.18. [CI run 31](https://github.com/mrosenki/MrNinjam/actions/runs/50503664612)
+passed on Windows x64, Linux x64 and macOS arm64. The packages include CLAP
+and VST3. The next step is [Windows and Linux DAW testing](TEST_0.4.6.md).
 
-The next patch adds participant Solo on the Receive monitor path and updates
-the plug-in header to MrNinjam (#13). Initial development and DAW validation
-take place on macOS, followed by Windows and Linux builds. Windows DAW
-validation is a separate later step.
+These targets describe priorities and may change with tester feedback.
+
+| Version | Focus |
+| --- | --- |
+| **0.4.x** | Public preview, remote testing, stability and bug fixes |
+| **0.5.0** | Secure credential storage, connection usability and server management |
+| **0.6.0** | Session Mode testing, improvements and dedicated tutorials |
+| **0.7.0** | Realtime audio benchmarking, diagnostics and optimisation |
+| **0.8.0** | Companion server hosting application |
+| **0.9.0** | Release preparation, compatibility and performance testing |
+| **1.0.0** | Stable public release |
+| **1.x / experimental** | Direct peer-to-peer audio only if testing justifies it |
+
+Session Mode is already available for preview testing. The 0.6.0 milestone
+extends that work to mixed channel modes, seeking, loops and guided examples.
+Use 0.7.0 measurements of latency, reliability and audio quality to decide
+whether a direct connection would solve a demonstrated problem.
 
 ### Earlier integration milestones
 
@@ -136,7 +151,7 @@ Open at this boundary:
 - #8, #7, and #5 continue after the integration merge rather than
   enlarging the current branch stack.
 
-### Next `0.2.x` milestone — Participant monitoring and branding
+### `0.2.x` milestone — Participant monitoring and branding
 
 1. Validate participant Solo and the header on macOS in a live session.
 2. Run cross-platform builds after macOS validation. Schedule hands-on Windows
@@ -260,11 +275,12 @@ saved-state schema.
 
 ### Session Mode playback and documentation checklist
 
-In a REAPER-to-Bitwig test, stopping recording on the receiver stopped
-timeline playback and remote metering. The sender could transmit without
-recording. Track the following work before documenting the fix as shipped.
+The preview decouples received playback from recording. In macOS testing,
+Bitwig played Session Mode clips from REAPER with recording off. See the
+[recording guide](RECORDING_RELIABILITY.md#session-mode-playback) for the
+difference between receiving clips and capturing a timeline performance.
 
-#### Proposed storage and recording behaviour
+#### Storage and recording behaviour
 
 - [x] Default to **Use recording folder**, including the default application
   recordings directory. Offer a custom path and folder picker under

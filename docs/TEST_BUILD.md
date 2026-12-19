@@ -7,6 +7,9 @@ predates the native rack. Check `BUILD.txt` for the source revision when
 comparing an archive with current documentation. Verify the SHA-256 checksum
 against the matching .sha256 file when one is supplied.
 
+For 0.4.6, use the [Windows and Linux changelog and checklist](TEST_0.4.6.md).
+Linux folder pickers require Zenity or KDialog.
+
 ## Install
 
 Close the DAW and extract the archive. Move the intact plug-in files or bundles
