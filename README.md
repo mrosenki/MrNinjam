@@ -6,12 +6,15 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The 0.4.0 development preview uses the native rack and adds Live Send.
+The 0.4.6 development build includes the native rack, Live Send and
+[Session Mode playback independent of recording](docs/RECORDING_RELIABILITY.md#session-mode-playback).
 GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
 and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
 for installation and feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
 currently offers the 0.2.19 tester prerelease. Its archives predate the native
 rack and the features described here.
+
+On Linux, install **Zenity** or **KDialog** to use the folder pickers.
 
 Current product milestones and issue order are maintained in the
 [active development roadmap](docs/DEVELOPMENT_ROADMAP.md). Packaging and

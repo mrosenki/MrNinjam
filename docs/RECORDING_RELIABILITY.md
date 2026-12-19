@@ -64,8 +64,8 @@ not eligibility requirements.
 1. Open **Recover Incomplete Recordings** in the Record panel. The initial scan
    uses the instance’s recording folder, shown as **Recording Folder (Default)**
    when you haven’t chosen a custom location. If the take was
-   saved elsewhere, use **Scan folder…** on macOS or Windows and select the
-   folder that contains the take. On Linux, enter that path in **Recording Folder**.
+   saved elsewhere, use **Scan folder…** and select the folder that contains
+   the take. This leaves your recording folder unchanged.
 2. Choose **Recover Recording** for one WAV. Check several rows and choose
    **Recover Selected**, or leave the boxes clear and choose **Recover All**.
    The same action repairs unfinished session mix and local stem WAVs and
@@ -96,3 +96,72 @@ The automated recorder suite owns lifecycle, invalid-destination, format,
 finalisation, restart, shutdown, partial-recovery, and output-structure checks.
 Focused DAW validation remains required for host suspension and visible failure
 reporting.
+
+## Session Mode playback
+
+In Local Sends, open Send Settings and select Session Mode. The mode applies
+immediately. Normal uses the room interval and Voice Chat plays as soon as
+possible. Session Mode places clips at their original DAW timeline positions.
+
+1. Connect both participants. Agree on the same timeline start and backing
+   track. Each DAW controls its own transport.
+2. Play a part from 00:00 to 00:15 in the sending DAW with the send enabled.
+3. Allow the clips to arrive, then play that range in the receiving DAW.
+   Check the remote monitor level and routing. Remote meters follow playback.
+   A stopped transport or a playhead outside the received part can be silent.
+
+Neither participant needs to record. To save a RAW take, select **Keep RAW
+session** and start recording before the performance. Playback storage is
+temporary. Starting a recording does not import earlier cached parts.
+
+### Recording a received part
+
+**Session mix WAV** captures the RECORD mix as the DAW processes audio.
+To include a received Session Mode part, start recording in MrNinjam and
+play through that part on the receiving timeline. Incoming clips can still
+reach RAW storage and remote WAV stems while the transport is stopped.
+Normal and Voice Chat channels do not require timeline playback, provided
+the host keeps processing audio.
+
+For a correction, replay just 00:05–00:10 on the sender after sending
+00:00–00:15. Once transferred, the new section replaces those five seconds
+on the receiving timeline. The earlier and later sections remain audible.
+This does not rewrite a previously recorded mix WAV.
+
+### Temporary audio and disk space
+
+Under **Record → Session playback storage**, **Use recording folder** is
+on by default. MrNinjam creates a temporary `SessionCache` subfolder inside
+the recording folder. On a fresh Mac installation this resolves to
+`~/Library/Application Support/MrNinjam/recordings/SessionCache`.
+
+Both paths are read-only. Select text and press Cmd+C on macOS or Ctrl+C
+on Windows and Linux to copy it. Use the folder buttons to choose paths.
+
+Turn off **Use recording folder** to use the last custom playback folder.
+The first time, choose a folder or cancel to keep following the recording
+folder. Turn the switch back on to dim the saved custom path and disable
+its picker. You can still copy the path. Each plugin instance has its own setting.
+Save the project to remember it. The project stores a reference to the
+custom playback folder on this computer. If that reference is missing,
+MrNinjam follows the recording folder. Projects from 0.4.5 and earlier
+start in that mode too. Choose any custom playback folder again per instance.
+
+Changes apply immediately until the first clip arrives.
+After that, the panel shows where existing clips remain until disconnect.
+The new playback folder takes effect when you reconnect.
+
+The recording folder readout totals MrNinjam session mixes, stems and RAW
+sessions, including incomplete takes. It excludes temporary playback files.
+The playback readout counts this connection’s cache. Both show free space on
+their respective drives. Sizes update periodically in the background.
+
+Allow roughly 58 MB per hour per incoming channel at a continuous 128 kbps.
+If writes fail, check free space, permissions and drive availability. Choose a
+writable folder before reconnecting. Missed audio may need to be sent again.
+
+Each connection uses a separate temporary directory. Disconnecting removes
+its clips. A crash can leave temporary audio on disk until another Session
+Mode clip arrives using the same storage location. Do not move or delete an
+active cache. It is separate from saved recordings and has no clipsort.log.
+The recovery wizard looks for interrupted takes and their RAW sources.

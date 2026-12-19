@@ -425,6 +425,9 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.transmit_mode_text = snapshot.transmit_mode_text;
   state.transmit_bitrate_text = snapshot.transmit_bitrate_text;
   state.recording_status_text = snapshot.recording_status_text;
+  state.playback_root = snapshot.playback_root;
+  state.playback_bytes = snapshot.playback_bytes;
+  state.playback_failed = snapshot.playback_failed;
   state.saved_recording_path = snapshot.saved_recording_path;
   state.multitrack_status_text = snapshot.multitrack_status_text;
   state.server_license_agreement = snapshot.server_license_agreement;
@@ -664,8 +667,9 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
           : draft_settings_.recordings_path;
   if (recovery_directory_ != recordings_directory) {
     recovery_directory_ = recordings_directory;
-    RefreshRecoveryCache();
+    QueueRecoveryScan();
   }
+  PumpRecoveryScan();
   state.recovery_scan_directory = manual_recovery_directory_.empty()
                                       ? recovery_directory_
                                       : manual_recovery_directory_;
@@ -716,6 +720,7 @@ void ConnectionEditorController::ReloadRequested() {
     return;
   }
 
+  settings.playback_profile = host_->GetRuntimeConnectionSettings().playback_profile;
   draft_settings_ = settings;
   draft_settings_initialized_ = true;
   notice_text_ = "Defaults loaded into this instance.";
@@ -1246,6 +1251,16 @@ bool ConnectionEditorController::ChatMessageSendRequested(const std::string& tex
   return true;
 }
 
+void ConnectionEditorController::PlaybackProfileChanged(const std::string& value) {
+  if (!host_) return;
+  draft_settings_.playback_profile = value;
+  auto settings = host_->GetRuntimeConnectionSettings();
+  settings.playback_profile = value;
+  host_->ApplyConnectionSettings(settings);
+  host_->RequestHostParamsFlush();
+  host_->RequestViewRefresh(true);
+}
+
 void ConnectionEditorController::RecordingsPathChanged(const std::string& value) {
   if (host_ == nullptr) {
     return;
@@ -1257,7 +1272,7 @@ void ConnectionEditorController::RecordingsPathChanged(const std::string& value)
   recovery_directory_ = value.empty()
                             ? mrninjam::core::GetDefaultSessionCaptureDirectory()
                             : value;
-  RefreshRecoveryCache();
+  QueueRecoveryScan();
 
   auto runtime_settings = host_->GetRuntimeConnectionSettings();
   runtime_settings.recordings_path = value;
@@ -1267,7 +1282,38 @@ void ConnectionEditorController::RecordingsPathChanged(const std::string& value)
   host_->RequestViewRefresh(true);
 }
 
+void ConnectionEditorController::QueueRecoveryScan() {
+  interrupted_takes_.clear();
+  incomplete_session_captures_.clear();
+  scanning_directory_.clear();
+  pending_scan_ = recovery_directory_;
+}
+
+void ConnectionEditorController::PumpRecoveryScan() {
+  if (recovery_scan_.valid()) {
+    if (recovery_scan_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto result = recovery_scan_.get();
+    if (!scanning_directory_.empty() && scanning_directory_ == recovery_directory_ &&
+        manual_recovery_directory_.empty()) {
+      interrupted_takes_ = std::move(result);
+      PopulateRecoveryRows();
+    }
+  }
+  if (pending_scan_.empty()) return;
+  scanning_directory_ = std::exchange(pending_scan_, {});
+  recovery_scan_ = std::async(std::launch::async, [folder = scanning_directory_] {
+    try {
+      return mrninjam::core::ScanInterruptedTakes(folder);
+    } catch (...) {
+      return std::vector<mrninjam::core::InterruptedTake>{};
+    }
+  });
+}
+
 void ConnectionEditorController::RefreshRecoveryCache() {
+  // Explicit wizard scans take precedence over background folder previews.
+  scanning_directory_.clear();
+  pending_scan_.clear();
   if (recovery_directory_.empty()) {
     recovery_directory_ = draft_settings_.recordings_path.empty()
                               ? mrninjam::core::GetDefaultSessionCaptureDirectory()
@@ -1275,6 +1321,10 @@ void ConnectionEditorController::RefreshRecoveryCache() {
   }
   interrupted_takes_ = mrninjam::core::ScanInterruptedTakes(
       manual_recovery_directory_.empty() ? recovery_directory_ : manual_recovery_directory_);
+  PopulateRecoveryRows();
+}
+
+void ConnectionEditorController::PopulateRecoveryRows() {
   incomplete_session_captures_.clear();
   for (const auto& take : interrupted_takes_) {
     for (auto item : take.partials) {

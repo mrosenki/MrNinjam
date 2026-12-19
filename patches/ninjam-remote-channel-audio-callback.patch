@@ -1,5 +1,5 @@
 diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
-index a970226..6ed611d 100644
+index a970226..ba00206 100644
 --- a/ninjam/njclient.cpp
 +++ b/ninjam/njclient.cpp
 @@ -17,6 +17,10 @@
@@ -8,7 +8,7 @@ index a970226..6ed611d 100644
  
 +/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
-+   authoritative server timing notifications. */
++   server timing notifications and independent Session playback storage. */
 +
  /*
  
@@ -22,7 +22,15 @@ index a970226..6ed611d 100644
  
      WDL_String name;
  
-@@ -405,6 +411,7 @@ public:
+@@ -358,6 +364,7 @@ public:
+ private:
+   unsigned int m_fourcc;
+   NJClient *m_parent;
++  FILE *m_session_fp = nullptr;
+   FILE *m_fp;
+   DecodeMediaBuffer *m_decbuf;
+ };
+@@ -405,6 +412,7 @@ public:
    ~Local_Channel();
  
    int channel_idx;
@@ -30,7 +38,7 @@ index a970226..6ed611d 100644
  
    int src_channel; // 0 or 1 etc.. &1024 = stereo!
    int bitrate;
-@@ -614,6 +621,12 @@ NJClient::NJClient()
+@@ -614,6 +622,12 @@ NJClient::NJClient()
    ChatMessage_User=0;
    ChannelMixer=0;
    ChannelMixer_User=0;
@@ -43,7 +51,7 @@ index a970226..6ed611d 100644
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
-@@ -692,6 +705,13 @@ void NJClient::writeLog(const char *fmt, ...)
+@@ -692,6 +706,13 @@ void NJClient::writeLog(const char *fmt, ...)
  
  }
  
@@ -57,7 +65,7 @@ index a970226..6ed611d 100644
  void NJClient::SetLogFile(char *name)
  {
    m_log_cs.Enter();
-@@ -746,6 +766,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
+@@ -746,6 +767,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
    m_bpi=bpi;
    m_beatinfo_updated=1;
    m_misc_cs.Leave();
@@ -66,7 +74,8 @@ index a970226..6ed611d 100644
  }
  
  
-@@ -1145,6 +1167,17 @@ int NJClient::Run() // nonzero if sleep ok
+@@ -1144,7 +1167,18 @@ int NJClient::Run() // nonzero if sleep ok
+                       theuser->channels[cid].next_ds[1]=0;
  //                      OutputDebugString("channel flags changed, flushing sources\n");
                      }
 +                    // A volume-only update must preserve the listener's subscription.
@@ -84,7 +93,7 @@ index a970226..6ed611d 100644
  
                      if (!(theuser->channels[cid].flags&4))
                      {
-@@ -1217,6 +1240,9 @@ int NJClient::Run() // nonzero if sleep ok
+@@ -1217,6 +1251,9 @@ int NJClient::Run() // nonzero if sleep ok
                for (x = 0; x < m_remoteusers.GetSize() && strcmp((theuser=m_remoteusers.Get(x))->name.Get(),dib.username); x ++);
                if (x < m_remoteusers.GetSize() && dib.chidx >= 0 && dib.chidx < MAX_USER_CHANNELS)
                {              
@@ -94,7 +103,7 @@ index a970226..6ed611d 100644
                  //printf("Getting interval for %s, channel %d\n",dib.username,dib.chidx);
                  if (!memcmp(dib.guid,zero_guid,sizeof(zero_guid)))
                  {
-@@ -1910,7 +1936,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
+@@ -1910,7 +1947,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
            if (m_issoloactive) muteflag = !(user->solomask & (1<<ch));
            else muteflag=(user->mutedmask & (1<<ch)) || user->muted;
  
@@ -103,7 +112,7 @@ index a970226..6ed611d 100644
              user->volume*user->channels[ch].volume,lpan,
                outbuf,user->channels[ch].out_chan_index + m_remote_chanoffs,len,srate,outnch,offset,decay,isPlaying,isSeek,cursessionpos);
          }
-@@ -2120,7 +2146,7 @@ static void mixFloatsNIOutput(float *src, int src_srate, int src_nch,  // length
+@@ -2120,7 +2157,7 @@ static void mixFloatsNIOutput(float *src, int src_srate, int src_nch,  // length
  
  
  
@@ -112,7 +121,7 @@ index a970226..6ed611d 100644
                              bool muted, float vol, float pan, float **outbuf, int out_channel, 
                              int len, int srate, int outnch, int offs, double vudecay,
                              bool isPlaying, bool isSeek, double playPos)
-@@ -2304,7 +2330,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2304,7 +2341,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
      float *sptr=chan->decode_codec->Get();
  
      // process VU meter, yay for powerful CPUs
@@ -121,7 +130,7 @@ index a970226..6ed611d 100644
      {
        float *p=sptr;
        int l=(needed)*srcnch;
-@@ -2353,20 +2379,44 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2353,20 +2390,44 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
  
        float lvol=vol;
        float *tmpbuf[2]={outbuf[idx]+offs,use_nch > 1 ? (outbuf[idx+1]+offs) : 0};
@@ -177,7 +186,7 @@ index a970226..6ed611d 100644
      }
  
      // advance the queue
-@@ -2399,7 +2449,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2399,7 +2460,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
          writeUserChanLog("v",user,userchan,chanidx);
      }
      if (sessionmode || (chan && chan->decode_codec && (chan->decode_fp||chan->decode_buf))) 
@@ -186,7 +195,7 @@ index a970226..6ed611d 100644
          isPlaying,false,playPos + len_out/(double)srate);
    }
  }
-@@ -2851,7 +2901,7 @@ void NJClient::NotifyServerOfChannelChange()
+@@ -2851,7 +2912,7 @@ void NJClient::NotifyServerOfChannelChange()
        if (!ch && idx > mv) break;
  
        if (ch)
@@ -195,7 +204,7 @@ index a970226..6ed611d 100644
        else
          sci.build_add_rec("",0,0,0x80);
      }
-@@ -2859,6 +2909,28 @@ void NJClient::NotifyServerOfChannelChange()
+@@ -2859,6 +2920,28 @@ void NJClient::NotifyServerOfChannelChange()
    }
  }
  
@@ -224,8 +233,49 @@ index a970226..6ed611d 100644
  void NJClient::SetWorkDir(char *path)
  {
    m_workdir.Set(path?path:"");
+@@ -3030,6 +3113,8 @@ RemoteDownload::~RemoteDownload()
+ 
+ void RemoteDownload::Close()
+ {
++  if (m_session_fp) fclose(m_session_fp);
++  m_session_fp=nullptr;
+   if (m_fp) fclose(m_fp);
+   m_fp=0;
+   startPlaying(1);
+@@ -3047,7 +3132,13 @@ void RemoteDownload::Open(NJClient *parent, unsigned int fourcc, bool forceToDis
+   Close();
+   m_fp=0;
+   m_decbuf=new DecodeMediaBuffer;
+-  if (!m_decbuf || !parent || parent->config_savelocalaudio>0 || forceToDisk) 
++  // Session playback and archival recording have independent lifetimes.
++  if (forceToDisk && parent && parent->OpenSessionClip)
++  {
++    m_session_fp=parent->OpenSessionClip(parent->SessionClipUser,guid);
++    if (!m_session_fp) parent->SessionWriteFailed=true;
++  }
++  if (parent && (parent->config_savelocalaudio>0 || (forceToDisk && !parent->OpenSessionClip)))
+   {
+     WDL_String s;
+     parent->makeFilenameFromGuid(&s,guid);
+@@ -3112,6 +3203,16 @@ void RemoteDownload::startPlaying(int force)
+ 
+ void RemoteDownload::Write(const void *buf, int len)
+ {
++  if (m_session_fp && len>0)
++  {
++    if (fwrite(buf,1,len,m_session_fp)!=(size_t)len || fflush(m_session_fp))
++    {
++      m_parent->SessionWriteFailed=true;
++      fclose(m_session_fp);
++      m_session_fp=nullptr;
++    }
++    else m_parent->SessionBytes+=len;
++  }
+   if (m_fp)
+   {
+     fwrite(buf,1,len,m_fp);
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
-index 8df9dd1..c2a6222 100644
+index 8df9dd1..9a7b093 100644
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
 @@ -17,6 +17,12 @@
@@ -234,7 +284,7 @@ index 8df9dd1..c2a6222 100644
  
 +/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
-+   authoritative server timing notifications. */
++   server timing notifications and independent Session playback storage. */
 +
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
 +
@@ -258,13 +308,17 @@ index 8df9dd1..c2a6222 100644
    void SetLogFile(char *name=NULL);
  
    void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
-@@ -200,6 +209,23 @@ public:
+@@ -200,6 +209,27 @@ public:
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
  
 +  // Optional project integration hook. When installed, decoded remote audio is
 +  // delivered before the legacy remote volume/pan/output stage so a host can
 +  // build independent record and monitor lanes without decoding twice.
++  FILE *(*OpenSessionClip)(void *, const unsigned char *) = nullptr;
++  void *SessionClipUser = nullptr;
++  bool SessionWriteFailed = false;
++  unsigned long long SessionBytes = 0;
 +  void (*RemoteChannelAudioCallback)(void *userData, int useridx, int channelidx,
 +                                     const float *left, const float *right,
 +                                     int channel_count, int sample_offset, int len,
@@ -282,7 +336,7 @@ index 8df9dd1..c2a6222 100644
    WDL_Mutex m_remotechannel_rd_mutex;
  
    bool is_likely_lobby() const {
-@@ -260,7 +286,7 @@ protected:
+@@ -260,7 +290,7 @@ protected:
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -291,7 +345,7 @@ index 8df9dd1..c2a6222 100644
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +296,7 @@ protected:
+@@ -270,6 +300,7 @@ protected:
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;
@@ -300,20 +354,20 @@ index 8df9dd1..c2a6222 100644
  
  
 diff --git a/WDL/rng.cpp b/WDL/rng.cpp
-index 1db93026..d5821926 100644
+index e02dc2e..a87ffb8 100644
 --- a/WDL/rng.cpp
 +++ b/WDL/rng.cpp
-@@ -18,6 +18,9 @@
-     3. This notice may not be removed or altered from any source distribution.
+@@ -20,6 +20,9 @@
        
  */
-+
+ 
 +/* Modified by mrosenki for MrNinjam on 2026-11-09:
 +   serialize the process-global RNG state for concurrent plug-in instances. */
- 
++
  /*
  
-@@ -35,13 +38,17 @@
+   This file provides the implementation of a decent random number generator, 
+@@ -36,13 +39,17 @@
  #endif
  
  

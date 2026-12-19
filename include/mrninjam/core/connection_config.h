@@ -10,6 +10,7 @@ struct ConnectionSettings {
   // Runtime-only secret. Config files and plug-in state must never serialize it.
   std::string pass;
   std::string recordings_path;
+  std::string playback_profile;  // Local folder reference, never the custom path.
   std::string source;
 };
 

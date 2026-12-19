@@ -73,6 +73,9 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.actual_bpm_text = state.actual_session_bpm_text;
   session.actual_bpi_text = state.actual_session_bpi_text;
   session.recording_status_text = state.recording_status_text;
+  session.playback_root = state.playback_root;
+  session.playback_bytes = state.playback_bytes;
+  session.playback_failed = state.playback_failed;
   session.saved_recording_path = state.saved_recording_path;
   session.session_feed_text = state.session_feed_text;
   session.chat_send_enabled = state.chat_send_enabled;
@@ -100,6 +103,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.wav_stem_export_enabled = state.wav_stem_export_enabled;
   session.multitrack_capture_enabled = state.multitrack_capture_enabled;
   session.recordings_path = state.settings.recordings_path;
+  session.playback_profile = state.settings.playback_profile;
   session.default_recordings_directory = state.default_recordings_directory;
   session.recovery_scan_directory = state.recovery_scan_directory;
   session.recovered_files = state.recovered_files;
@@ -509,10 +513,14 @@ public:
         .on_session_capture_bits_per_sample_changed = [this](int value) {
           if (delegate_ != nullptr) delegate_->SessionCaptureBitsPerSampleChanged(value);
         },
+        .on_playback_profile_changed = [this](const std::string& value) {
+          if (delegate_) delegate_->PlaybackProfileChanged(value);
+        },
         .on_recordings_path_changed = [this](const std::string& value) {
           if (delegate_ != nullptr) delegate_->RecordingsPathChanged(value);
         },
-        .on_recordings_path_browse_requested = [](const std::string& current) {
+        .on_recordings_path_browse_requested = [](const std::string& current, bool playback) {
+          if (playback) return BrowseForFolder(current, "Choose a folder for temporary Session Mode clips.", true);
           return BrowseForRecordingFolder(current);
         },
         .on_transmit_mode_changed = [this](int value) {
@@ -530,7 +538,7 @@ public:
         .on_recovery_refresh_requested = [this]() {
           if (delegate_ != nullptr) delegate_->RecordingRecoveryRefreshRequested({});
         },
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
         .on_recovery_folder_scan_requested = [this]() {
           const auto folder = BrowseForFolder({}, "Select the folder containing the interrupted take", false);
           if (!folder.empty() && delegate_ != nullptr)

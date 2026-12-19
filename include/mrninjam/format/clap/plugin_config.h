@@ -5,7 +5,7 @@
 namespace mrninjam::format::clap {
 
 inline constexpr char kPluginId[] = "io.github.mrosenki.mrninjam";
-inline constexpr char kPluginVersion[] = "0.4.0";
+inline constexpr char kPluginVersion[] = "0.4.6";
 inline constexpr char kPluginName[] = "MrNinjam";
 inline constexpr char kPluginVendor[] = "MrOsenki";
 inline constexpr char kPluginUrl[] = "https://github.com/mrosenki/MrNinjam";

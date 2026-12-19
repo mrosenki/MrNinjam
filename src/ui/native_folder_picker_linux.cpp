@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <spawn.h>
+#include <unistd.h>
 #include <sys/wait.h>
 
 extern char** environ;
@@ -30,8 +31,60 @@ std::string LocalFileUri(const std::string& path) {
 
 }  // namespace
 
-std::string BrowseForRecordingFolder(const std::string&) { return {}; }
-std::string BrowseForFolder(const std::string&, const std::string&, bool) { return {}; }
+std::string BrowseForRecordingFolder(const std::string& current) {
+  return BrowseForFolder(current, "Choose a folder for NINJAM session recordings.");
+}
+
+std::string BrowseForFolder(const std::string& current, const std::string& prompt, bool) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path initial(current);
+  while (initial.is_absolute() && !fs::is_directory(initial, ec) && initial != initial.root_path())
+    initial = initial.parent_path();
+  std::string folder = initial.is_absolute() ? (initial / "").string() : "";
+  std::string title = prompt, ztitle = "--title=" + prompt, filename = "--filename=" + folder;
+  char zenity[] = "zenity", select[] = "--file-selection", directory[] = "--directory";
+  char kde[] = "kdialog", get[] = "--getexistingdirectory", label[] = "--title";
+  char* gtk_args[] = {zenity, select, directory, ztitle.data(), folder.empty() ? nullptr : filename.data(), nullptr};
+  char* kde_args[] = {kde, get, folder.data(), label, title.data(), nullptr};
+
+  int fds[2];
+  if (pipe(fds) != 0) return {};
+  posix_spawn_file_actions_t actions;
+  pid_t child{};
+  int result = posix_spawn_file_actions_init(&actions);
+  if (!result) {
+    result = posix_spawn_file_actions_addclose(&actions, fds[0]);
+    if (!result) result = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    if (!result && fds[1] != STDOUT_FILENO)
+      result = posix_spawn_file_actions_addclose(&actions, fds[1]);
+    if (!result) {
+      result = posix_spawnp(&child, zenity, &actions, nullptr, gtk_args, environ);
+      if (result == ENOENT)
+        result = posix_spawnp(&child, kde, &actions, nullptr, kde_args, environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+  }
+  close(fds[1]);
+  if (result) { close(fds[0]); return {}; }
+  std::string chosen;
+  char buffer[1024];
+  ssize_t count;
+  while ((count = read(fds[0], buffer, sizeof(buffer))) != 0) {
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    chosen.append(buffer, static_cast<size_t>(count));
+  }
+  close(fds[0]);
+  int status{};
+  pid_t waited;
+  do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+  if (count < 0 || waited != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+  if (!chosen.empty() && chosen.back() == '\n') chosen.pop_back();
+  return fs::path(chosen).is_absolute() && fs::is_directory(chosen, ec) ? chosen : std::string{};
+}
 
 void RevealInFileBrowser(const std::string& path) {
   namespace fs = std::filesystem;

@@ -161,6 +161,9 @@ struct SessionUiState {
   std::string actual_bpi_text = "8";
   std::string recording_status_text = "Record ready";
   std::string saved_recording_path;
+  std::string playback_root;
+  std::uint64_t playback_bytes = 0;
+  bool playback_failed = false;
   double actual_bpm = 120.0;
   int actual_bpi = 8;
   double target_bpm = 120.0;
@@ -205,6 +208,7 @@ struct SessionUiState {
   bool wav_stem_export_enabled = false;
   bool multitrack_capture_enabled = false;
   std::string recordings_path;
+  std::string playback_profile;  // Local folder reference, never the custom path.
   std::string default_recordings_directory;
   std::string recovery_scan_directory;
   std::vector<IncompleteCaptureUiState> incomplete_session_captures;
@@ -290,8 +294,9 @@ struct MixerUiCallbacks {
   std::function<void(bool)> on_recording_requested_changed;
   std::function<void(bool)> on_session_capture_enabled_changed;
   std::function<void(int)> on_session_capture_bits_per_sample_changed;
+  std::function<void(const std::string&)> on_playback_profile_changed;
   std::function<void(const std::string&)> on_recordings_path_changed;
-  std::function<std::string(const std::string&)> on_recordings_path_browse_requested;
+  std::function<std::string(const std::string&, bool)> on_recordings_path_browse_requested;
   std::function<void(int)> on_transmit_mode_changed;
   std::function<void(int)> on_transmit_bitrate_changed;
   std::function<void(bool)> on_wav_stem_export_enabled_changed;

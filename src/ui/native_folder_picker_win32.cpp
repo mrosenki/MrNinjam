@@ -13,13 +13,29 @@ std::string BrowseForRecordingFolder(const std::string& current_path) {
       current_path, "Choose a folder for NINJAM session recordings.", true);
 }
 
-std::string BrowseForFolder(const std::string&,
+static int CALLBACK SelectInitialFolder(HWND window, UINT message, LPARAM, LPARAM path) {
+  if (message == BFFM_INITIALIZED && path)
+    SendMessageW(window, BFFM_SETSELECTIONW, TRUE, path);
+  return 0;
+}
+
+std::string BrowseForFolder(const std::string& current_path,
                             const std::string& prompt,
                             const bool allow_create) {
   const std::filesystem::path title_path(prompt);
   const std::wstring title = title_path.wstring();
   BROWSEINFOW info{};
   info.lpszTitle = title.c_str();
+  auto initial = std::filesystem::path(current_path);
+  std::error_code error;
+  while (!initial.empty() && !std::filesystem::is_directory(initial, error)) {
+    if (initial == initial.parent_path()) { initial.clear(); break; }
+    initial = initial.parent_path();
+  }
+  if (!initial.empty()) {
+    info.lpfn = SelectInitialFolder;
+    info.lParam = reinterpret_cast<LPARAM>(initial.c_str());
+  }
   info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE |
                  (allow_create ? 0U : BIF_NONEWFOLDERBUTTON);
   PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&info);

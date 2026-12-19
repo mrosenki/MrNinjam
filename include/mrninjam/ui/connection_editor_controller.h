@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <future>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -42,6 +43,9 @@ struct ConnectionEditorRuntimeSnapshot {
   std::string transmit_bitrate_text;
   std::string recording_status_text;
   std::string saved_recording_path;
+  std::string playback_root;
+  std::uint64_t playback_bytes = 0;
+  bool playback_failed = false;
   std::string wav_stem_export_status_text;
   std::string multitrack_status_text;
   mrninjam::core::ServerLicenseAgreement server_license_agreement;
@@ -299,6 +303,7 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void LocalMonitorMasterChanged(double value) override;
   void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings& settings) override;
   bool ChatMessageSendRequested(const std::string& text) override;
+  void PlaybackProfileChanged(const std::string& value) override;
   void RecordingsPathChanged(const std::string& value) override;
   void RecordingRecoveryRefreshRequested(const std::string& folder) override;
   void RecordingRecoveryFinalizeRequested(
@@ -351,6 +356,11 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
                                          int* out_channel_index) const;
   bool ApplyRemoteChannelSelectionAndNotify(int choice_index);
   void RefreshRecoveryCache();
+  void QueueRecoveryScan();
+  void PumpRecoveryScan();
+  void PopulateRecoveryRows();
+  std::future<std::vector<mrninjam::core::InterruptedTake>> recovery_scan_;
+  std::string scanning_directory_, pending_scan_;
   void AdvanceRecovery();
   EditorActionCapabilities CurrentActionCapabilities() const;
   bool HasEligibleRecordingOutput() const;

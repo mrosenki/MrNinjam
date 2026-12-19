@@ -1050,3 +1050,25 @@ diff --git a/visage_ui/frame.cpp b/visage_ui/frame.cpp
      child->pointer_pressed_ = false;
      child->parent_ = nullptr;
      child->setEventHandler(nullptr);
+diff --git a/visage_windowing/macos/windowing_macos.mm b/visage_windowing/macos/windowing_macos.mm
+--- a/visage_windowing/macos/windowing_macos.mm
++++ b/visage_windowing/macos/windowing_macos.mm
+@@ -502,7 +502,7 @@
+ }
+ 
+ - (void)makeKeyWindow {
+-  if (!self.visage_window->isPopup())
++  if (self.visage_window && !self.visage_window->isPopup())
+     [self.window makeKeyWindow];
+ }
+ 
+@@ -543,7 +543,9 @@
+   self.mouse_down_screen_position = [self mouseScreenPosition];
+   self.visage_window->handleMouseDown(visage::kMouseButtonLeft, point.x, point.y,
+                                       [self mouseButtonState], [self keyboardModifiers:event]);
++  // Host focus changes can detach a plugin view during mouse dispatch.
+   [self makeKeyWindow];
++  if (!self.visage_window) return;
+   if (self.visage_window->isDragDropSource()) {
+     visage::File file = self.visage_window->startDragDropSource();
+     NSString* path = [NSString stringWithUTF8String:file.string().c_str()];

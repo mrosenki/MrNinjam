@@ -6,6 +6,48 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.6 - Session Mode and Finder
+
+- Isolate playback folder choices per plugin instance. Re-select custom
+  folders once when upgrading from the shared setting.
+- Defer Finder actions until after mouse handling and guard against a
+  detached macOS plugin view during focus changes.
+- Explain timeline punch-ins and Session mix WAV capture in the tutorial.
+
+## 0.4.5 - Recording panel layout
+
+- Reserve space for Session playback storage and recovery on first open so
+  the RAW exporter stays below them without toggling Use recording folder.
+
+## 0.4.4 - Folder selection
+
+- Make recording and playback paths selectable and read-only.
+- Keep the saved custom playback path visible while following the recording
+  folder. Cancel the first folder selection to keep following it.
+- Start the Windows picker in the selected folder and support Zenity or
+  KDialog on Linux.
+
+## 0.4.3 - Recording and playback storage
+
+- Replace the playback storage menu with a path field, folder button and
+  Use recording folder switch. Remember the last custom directory.
+- Show recorded size and free disk space beneath the recording folder.
+  Measure storage in the background and keep playback cache usage separate.
+
+## 0.4.2 - Playback folder selection
+
+- Follow recording folder changes until the first Session clip opens. Explain
+  pending changes separately when playback already uses the previous folder.
+- Run automatic recovery scans in the background and open the recording
+  folder picker on mouse release. Start at an existing folder on macOS.
+
+## 0.4.1 - Session playback
+
+- Play incoming Session Mode clips without starting a recording or keeping RAW.
+- Choose temporary playback storage in Record. It follows the recording folder
+  by default. The tutorial explains timeline playback and clip lifetime.
+- Apply Voice Chat and Session Mode immediately from Send Settings.
+
 ## 0.4.0 - Live Send preview
 
 - Add Live Send attenuation and mute for individual sends and All Sends.
