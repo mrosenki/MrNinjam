@@ -491,10 +491,12 @@ int main() {
           std::chrono::steady_clock::now().time_since_epoch().count()));
   std::filesystem::create_directories(recordings_root);
 #if defined(_WIN32)
+  _putenv_s("MRNINJAM_CONNECTION_CONFIG_PATH", (recordings_root / "fixture.cfg").string().c_str());
   _putenv_s("MRNINJAM_DEBUG_LOG", "1");
   _putenv_s("MRNINJAM_DEBUG_LOG_PATH",
             (recordings_root / "diagnostics.log").string().c_str());
 #else
+  setenv("MRNINJAM_CONNECTION_CONFIG_PATH", (recordings_root / "fixture.cfg").string().c_str(), 1);
   setenv("MRNINJAM_DEBUG_LOG", "1", 1);
   setenv("MRNINJAM_DEBUG_LOG_PATH",
          (recordings_root / "diagnostics.log").string().c_str(), 1);
@@ -509,7 +511,7 @@ int main() {
   bridge.ApplyConnectionSettings(settings);
   ConnectionSettings secondary_settings = settings;
   secondary_settings.host = "127.0.0.1:" + std::to_string(secondary_server.port());
-  secondary_settings.recordings_path.clear();
+  secondary_settings.recordings_path = (recordings_root / "unused").string();
   secondary_bridge.ApplyConnectionSettings(secondary_settings);
   if (!bridge.Initialize(48000.0) || !bridge.Activate(512U) || !bridge.StartProcessing() ||
       !secondary_bridge.Initialize(48000.0) || !secondary_bridge.Activate(512U) ||
@@ -534,11 +536,8 @@ int main() {
     route.send_level = 0.5;
   }
   bridge.ReplaceLocalInputRoutes(routes);
-  secondary_bridge.SetActiveDawInputChannelCount(2);
-  auto secondary_routes = std::array<mrninjam::core::LocalInputRouteConfig,
-                                     NinjamBridge::kMaxSupportedLocalInputPairs>{};
-  secondary_routes[0] = routes[0];
-  secondary_bridge.ReplaceLocalInputRoutes(secondary_routes);
+  secondary_bridge.SetActiveDawInputChannelCount(6);
+  secondary_bridge.ReplaceLocalInputRoutes(routes);
   bridge.SetMultitrackCaptureEnabled(true);
   bridge.SetWavStemExportEnabled(true);
   bridge.SetRecordingRequested(true);
@@ -566,6 +565,11 @@ int main() {
     std::cerr << "proposal synchronized before the server timing message\n";
     return 5;
   }
+  std::uint64_t cache_bytes = 0;
+  bool storage_error = false;
+  if (!secondary_bridge.GetPlaybackRoot(cache_bytes, storage_error).empty()) return 5;
+  secondary_settings.recordings_path = recordings_root.string();
+  secondary_bridge.ApplyConnectionSettings(secondary_settings);
   secondary_server.ReleaseInitialTiming();
 
   constexpr int kMaximumFrames = 512;
@@ -583,6 +587,7 @@ int main() {
   double normal_peak = 0.0;
   double voice_peak = 0.0;
   double second_voice_peak = 0.0;
+  double playback_only_peak = 0.0;
   double session_peak = 0.0;
   int first_voice_block = -1;
   int voice_source_block_at_first_output = -1;
@@ -626,7 +631,7 @@ int main() {
         1.0F, false,
         {true, seek, position});
     const bool secondary_processed = secondary_bridge.ProcessAudio(
-        input_ptrs.data(), 2U, secondary_left.data(), secondary_right.data(),
+        input_ptrs.data(), input_ptrs.size(), secondary_left.data(), secondary_right.data(),
         static_cast<std::size_t>(block_frames), 1.0F, false,
         {true, seek, position});
     g_measure_allocations = false;
@@ -663,6 +668,8 @@ int main() {
     voice_peak = std::max(voice_peak, block_voice);
     second_voice_peak = std::max(second_voice_peak,
         bridge.GetRemoteUserChannelMonitorPeakLevel(0, 3));
+    playback_only_peak = std::max(playback_only_peak,
+        secondary_bridge.GetRemoteUserChannelMonitorPeakLevel(0, 2));
     session_peak = std::max(session_peak,
         bridge.GetRemoteUserChannelMonitorPeakLevel(0, 2));
     if (block_voice > 0.0 && first_voice_block < 0) {
@@ -674,6 +681,45 @@ int main() {
     CooperativeSchedule(block);
   }
   report_phase("audio-complete");
+  const auto cached_root = (recordings_root / "SessionCache").string();
+  if (secondary_bridge.GetPlaybackRoot(cache_bytes, storage_error) != cached_root ||
+      !cache_bytes || storage_error || std::filesystem::exists(recordings_root / "unused")) {
+    std::cerr << "First Session clip ignored updated recording folder\n";
+    return 5;
+  }
+  secondary_settings.recordings_path = (recordings_root / "later").string();
+  secondary_bridge.ApplyConnectionSettings(secondary_settings);
+  if (secondary_bridge.GetPlaybackRoot(cache_bytes, storage_error) != cached_root) return 5;
+  // Reproduce stopping RAW on the receiver, then replay an earlier passage.
+  // A fresh seek must decode from the same cache after the RAW path is cleared.
+  secondary_bridge.SetMultitrackCaptureEnabled(true);
+  secondary_bridge.SetRecordingRequested(true);
+  const auto tick_both = [&] {
+    bridge.MainThreadTick();
+    secondary_bridge.MainThreadTick();
+  };
+  if (!WaitFor(std::chrono::seconds(2), [&] {
+        return secondary_bridge.IsMultitrackCaptureActive();
+      }, tick_both)) return 5;
+  secondary_bridge.SetRecordingRequested(false);
+  if (!WaitFor(std::chrono::seconds(2), [&] {
+        return !secondary_bridge.IsMultitrackCaptureActive();
+      }, tick_both)) return 5;
+  secondary_bridge.SetMultitrackCaptureEnabled(false);
+  double replay_peak = 0.0;
+  for (int block = 0; block < 160; ++block) {
+    if (!secondary_bridge.ProcessAudio(input_ptrs.data(), input_ptrs.size(),
+        secondary_left.data(), secondary_right.data(), 128U, 1.0F, false,
+        {true, block == 0, block * 128.0 / 48000.0})) return 5;
+    tick_both();
+    const auto peak = secondary_bridge.GetRemoteUserChannelMonitorPeakLevel(0, 2);
+    if (block > 16) replay_peak = std::max(replay_peak, peak);
+    std::this_thread::sleep_for(std::chrono::milliseconds(3));
+  }
+  if (replay_peak <= 0.0) {
+    std::cerr << "Session replay silent after stopping RAW capture\n";
+    return 5;
+  }
   const double updated_actual_bpm = bridge.GetActualSessionBpm();
   const int updated_actual_bpi = bridge.GetActualSessionBpi();
   if (!bridge.HasSessionProposalSyncedForConnection() ||
@@ -1012,6 +1058,10 @@ int main() {
   reconnect_server.Stop();
   secondary_server.Stop();
   report_phase("fixtures-stopped");
+  if (!std::filesystem::is_empty(recordings_root / "SessionCache")) {
+    std::cerr << "Playback data left behind on disconnect\n";
+    return 5;
+  }
   std::error_code cleanup_error;
 #if defined(_WIN32)
   _putenv_s("MRNINJAM_DEBUG_LOG", "0");
@@ -1079,6 +1129,10 @@ int main() {
     std::cerr << "clipsort metadata omitted interval or remote records path="
               << completed_multitrack.string() << '\n';
     return 7;
+  }
+  if (playback_only_peak <= 0.0 || secondary_server.session_messages() == 0) {
+    std::cerr << "Session Mode silent without recording\n";
+    return 1;
   }
   if (session_peak <= 0.0 || server.session_messages() == 0 || recorded_file_count == 0U) {
     std::cerr << "missing session return peak=" << session_peak

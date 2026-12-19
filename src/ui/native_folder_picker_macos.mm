@@ -23,8 +23,17 @@ std::string BrowseForFolder(const std::string& current_path,
     panel.message = message == nil ? @"" : message;
     if (!current_path.empty()) {
       NSString* path = [NSString stringWithUTF8String:current_path.c_str()];
-      if (path != nil)
-        panel.directoryURL = [NSURL fileURLWithPath:path isDirectory:YES];
+      // A new instance may not have created its recordings directory yet.
+      if (path.isAbsolutePath) {
+        BOOL directory = NO;
+        while (path.length > 1) {
+          if ([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&directory] && directory) {
+            panel.directoryURL = [NSURL fileURLWithPath:path isDirectory:YES];
+            break;
+          }
+          path = path.stringByDeletingLastPathComponent;
+        }
+      }
     }
     if ([panel runModal] != NSModalResponseOK || panel.URL == nil)
       return {};
@@ -40,10 +49,15 @@ void RevealInFileBrowser(const std::string& path) {
       return;
     NSURL* url = [NSURL fileURLWithPath:value];
     BOOL directory = NO;
-    if ([[NSFileManager defaultManager] fileExistsAtPath:value isDirectory:&directory] && directory)
-      [[NSWorkspace sharedWorkspace] openURL:url];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:value isDirectory:&directory]) return;
+    // Let the host finish dispatching the click before Finder takes focus.
+    // Only retain Foundation objects, never a plugin view or its callbacks.
+    NSWorkspace* workspace = [NSWorkspace sharedWorkspace];
+    if (directory)
+      [workspace performSelectorOnMainThread:@selector(openURL:) withObject:url waitUntilDone:NO];
     else
-      [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[url]];
+      [workspace performSelectorOnMainThread:@selector(activateFileViewerSelectingURLs:)
+                                 withObject:@[url] waitUntilDone:NO];
   }
 }
 

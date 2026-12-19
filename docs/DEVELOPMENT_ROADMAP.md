@@ -258,6 +258,81 @@ CMake project version, CLAP descriptor, VST3 metadata, and package metadata in
 sync while preserving the established IDs, parameter IDs, and supported
 saved-state schema.
 
+### Session Mode playback and documentation checklist
+
+In a REAPER-to-Bitwig test, stopping recording on the receiver stopped
+timeline playback and remote metering. The sender could transmit without
+recording. Track the following work before documenting the fix as shipped.
+
+#### Proposed storage and recording behaviour
+
+- [x] Default to **Use recording folder**, including the default application
+  recordings directory. Offer a custom path and folder picker under
+  **Session playback storage** in Record.
+  Show recorded and cached sizes and the space available on each drive.
+  Keep the custom path local and save a separate reference per instance.
+  Follow changes until the first incoming clip opens. Then retain the
+  current cache and explain when a new location will take effect.
+- [x] For every location, create a dedicated temporary subfolder on first
+  use with a private, random per-connection directory and no participant or
+  server names. Even under the recording folder, exclude it from recovery
+  and RAW export discovery. Never delete a user-selected parent directory.
+  Check ownership and live locks across hosts before removing abandoned
+  caches. Avoid following symlinks or junctions during cleanup.
+- [x] Use received encoded clips and the in-memory timeline index for playback.
+  No playback-only clipsort.log is needed. Keep the recording destination
+  independent. When recording requires clips, preserve encoded data without
+  re-encoding and write sessionlog and localsessionlog alongside ordinary
+  records in the recording's clipsort.log. Do not archive the entire earlier
+  cache when recording starts. Define and test partial clip boundaries.
+- [x] Release playback files on disconnect after readers and writers stop.
+  Retry safe cleanup after crashes. Warn on low space, unavailable drives,
+  denied access or failed writes. Offer a location change without silently
+  switching to the system disk or evicting active performances.
+
+#### Proposed controls and follow-up ideas
+
+- [x] Apply Session Mode directly from the mode selector. Keep the timeline
+  explanation in the menu and footer. Apply Voice Chat directly as well.
+- [ ] Evaluate compact Remote Receive feedback for waiting, receiving, ready,
+  playing and storage failure, with available timeline range and footer help.
+  Avoid adding height to the strip.
+- [ ] Explore exporting already received performances before disconnect.
+  Consider an optional, dismissible warning only when unsaved performances
+  would be lost. Neither proposal is required for the playback fix.
+
+#### Validation and tutorial
+
+- [x] Check simultaneous recording and playback-only clients, stale cache
+  cleanup, active leases and preservation of unrelated files in local tests.
+- [x] Add linked steps for mode selection, timeline playback and storage.
+  Retain the longer cross-host walkthrough below for DAW validation.
+
+- [x] Separate received Session Mode clips from recording storage. Use a
+  private per-connection cache independent of recording controls. Keep
+  disk access off the audio thread. Report storage failures on the receiver.
+- [x] REAPER to Bitwig on macOS. Verified 15-second playback, replacement
+  from 5 to 10 seconds, mix capture during playback and cleanup on disconnect.
+- [x] Verified on macOS in 0.4.6 that REAPER and Bitwig can use separate
+  playback folders, both retain their choices after reopening projects,
+  and Reveal saved recordings opens Finder without crashing Bitwig.
+- [ ] Test both directions with recording off and Keep RAW session off.
+  Start and stop mix, stem and RAW recording during playback. Check seeking,
+  looping, repeated takes, mixed channel modes and clips crossing record
+  boundaries. Verify saved RAW exports after disconnect and cache cleanup.
+- [ ] Verify cleanup after disconnect and crash with multiple instances.
+  Preserve active caches, user recordings and incomplete takes.
+- [x] Add a linked tutorial and manual example covering the sender's mode
+  selector, both DAW transports, matching timeline positions, transfer time,
+  remote meter behaviour and troubleshooting silent playback.
+- [ ] Explain temporary storage, disconnect and crash behaviour, Keep RAW
+  session, and how to save a performance. Document tested recording boundaries
+  and whether replaying an earlier section replaces or layers performances.
+- [ ] Compare Normal, Voice and Session timing. Link directly to storage
+  controls and show how to locate temporary files, choose another drive and
+  distinguish disposable playback clips from saved RAW sessions. Test drive
+  removal, full disks, changed preferences and recovery scans in all locations.
+
 ## Separate release-readiness track
 
 Official binary release work does not block local development installs or DAW

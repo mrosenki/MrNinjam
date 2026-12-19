@@ -114,6 +114,8 @@ std::string PluginStateCodec::Serialize(const PersistedPluginState& state) {
   output << std::setprecision(std::numeric_limits<double>::max_digits10);
   output << "connection_host_hex=" << HexEncode(state.connection_host) << '\n';
   output << "connection_user_hex=" << HexEncode(state.connection_user) << '\n';
+  if (!state.playback_profile.empty())
+    output << "playback_profile=" << state.playback_profile << '\n';
   output << "recordings_path_hex=" << HexEncode(state.recordings_path) << '\n';
   if (!state.rack_layout.empty())
     output << "rack_layout_hex=" << HexEncode(state.rack_layout) << '\n';
@@ -269,6 +271,13 @@ bool PluginStateCodec::Deserialize(const std::string_view payload,
       continue;
     }
 
+    if (key == "playback_profile") {
+      const auto id = value.starts_with("follow-") ? value.substr(7) : value;
+      if (!parsed.playback_profile.empty() || id.size() != 32 ||
+          id.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
+      parsed.playback_profile = value;
+      continue;
+    }
     if (key == "recordings_path_hex") {
       if (recordings_path_seen || !HexDecode(value, &parsed.recordings_path)) {
         return false;

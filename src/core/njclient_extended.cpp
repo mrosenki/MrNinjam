@@ -1,5 +1,6 @@
 #include "mrninjam/core/njclient_extended.h"
 
+#include "mrninjam/core/session_cache.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -176,25 +177,18 @@ std::uint64_t Hash(std::uint64_t hash, std::uint64_t value) {
   return hash ^ (value + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U));
 }
 
-DecodeState* OpenSessionFile(const std::string& root, const unsigned char* guid) {
+DecodeState* OpenSessionFile(const std::filesystem::path& root, const unsigned char* guid) {
   auto* state = new (std::nothrow) DecodeState;
   if (state == nullptr) return nullptr;
   std::memcpy(state->guid, guid, sizeof(state->guid));
   char text[64]{};
   guidtostr(state->guid, text);
-  WDL_String path(root.c_str());
+  const auto path = std::filesystem::path(root) / (std::string(text) + ".ogg");
 #ifdef _WIN32
-  const char directory[3] = {text[0], '\\', 0};
+  state->decode_fp = _wfopen(path.c_str(), L"rb");
 #else
-  const char directory[3] = {text[0], '/', 0};
+  state->decode_fp = fopen(path.c_str(), "rb");
 #endif
-  path.Append(directory);
-  path.Append(text);
-  char extension[8]{};
-  type_to_string(NJ_ENCODER_FMT_TYPE, extension);
-  path.Append(".");
-  path.Append(extension);
-  state->decode_fp = fopenUTF8(path.Get(), "rb");
   state->decode_codec = state->decode_fp != nullptr ? CreateNJDecoder() : nullptr;
   if (state->decode_codec == nullptr) {
     delete state;
@@ -214,7 +208,7 @@ struct MrNinjamNJClient::RealtimeState {
   SpscRing<RemotePacket> session;
   std::mutex pipeline_mutex;
   std::mutex path_mutex;
-  std::string work_directory;
+  mrninjam::core::SessionCache cache;
   std::thread codec_thread;
   std::thread session_thread;
   std::atomic_bool stop{false};
@@ -314,8 +308,43 @@ MrNinjamNJClient::MrNinjamNJClient()
     : realtime_(std::make_unique<RealtimeState>()) {
   ServerTimingCallback = &MrNinjamNJClient::ServerTimingCallbackThunk;
   ServerTiming_User = this;
+  SessionClipUser = this;
+  OpenSessionClip = [](void* user, const unsigned char* guid) -> FILE* {
+    auto& client = *static_cast<MrNinjamNJClient*>(user);
+    char id[64]{};
+    guidtostr(guid, id);
+    auto& state = *client.realtime_;
+    std::lock_guard<std::mutex> guard(state.path_mutex);
+    try {
+      if (!client.playback_root.empty()) return state.cache.Open(client.playback_root, id);
+      // Pin the destination only once a download actually owns a cache file.
+      const auto& base = client.playback_recordings.empty()
+          ? client.default_recordings : client.playback_recordings;
+      auto root = mrninjam::core::PlaybackRoot(base,
+          mrninjam::core::ReadPlaybackPreference(client.default_recordings, client.playback_profile));
+      auto* file = state.cache.Open(root, id);
+      if (file) client.playback_root = std::move(root);
+      return file;
+    } catch (...) {
+      return nullptr;
+    }
+  };
 }
-MrNinjamNJClient::~MrNinjamNJClient() { StopRealtimeWorkers(); }
+MrNinjamNJClient::~MrNinjamNJClient() {
+  StopRealtimeWorkers();
+  NJClient::Disconnect();
+  ResetPlayback();
+}
+
+// Called after NJClient closes downloads, with the pipeline stopped or locked.
+void MrNinjamNJClient::ResetPlayback() {
+  std::lock_guard<std::mutex> guard(realtime_->path_mutex);
+  for (auto& decoder : realtime_->session_decoders) decoder.Clear();
+  realtime_->cache.Reset();
+  playback_root.clear();
+  SessionWriteFailed = false;
+  SessionBytes = 0;
+}
 
 void MrNinjamNJClient::StopRealtimeWorkers() {
   if (!realtime_) return;
@@ -377,6 +406,7 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
 void MrNinjamNJClient::Connect(char* host, char* user, char* pass) {
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::Connect(host, user, pass);
+  ResetPlayback();
   realtime_->connection_generation.fetch_add(1U, std::memory_order_release);
   PublishControlSnapshot();
 }
@@ -404,6 +434,7 @@ void MrNinjamNJClient::PublishServerTiming(const int bpm, const int bpi) {
 void MrNinjamNJClient::Disconnect() {
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::Disconnect();
+  ResetPlayback();
   realtime_->connection_generation.fetch_add(1U, std::memory_order_release);
   PublishControlSnapshot();
 }
@@ -411,8 +442,6 @@ void MrNinjamNJClient::Disconnect() {
 void MrNinjamNJClient::SetWorkDir(char* path) {
   std::lock_guard<std::mutex> pipeline(realtime_->pipeline_mutex);
   NJClient::SetWorkDir(path);
-  std::lock_guard<std::mutex> path_lock(realtime_->path_mutex);
-  realtime_->work_directory = m_workdir.Get();
 }
 
 void MrNinjamNJClient::DeleteLocalChannel(int channel) {
@@ -1398,6 +1427,7 @@ void MrNinjamNJClient::RenderSessionRemote() {
   const auto audio_cursor = static_cast<std::int64_t>(
       std::llround(position * static_cast<double>(sample_rate)));
   if (generation != state.session_generation) {
+    std::lock_guard<std::mutex> guard(state.path_mutex);
     for (auto& decoder : state.session_decoders) decoder.Clear();
     state.session_generation = generation;
     state.session_cursor = audio_cursor;
@@ -1456,12 +1486,10 @@ void MrNinjamNJClient::RenderSessionRemote() {
       }
       m_users_cs.Leave();
     }
-    std::string work_directory;
-    {
-      std::lock_guard<std::mutex> lock(state.path_mutex);
-      work_directory = state.work_directory;
-    }
+    std::lock_guard<std::mutex> path_lock(state.path_mutex);
+    const auto& work_directory = state.cache.Directory();
     for (const auto& descriptor : descriptors) {
+      if (work_directory.empty()) break;
       if (state.published_transport_generation.load(std::memory_order_acquire) != generation)
         return;
       const int slot = descriptor.user * MAX_USER_CHANNELS + descriptor.channel;
@@ -1552,6 +1580,7 @@ void MrNinjamNJClient::SessionWorkerLoop() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
+  std::lock_guard<std::mutex> guard(state.path_mutex);
   for (auto& decoder : state.session_decoders) decoder.Clear();
   state.session_started.store(false, std::memory_order_release);
 }

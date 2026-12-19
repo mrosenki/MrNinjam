@@ -121,6 +121,7 @@ mrninjam::core::PersistedPluginState MakeState(
   state.has_instance_connection_settings = true;
   state.connection_host = std::move(host);
   state.connection_user = std::move(user);
+  state.playback_profile = std::string(32, recordings_path.find("reaper") != std::string::npos ? 'a' : 'b');
   state.recordings_path = std::move(recordings_path);
   return state;
 }
@@ -132,6 +133,7 @@ bool MatchesInstance(const std::string& blob, const std::string_view host,
   mrninjam::core::PersistedPluginState state;
   return mrninjam::core::PluginStateCodec::Deserialize(blob, &state) &&
          state.has_instance_connection_settings && state.connection_host == host &&
+         state.playback_profile == std::string(recordings_path.empty() ? 0 : 32, recordings_path.find("reaper") != std::string_view::npos ? 'a' : 'b') &&
          state.connection_user == user && state.recordings_path == recordings_path &&
          state.rack_layout == rack_layout && !state.connect_requested;
 }

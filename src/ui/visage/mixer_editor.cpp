@@ -1,3 +1,5 @@
+#include <future>
+#include "mrninjam/core/session_cache.h"
 #include "mrninjam/ui/visage/mixer_editor.h"
 #include "server_directory.h"
 #include "tutorial_content.h"
@@ -462,11 +464,15 @@ float ChatFontSize(int index) {
 }
 
 void DrawFolderButton(visage::Canvas& canvas, float x, float y, float width, float height,
-                      bool outlined = false) {
-  DrawButton(canvas, "", x, y, width, height);
+                      bool outlined = false, bool enabled = true) {
+  if (enabled) DrawButton(canvas, "", x, y, width, height);
+  else {
+    canvas.setColor(0x80536d78);
+    canvas.roundedRectangleBorder(x + 0.5f, y + 0.5f, width - 1, height - 1, 5, 1);
+  }
   const float icon_x = x + (width - 18.0f) * 0.5f;
   const float icon_y = y + (height - 13.0f) * 0.5f + 1.0f;
-  canvas.setColor(kText);
+  canvas.setColor(enabled ? kText : 0x8089a3ad);
   if (outlined) {
     canvas.roundedRectangleBorder(icon_x, icon_y + 3, 18, 11, 2, 1.3f);
     canvas.segment(icon_x + 1, icon_y + 4, icon_x + 1, icon_y, 1.3f, true);
@@ -2088,35 +2094,15 @@ private:
     return std::to_string(bitrate_) + "k";
   }
 
-  void showModeWarning(const int mode) {
-    visage::PopupMenu confirm;
-    const bool voice = mode == 1;
-    confirm.addOption(0, voice ? "Others hear this channel as soon as possible"
-                               : "Uses the DAW transport and project timeline").enable(false);
-    confirm.addOption(1, voice ? "Enable Voice Chat mode" : "Enable Session mode");
-    confirm.onSelection() += [this, mode](int choice) {
-      if (choice == 1) {
-        channel_mode_ = mode;
-        if (onChannelModeChanged) onChannelModeChanged(index_, mode);
-        redraw();
-      }
-    };
-    confirm.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode));
-  }
-
   void showModeMenu() {
     visage::PopupMenu menu;
     menu.addOption(0, "Normal NINJAM channel").select(channel_mode_ == 0);
     menu.addOption(1, "Voice Chat — sent as soon as possible").select(channel_mode_ == 1);
     menu.addOption(2, "Session Mode — DAW timeline synchronized").select(channel_mode_ == 2);
     menu.onSelection() += [this](int choice) {
-      if (choice == 0) {
-        channel_mode_ = 0;
-        if (onChannelModeChanged) onChannelModeChanged(index_, 0);
-      } else if (choice == 1 || choice == 2) {
-        showModeWarning(choice);
-        return;
-      }
+      if (choice < 0 || choice > 2 || choice == channel_mode_) return;
+      channel_mode_ = choice;
+      if (onChannelModeChanged) onChannelModeChanged(index_, choice);
       redraw();
     };
     menu.show(settingsMenuAnchor(), settingsPopupAnchor(settingsLayout().mode));
@@ -5613,19 +5599,45 @@ void DrawRecordingCard(visage::Canvas& canvas, const visage::Bounds& bounds,
   canvas.restoreState();
 }
 
+// Keep native selection, scrolling and clipboard copy, including when dimmed.
+// Paths are supplied exclusively by the folder picker.
+class PathDisplay final : public visage::TextEditor {
+public:
+  using visage::TextEditor::TextEditor;
+
+  void showPath(const std::string& path) {
+    if (text().toUtf8() != path) setText(path);
+  }
+  void textInput(const std::string&) override {}
+  bool keyPress(const visage::KeyEvent& key) override {
+    using Key = visage::KeyCode;
+    const auto code = key.keyCode();
+    if (key.isMainModifier()) {
+      if (code == Key::A) return selectAll();
+      if (code == Key::C || code == Key::Insert) return copyToClipboard();
+    }
+    switch (code) {
+      case Key::Left: case Key::Right: case Key::Up: case Key::Down:
+      case Key::Home: case Key::End: case Key::Tab: case Key::Escape:
+        return visage::TextEditor::keyPress(key);
+      default: return true;
+    }
+  }
+};
+
 class NotesPanel : public visage::Frame, public ControlHelp {
 public:
   explicit NotesPanel(std::string name = "notes-panel") : Frame(std::move(name)) {
     layout().setFlexGrow(1.0f);
     path_editor_.setDefaultText("Recordings folder");
     StyleTextField(path_editor_, 10);
-    path_editor_.onEnterKey() += [this] {
-      if (onPathChanged) onPathChanged(path_editor_.text().toUtf8());
-      requestKeyboardFocus();
-    };
     addChild(path_editor_);
+    StyleTextField(storage_editor_, 10);
+    storage_editor_.setDefaultText("No custom folder selected");
+    addChild(storage_editor_);
   }
 
+  visage::Bounds guideStorageBounds() const { return storageBounds(); }
   visage::Bounds guideRecoveryBounds() const { return recoveryBounds(); }
 
   visage::Bounds guideCaptureBounds() const {
@@ -5633,23 +5645,27 @@ public:
     return {first.x(), first.y(), first.width(), optionBounds(2).bottom() - first.y()};
   }
 
-  static constexpr float kNativeHeight = 454;
+  float requiredHeight() const { return recoveryBounds().bottom() + 2.0f; }
 
   std::function<void(bool)> onRecordingChanged;
   std::function<void(bool)> onSessionMixChanged;
   std::function<void(bool)> onStemsChanged;
   std::function<void(bool)> onRemixChanged;
   std::function<void(int)> onBitsPerSampleChanged;
+  std::function<void(const std::string&)> onProfileChanged;
   std::function<void(const std::string&)> onPathChanged;
-  std::function<std::string(const std::string&)> onBrowsePathRequested;
+  std::function<std::string(const std::string&, bool)> onBrowsePathRequested;
   std::function<void()> onReviewRecovery;
   std::function<void(const std::string&)> onRevealSaved;
 
   void resized() override {
     path_editor_.setBounds(folderBounds());
+    storage_editor_.setBounds(storageBounds());
+    if (width() != storage_width_) refresh_at_ = {};
   }
 
   void setState(const SessionUiState& state) {
+    if (recording_ != state.recording_requested) measure_at_ = {};
     recording_ = state.recording_requested;
     recording_active_ = state.recording_active;
     record_enabled_ = state.record_button_enabled;
@@ -5658,19 +5674,23 @@ public:
     remix_ = state.multitrack_capture_enabled;
     raw_session_capture_available_ = state.raw_session_capture_available;
     status_ = state.recording_status_text;
-    const bool has_reveal = !saved_path_.empty();
+    const float previous = revealSpace();
     saved_path_ = state.saved_recording_path;
-    if (has_reveal != !saved_path_.empty()) {
-      layout().setHeight(visage::Dimension(kNativeHeight + revealSpace()));
-      if (parent()) parent()->computeLayout();
-    }
+
+    if (path_ != state.recordings_path || active_root_ != state.playback_root ||
+        default_recordings_directory_ != state.default_recordings_directory)
+      refresh_at_ = {};
+    if (profile_ != state.playback_profile) refresh_at_ = {};
+    profile_ = state.playback_profile;
     path_ = state.recordings_path;
     default_recordings_directory_ = state.default_recordings_directory;
-    path_editor_.setDefaultText(default_recordings_directory_.empty()
-                                    ? "Default recordings folder"
-                                    : default_recordings_directory_);
-    if (!path_editor_.hasKeyboardFocus())
-      path_editor_.setText(path_);
+    active_root_ = state.playback_root;
+    playback_failed_ = state.playback_failed;
+    playback_bytes_ = state.playback_bytes;
+    if (RackTime::now() >= refresh_at_) refreshStorage();
+    updateUsage();
+    if (previous != revealSpace()) updateHeight();
+    path_editor_.showPath(recordingFolder());
     bits_per_sample_ = state.session_capture_bits_per_sample;
     project_sample_rate_ = state.project_sample_rate;
     incomplete_count_ =
@@ -5692,6 +5712,37 @@ public:
     const auto center = [](const visage::Bounds& bounds) {
       return visage::Point(bounds.xCenter(), bounds.yCenter());
     };
+    for (auto* field : {&path_editor_, &storage_editor_}) {
+      const auto previous = field->text().toUtf8();
+      field->showPath("Example folder");
+      field->selectAll();
+      field->textInput("replacement");
+      if (field->text().toUtf8() != "Example folder")
+        errors.emplace_back("folder display accepted typed input");
+      field->showPath(previous);
+    }
+    const auto saved_picker = onBrowsePathRequested;
+    const auto saved_preference = preference_;
+    const auto saved_custom = remembered_;
+    preference_.clear();
+    remembered_.clear();
+    int requests = 0;
+    onBrowsePathRequested = [&](const std::string&, bool playback) {
+      if (playback) ++requests;
+      return std::string{};
+    };
+    event.position = center(openStorageBounds());
+    mouseDown(event);
+    mouseUp(event);
+    if (requests) errors.emplace_back("disabled playback picker opened");
+    event.position = center(followBounds());
+    mouseDown(event);
+    mouseUp(event);
+    if (requests != 1 || !preference_.empty() || !remembered_.empty())
+      errors.emplace_back("cancelling the first playback picker should keep following");
+    onBrowsePathRequested = saved_picker;
+    preference_ = saved_preference;
+    remembered_ = saved_custom;
     event.position = center(recordBounds());
     mouseDown(event);
     if (recording_ == original_recording)
@@ -5722,11 +5773,18 @@ public:
   std::string_view helpAt(visage::Point point) const override {
     if (!saved_path_.empty() && revealBounds().contains(point))
       return "Show the saved recording in your file browser.";
+    if (followBounds().contains(point)) return "Use the recording folder for playback. Switch off to restore your custom folder.";
+    if (recordUsageBounds().contains(point)) return "MrNinjam mixes, WAV stems and RAW sessions in this folder, excluding the playback cache.";
+    if (storageBounds().contains(point))
+      return "Select and copy the custom path. Turn off Use recording folder to use this location.";
+    if (openStorageBounds().contains(point)) return preference_.empty()
+        ? "Turn off Use recording folder to choose a custom playback folder."
+        : "Choose a folder for temporary playback clips.";
     return HelpAt(point, {
         {optionBounds(0), "Save the session mix as one WAV file."},
         {optionBounds(1), "Save separate WAV tracks for the session."},
         {optionBounds(2), "Keep the original NINJAM session files."},
-        {folderBounds(), "Set the destination folder for recordings."},
+        {folderBounds(), "Select and copy the recording path. Use the folder button to change it."},
         {browseBounds(), "Choose the destination folder for recordings."},
         {recordBounds(), "Start or stop recording with the selected outputs."},
         {formatBounds(), "Choose the bit depth of the session mix WAV."},
@@ -5734,24 +5792,45 @@ public:
     });
   }
 
+  // Let the host finish the click before entering the native modal loop.
+  void mouseUp(const visage::MouseEvent& event) override {
+    const bool toggle = std::exchange(follow_pressed_, false);
+    const bool browse = std::exchange(storage_pressed_, false);
+    if (toggle && followBounds().contains(event.position)) {
+      if (!preference_.empty()) saveStorage("");
+      else if (!remembered_.empty()) saveStorage(remembered_);
+      else chooseStorage();
+      return;
+    }
+    if (browse && !preference_.empty() && openStorageBounds().contains(event.position)) {
+      chooseStorage();
+      return;
+    }
+    if (!std::exchange(browse_pressed_, false) || !browseBounds().contains(event.position) ||
+        !onBrowsePathRequested) return;
+    const auto selected = onBrowsePathRequested(recordingFolder(), false);
+    if (selected.empty()) return;
+    path_editor_.showPath(selected);
+    if (onPathChanged) onPathChanged(selected);
+  }
+
   void mouseDown(const visage::MouseEvent& event) override {
     if (!event.isLeftButton())
       return;
+    if (followBounds().contains(event.position)) {
+      follow_pressed_ = true;
+      return;
+    }
+    if (openStorageBounds().contains(event.position)) {
+      storage_pressed_ = !preference_.empty();
+      return;
+    }
     if (browseBounds().contains(event.position)) {
-      if (onBrowsePathRequested) {
-        const auto entered = path_editor_.text().toUtf8();
-        const std::string selected = onBrowsePathRequested(
-            entered.empty() ? default_recordings_directory_ : entered);
-        if (!selected.empty()) {
-          path_editor_.setText(selected);
-          if (onPathChanged) onPathChanged(selected);
-        }
-      }
+      browse_pressed_ = true;
       return;
     }
     if (!saved_path_.empty() && revealBounds().contains(event.position)) {
-      if (onRevealSaved)
-        onRevealSaved(saved_path_);
+      if (onRevealSaved) onRevealSaved(saved_path_);
       return;
     }
     if (formatBounds().contains(event.position)) {
@@ -5805,7 +5884,123 @@ public:
   }
 
 private:
-  float revealSpace() const { return saved_path_.empty() ? 0.0f : 40.0f; }
+  bool browse_pressed_ = false;
+  std::string active_root_, display_root_, preference_;
+  std::vector<std::u32string> storage_rows_;
+  RackTime::time_point refresh_at_{};
+  std::uint64_t playback_bytes_ = 0;
+  bool playback_failed_ = false, save_failed_ = false;
+
+  PathDisplay storage_editor_{"playback-storage"};
+  std::string remembered_, profile_;
+  bool storage_pressed_ = false, follow_pressed_ = false;
+  std::string recordingFolder() const { return path_.empty() ? default_recordings_directory_ : path_; }
+  void chooseStorage() {
+    if (!onBrowsePathRequested) return;
+    const auto selected = onBrowsePathRequested(remembered_.empty() ? recordingFolder() : remembered_, true);
+    if (!selected.empty()) saveStorage(selected);
+  }
+
+  struct Usage {
+    std::string folder, cache;
+    std::string recordings = "Checking storage…", available = "Checking space…";
+    bool recording_low = false, playback_low = false;
+  };
+  Usage usage_;
+  std::future<Usage> measurement_;
+  RackTime::time_point measure_at_{};
+
+  static std::string megabytes(std::uintmax_t bytes) {
+    return (bytes > 0 && bytes < 1000000U ? "<1" : std::to_string(bytes / 1000000U)) + " MB";
+  }
+  static std::string freeSpace(std::filesystem::path location, bool& low) {
+    std::error_code ec;
+    while (!location.empty()) {
+      const auto info = std::filesystem::space(location, ec);
+      if (!ec) {
+        low = info.available < 256000000U;
+        return megabytes(info.available) + " free";
+      }
+      if (ec != std::errc::no_such_file_or_directory || location == location.parent_path()) break;
+      location = location.parent_path();
+    }
+    return "Space unknown";
+  }
+  void updateUsage() {
+    const auto folder = recordingFolder();
+    if (folder.empty()) return;
+    if (usage_.folder != folder || usage_.cache != display_root_) {
+      usage_ = Usage{folder, display_root_};
+      measure_at_ = {};
+    }
+    if (measurement_.valid()) {
+      if (measurement_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+      auto result = measurement_.get();
+      if (result.folder == folder && result.cache == display_root_) usage_ = std::move(result);
+    }
+    if (RackTime::now() < measure_at_) return;
+    measure_at_ = RackTime::now() + std::chrono::seconds(recording_ ? 5 : 20);
+    measurement_ = std::async(std::launch::async, [folder, cache = display_root_] {
+      Usage result{folder, cache};
+      try {
+        const auto bytes = mrninjam::core::RecordingBytes(folder);
+        result.recordings = (bytes ? megabytes(*bytes) + " recorded" : "Size unknown") +
+            "  •  " + freeSpace(folder, result.recording_low);
+        result.available = freeSpace(cache, result.playback_low);
+      } catch (...) {
+        result.recordings = result.available = "Storage unavailable";
+      }
+      return result;
+    });
+  }
+  float storage_width_ = 0;
+  void saveStorage(const std::string& next) {
+    save_failed_ = (!next.empty() && !std::filesystem::path(next).is_absolute()) ||
+        !mrninjam::core::SavePlaybackPreference(default_recordings_directory_, next, profile_);
+    if (!save_failed_ && onProfileChanged) onProfileChanged(profile_);
+    refreshStorage();
+    updateUsage();
+    updateHeight();
+    redraw();
+  }
+
+  void refreshStorage() {
+    storage_width_ = width();
+    refresh_at_ = RackTime::now() + std::chrono::seconds(3);
+    if (default_recordings_directory_.empty()) return;
+    preference_ = mrninjam::core::ReadPlaybackPreference(default_recordings_directory_, profile_, &remembered_);
+    storage_editor_.showPath(remembered_);
+    storage_editor_.setAlphaTransparency(preference_.empty() ? 0.55f : 1.0f);
+    const auto next = mrninjam::core::PlaybackRoot(
+        path_.empty() ? default_recordings_directory_ : path_, preference_);
+    display_root_ = active_root_.empty() ? next : active_root_;
+    storage_rows_.clear();
+    const auto append = [this](const std::string& text) {
+      auto rows = WrapTextRows(Font(10).withDpiScale(dpiScale()),
+          visage::String(text).toUtf32(), std::max(120.0f, width() - 52));
+      storage_rows_.insert(storage_rows_.end(), rows.begin(), rows.end());
+    };
+    if (next != display_root_) {
+      append("Until you reconnect, playback clips stay in");
+      append(display_root_);
+    }
+  }
+  void updateHeight() {
+    layout().setHeight(visage::Dimension(requiredHeight()));
+    if (parent()) parent()->computeLayout();
+  }
+  float storageTop() const { return 405 + (saved_path_.empty() ? 0 : 40); }
+  float revealSpace() const {
+    return storageTop() - 383 + 142 + 16 * static_cast<float>(storage_rows_.size());
+  }
+  visage::Bounds recordUsageBounds() const { return control(288, 18); }
+  visage::Bounds followBounds() const { return control(storageTop() + 27, 25); }
+  visage::Bounds storageBounds() const {
+    return {26, storageTop() + 56, width() - 94, 32};
+  }
+  visage::Bounds openStorageBounds() const {
+    return {width() - 62, storageTop() + 56, 36, 32};
+  }
   visage::Bounds control(float y, float height) const {
     constexpr float inset = 26.0f;
     return {inset, y, width() - 2 * inset, height};
@@ -5820,12 +6015,30 @@ private:
     return {row.right() - 36, row.y(), 36, row.height()};
   }
   visage::Bounds formatBounds() const { return control(195, 33); }
-  visage::Bounds recordBounds() const { return control(296, 44); }
+  visage::Bounds recordBounds() const { return control(318, 44); }
   visage::Bounds recoveryBounds() const { return control(419 + revealSpace(), 33); }
-  visage::Bounds revealBounds() const { return control(368, 32); }
+  visage::Bounds revealBounds() const { return control(390, 32); }
 
   void drawNative(visage::Canvas& canvas) {
-    DrawRecordingCard(canvas, {14, 14, width() - 28, 360 + revealSpace()});
+    const float top = storageTop();
+    DrawRecordingCard(canvas, {14, 14, width() - 28, top - 23});
+    DrawRecordingCard(canvas, {14, top, width() - 28, 383 + revealSpace() - top - 9});
+    DrawHeading(canvas, "SESSION PLAYBACK STORAGE", 9, kTextMuted, 26, top + 9, width() - 52, 16);
+    const auto toggle = followBounds();
+    DrawToggle(canvas, preference_.empty(), toggle.x(), toggle.y() + 3);
+    DrawText(canvas, "Use recording folder", 11, kText, toggle.x() + 44, toggle.y(),
+             toggle.width() - 44, toggle.height());
+    const auto open = openStorageBounds();
+    DrawFolderButton(canvas, open.x(), open.y(), open.width(), open.height(), true, !preference_.empty());
+    float usage_y = top + 93;
+    for (const auto& row : storage_rows_) {
+      DrawText(canvas, visage::String(row).toUtf8(), 10, kTextMuted, 26, usage_y, width() - 52, 16);
+      usage_y += 16;
+    }
+    const std::string usage = megabytes(playback_bytes_) + " cached  •  " + usage_.available;
+    DrawText(canvas, save_failed_ ? "Could not save storage preference" :
+        playback_failed_ ? "Session audio write failed. Check disk." : usage,
+        10, save_failed_ || playback_failed_ || usage_.playback_low ? kAmber : kText, 26, usage_y + 6, width() - 52, 18);
     const float recovery_top = 383 + revealSpace();
     DrawRecordingCard(canvas, {14, recovery_top, width() - 28, height() - recovery_top},
                       true, false);
@@ -5865,6 +6078,9 @@ private:
     const auto browse = browseBounds();
     DrawFolderButton(canvas, browse.x(), browse.y(), browse.width(), browse.height(), true);
 
+    const auto stats = recordUsageBounds();
+    DrawText(canvas, usage_.recordings, 10, usage_.recording_low ? kAmber : kText,
+             stats.x(), stats.y(), stats.width(), stats.height());
     const auto record = recordBounds();
     const bool pressed = record_enabled_ && canvas.pointerPressedIn(record);
     const bool hovered = record_enabled_ && canvas.pointerHoveredIn(record);
@@ -5882,7 +6098,7 @@ private:
     DrawHeading(canvas, label, 13, record_enabled_ ? 0xffffdadb : kTextMuted,
                 start + 15, record.y(), label_width + 2, record.height());
     DrawText(canvas, status_.empty() ? "Ready to capture" : status_, 11,
-             recording_active_ ? kRed : 0xff9db7bf, 26, 346, width() - 52, 18);
+             recording_active_ ? kRed : 0xff9db7bf, 26, 368, width() - 52, 18);
     if (!saved_path_.empty()) {
       const auto reveal = revealBounds();
       DrawButton(canvas, "Reveal Saved Recording", reveal.x(), reveal.y(), reveal.width(), reveal.height());
@@ -5914,7 +6130,7 @@ private:
   int bits_per_sample_ = 32;
   double project_sample_rate_ = 0.0;
   int incomplete_count_ = 0;
-  visage::TextEditor path_editor_{"recordings-path"};
+  PathDisplay path_editor_{"recordings-path"};
 };
 
 class ServerLicenseOverlay : public visage::Frame {
@@ -8657,7 +8873,7 @@ public:
     recording_scroll_.scrollableLayout().setFlexRows(true);
     recording_scroll_.scrollableLayout().setPaddingRight(10_px);
     recording_scroll_.setScrollBarRounding(3.0f);
-    notes_panel_.layout().setHeight(visage::Dimension(NotesPanel::kNativeHeight));
+    notes_panel_.layout().setHeight(visage::Dimension(notes_panel_.requiredHeight()));
     notes_panel_.layout().setFlexShrink(0.0f);
     recording_scroll_.addScrolledChild(notes_panel_);
     inline_raw_exporter_.configureInline();
@@ -8764,7 +8980,9 @@ public:
     if (state.uses_live_backend) {
       const auto& previous = session_ui_state_;
       std::string status;
-      if (state.failure_text != previous.failure_text && !state.failure_text.empty())
+      if (state.playback_failed && !previous.playback_failed)
+        status = "Session playback storage failed. Check the location and free space in Record.";
+      else if (state.failure_text != previous.failure_text && !state.failure_text.empty())
         status = state.failure_text;
       else if (state.notice_text != previous.notice_text && !state.notice_text.empty())
         status = state.notice_text;
@@ -8830,13 +9048,16 @@ public:
       if (ui_callbacks_.on_session_capture_bits_per_sample_changed)
         ui_callbacks_.on_session_capture_bits_per_sample_changed(value);
     };
+    notes_panel_.onProfileChanged = [this](const std::string& value) {
+      if (ui_callbacks_.on_playback_profile_changed) ui_callbacks_.on_playback_profile_changed(value);
+    };
     notes_panel_.onPathChanged = [this](const std::string& value) {
       if (ui_callbacks_.on_recordings_path_changed)
         ui_callbacks_.on_recordings_path_changed(value);
     };
-    notes_panel_.onBrowsePathRequested = [this](const std::string& current) {
+    notes_panel_.onBrowsePathRequested = [this](const std::string& current, bool playback) {
       return ui_callbacks_.on_recordings_path_browse_requested
-                 ? ui_callbacks_.on_recordings_path_browse_requested(current)
+                 ? ui_callbacks_.on_recordings_path_browse_requested(current, playback)
                  : std::string{};
     };
     notes_panel_.onRevealSaved = [this](const std::string& path) {
@@ -9382,6 +9603,7 @@ public:
       case Target::Receive:
         if (const auto* row = firstGuideChannel(remote_panel_)) return frame(*row);
         return frame(remote_panel_);
+      case Target::Storage: return {&notes_panel_, notes_panel_.guideStorageBounds()};
       case Target::Record: return {&notes_panel_, notes_panel_.guideCaptureBounds()};
       case Target::RawExport: return {&inline_raw_exporter_, inline_raw_exporter_.guideBrowseBounds()};
       case Target::None: return {};
@@ -9452,7 +9674,7 @@ public:
       layout_preferences_.remote_collapsed = false;
       if (remote_panel_.rackChildrenCollapsed()) remote_panel_.toggleRackChildren();
       section = &receive_section_;
-    } else if (target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
+    } else if (target == Target::Storage || target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
       rack_visible_[5] = true;
       layout_preferences_.show_recording_panel = true;
       section = &record_section_;
@@ -9472,8 +9694,9 @@ public:
     if (target == Target::LiveSend) {
       if (const auto* group = input_panel_.guideSendGroup()) input_panel_.revealGuideStrip(*group);
     }
-    if (target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
+    if (target == Target::Storage || target == Target::Record || target == Target::RawExport || target == Target::Recovery) {
       const float y = target == Target::RawExport ? inline_raw_exporter_.y() :
+          target == Target::Storage ? notes_panel_.guideStorageBounds().y() - 32 :
           target == Target::Recovery ? std::max(0.0f, notes_panel_.y() +
               notes_panel_.guideRecoveryBounds().bottom() + 8 - recording_scroll_.height()) : 0;
       const float max_offset = std::max(0.0f, recording_scroll_.scrollableHeight() -
@@ -9846,6 +10069,8 @@ public:
         checkContained(*this, footer_);
       if (recording_column_.isVisible()) {
         checkContained(recording_column_, recording_scroll_);
+        if (notes_panel_.height() + 1 < notes_panel_.requiredHeight())
+          errors.emplace_back("Record panel does not reserve space through the recovery button");
         if (inline_raw_exporter_.y() < notes_panel_.bottom() - 1 ||
             inline_raw_exporter_.width() < 200 ||
             !inline_raw_exporter_.rawLayoutFits() ||

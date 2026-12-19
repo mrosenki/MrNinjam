@@ -1,4 +1,5 @@
 add_library(mrninjam_core STATIC
+  core/session_cache.cpp
   core/debug_log.cpp
   core/dsp_processor.cpp
   core/plugin_state.cpp
@@ -204,6 +205,7 @@ if(MRNINJAM_HAS_NJCLIENT_RUNTIME)
       "${MRNINJAM_OGG_LIBRARY}"
   )
 
+  target_link_libraries(mrninjam_ninjam_runtime PRIVATE mrninjam_core)
   target_compile_features(mrninjam_ninjam_runtime PUBLIC cxx_std_20)
 
   if(MSVC)
@@ -250,6 +252,10 @@ target_link_libraries(mrninjam_ui_shell
 )
 
 if(MRNINJAM_ENABLE_TESTS)
+  add_executable(mrninjam_session_cache_test tests/session_cache_test.cpp)
+  target_link_libraries(mrninjam_session_cache_test PRIVATE mrninjam_core)
+  add_test(NAME mrninjam_session_cache_test COMMAND mrninjam_session_cache_test)
+
   add_executable(mrninjam_server_license_consent_test
     tests/server_license_consent_test.cpp
   )

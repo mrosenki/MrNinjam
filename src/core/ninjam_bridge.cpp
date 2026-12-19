@@ -1316,6 +1316,9 @@ void NinjamBridge::MainThreadTick() {
         std::lock_guard<std::mutex> lock(client_mutex_);
         if (client_ != nullptr) {
           remote_user_solo_mask_.store(0, std::memory_order_relaxed);
+          client_->default_recordings = GetDefaultSessionCaptureDirectory();
+          client_->playback_recordings = session_capture_directory_;
+          client_->playback_profile = playback_profile_;
           client_->Connect(connection_host_.data(),
                            connection_user_.data(),
                            connection_pass_.data());
@@ -1814,6 +1817,7 @@ ConnectionSettings NinjamBridge::GetConnectionSettings() const {
   settings.user = connection_user_.empty() ? "anonymous" : connection_user_;
   settings.pass = connection_pass_;
   settings.recordings_path = session_capture_directory_;
+  settings.playback_profile = playback_profile_;
   settings.source = GetConnectionConfigPath();
   return settings;
 }
@@ -1836,15 +1840,30 @@ void NinjamBridge::ApplyConnectionSettings(const ConnectionSettings& settings) {
     server_license_decision_pending_.store(false, std::memory_order_release);
     server_license_connection_stopped_.store(false, std::memory_order_release);
   }
+  // A directory edit must not tear down the live send channels.
+  const bool endpoint_changed = connection_host_ != settings.host ||
+      connection_user_ != (settings.user.empty() ? "anonymous" : settings.user) ||
+      connection_pass_ != settings.pass;
   if (session_capture_directory_ != settings.recordings_path) {
     session_capture_start_attempted_ = false;
+  }
+  if (session_capture_directory_ != settings.recordings_path || playback_profile_ != settings.playback_profile) {
+    playback_profile_ = settings.playback_profile;
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+    std::lock_guard<std::mutex> lock(client_mutex_);
+    if (client_) {
+      client_->playback_recordings = settings.recordings_path;
+      client_->playback_profile = playback_profile_;
+    }
+#endif
   }
   connection_host_ = settings.host;
   connection_user_ = settings.user.empty() ? "anonymous" : settings.user;
   connection_pass_ = settings.pass;
   session_capture_directory_ = settings.recordings_path;
   connection_config_loaded_ = true;
-  applied_local_channel_topology_revision_.store(0, std::memory_order_release);
+  if (endpoint_changed)
+    applied_local_channel_topology_revision_.store(0, std::memory_order_release);
 
   if (!connected_ && !connect_requested_.load(std::memory_order_acquire)) {
     connection_state_ = connection_host_.empty() ? kConnectionStateUnavailable
@@ -2564,6 +2583,20 @@ std::string NinjamBridge::GetSessionCaptureDirectory() const {
   }
   return session_capture_directory_.empty() ? GetDefaultSessionCaptureDirectory()
                                             : session_capture_directory_;
+}
+
+std::string NinjamBridge::GetPlaybackRoot(std::uint64_t& bytes, bool& failed) const {
+  bytes = 0;
+  failed = false;
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  std::lock_guard<std::mutex> lock(client_mutex_);
+  if (client_) {
+    bytes = client_->SessionBytes;
+    failed = client_->SessionWriteFailed;
+    return client_->playback_root;
+  }
+#endif
+  return {};
 }
 
 std::string NinjamBridge::GetSavedRecordingPath() const {

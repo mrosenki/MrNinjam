@@ -283,6 +283,7 @@ class NinjamBridge {
   SessionCaptureState GetSessionCaptureState() const;
   std::string GetSessionCaptureStatusText() const;
   std::string GetSessionCaptureDirectory() const;
+  std::string GetPlaybackRoot(std::uint64_t& bytes, bool& failed) const;
   std::string GetSavedRecordingPath() const;
   void SetRecordingRequested(bool value);
   bool IsRecordingRequested() const;
@@ -530,7 +531,7 @@ class NinjamBridge {
   std::string connection_host_;
   std::string connection_user_;
   std::string connection_pass_;
-  std::string session_capture_directory_;
+  std::string session_capture_directory_, playback_profile_;
   ServerLicenseConsent server_license_consent_;
   std::atomic_bool server_license_decision_pending_{false};
   std::atomic_bool server_license_connection_stopped_{false};

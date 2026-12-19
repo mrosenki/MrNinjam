@@ -449,7 +449,15 @@ void ApplyPendingRuntimeControlUpdatesOnMainThread(MrNinjamInstance* instance) {
       const std::lock_guard<std::mutex> lock(instance->pending_connection_settings_mutex);
       settings = instance->pending_connection_settings;
     }
+    const bool storage_changed =
+        instance->runtime.GetConnectionSettings().playback_profile != settings.playback_profile;
     instance->runtime.ApplyConnectionSettings(settings);
+    const auto* host = instance->host;
+    if (storage_changed && host && host->get_extension) {
+      const auto* state = static_cast<const clap_host_state_t*>(
+          host->get_extension(host, CLAP_EXT_STATE));
+      if (state && state->mark_dirty) state->mark_dirty(host);
+    }
     mrninjam::core::DebugLog("clap", "ApplyPending ConnectionSettings");
   }
   if (instance->pending_connect_requested_dirty.exchange(false, std::memory_order_acq_rel)) {
@@ -817,6 +825,7 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
   }
   snapshot.multitrack_status_text = instance->runtime.GetMultitrackCaptureStatusText();
 #if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
+  snapshot.playback_root = instance->runtime.GetPlaybackRoot(snapshot.playback_bytes, snapshot.playback_failed);
   snapshot.saved_recording_path = instance->runtime.GetSavedRecordingPath();
 #endif
   snapshot.recording_status_text =
@@ -2245,6 +2254,7 @@ bool CLAP_ABI StateSave(const clap_plugin_t* plugin, const clap_ostream_t* strea
   state.connection_host = connection_settings.host;
   state.connection_user = connection_settings.user;
   state.recordings_path = connection_settings.recordings_path;
+  state.playback_profile = connection_settings.playback_profile;
   state.rack_layout = instance->rack_layout;
   state.gain = instance->params.GetGain();
   // A live connection request is transient runtime state. Passwords are
@@ -2399,6 +2409,7 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
     restored_settings.host = state.connection_host;
     restored_settings.user = restored_user;
     restored_settings.recordings_path = state.recordings_path;
+    restored_settings.playback_profile = state.playback_profile;
     instance->runtime.ApplyConnectionSettings(restored_settings);
   }
   // Restoring a project must not initiate network activity. The endpoint,

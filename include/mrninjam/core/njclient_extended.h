@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include <ninjam/njclient.h>
 
@@ -26,6 +27,9 @@ class MrNinjamNJClient final : public NJClient {
   void Connect(char* host, char* user, char* pass);
   int Run();
   void Disconnect();
+  std::string default_recordings, playback_recordings, playback_profile;
+  std::string playback_root;  // Access under the bridge client lock.
+  void ResetPlayback();
   void SetWorkDir(char* path);
   void AudioProc(float** inbuf, int innch, float** outbuf, int outnch, int len,
                  int srate, bool justmonitor = false, bool isPlaying = true,

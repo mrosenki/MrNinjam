@@ -146,6 +146,9 @@ struct ConnectionEditorViewState {
   std::string selected_remote_channel_level_text;
   std::string recording_status_text;
   std::string saved_recording_path;
+  std::string playback_root;
+  std::uint64_t playback_bytes = 0;
+  bool playback_failed = false;
   std::string multitrack_status_text;
   std::string detail_text;
   std::string notice_text;
@@ -260,6 +263,7 @@ class ConnectionEditorDelegate {
   virtual void LocalMonitorMasterChanged(double value) = 0;
   virtual void MonitorBusSettingsChanged(const mrninjam::core::MonitorBusSettings&) {}
   virtual bool ChatMessageSendRequested(const std::string& text) = 0;
+  virtual void PlaybackProfileChanged(const std::string&) {}
   virtual void RecordingsPathChanged(const std::string& value) = 0;
   virtual void RecordingRecoveryRefreshRequested(const std::string& folder) = 0;
   virtual void RecordingRecoveryFinalizeRequested(

@@ -32,6 +32,7 @@ target_include_directories(mrninjam_visage_ui
 target_link_libraries(mrninjam_visage_ui
   PUBLIC
     visage
+    mrninjam_core
     MrNinjamVisageFonts
 )
 
