@@ -10,6 +10,16 @@ observed behaviour toward `1.0.0`.
 This is the living product roadmap. Separate official-binary gates remain in
 [`public_release_roadmap.md`](public_release_roadmap.md).
 
+### 0.4.15–0.4.17 — Stereo bus routing and compact menus
+
+- [x] Verify main and sidechain routing in Reason with 0.4.15. Reason kept
+  the initial bus layout when the plugin requested changes.
+- [x] Expose eight fixed stereo pairs each way and display host activation.
+- [x] Confirm fixed bus exposure in Reason and limit long routing menus to eight rows.
+- [ ] Compare Reason rack indicators with DAW I/O and verify audio on
+  5/6 and 15/16 after saving and reopening.
+- [ ] Retest REAPER and Bitwig host routing before wider distribution.
+
 ### 0.4.13 — Restore the first block at loop restart
 
 - [x] Handle both endpoint and loop-start reports during continuous playback.
@@ -75,11 +85,10 @@ official binary release.
 
 ## Current preview and proposed milestones
 
-The 0.4.6 tester build is on [PR #27](https://github.com/mrosenki/MrNinjam/pull/27),
-based on [PR #26](https://github.com/mrosenki/MrNinjam/pull/26). At build time
-main was 0.2.18. [CI run 31](https://github.com/mrosenki/MrNinjam/actions/runs/50503664612)
-passed on Windows x64, Linux x64 and macOS arm64. The packages include CLAP
-and VST3. The next step is [Windows and Linux DAW testing](TEST_0.4.6.md).
+The current preview is 0.4.17. The next step is to check bus activation,
+mono and stereo routing, and project recall on Windows, Linux and macOS
+using the [routing checklist](TEST_BUILD.md#0417-routing-checklist).
+Track results by host and plugin format.
 
 These targets describe priorities and may change with tester feedback.
 

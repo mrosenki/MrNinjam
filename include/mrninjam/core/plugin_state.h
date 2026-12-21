@@ -56,7 +56,7 @@ struct PersistedPluginState {
   double local_monitor_pan = 0.0;
   int transmit_mode = 1;
   int transmit_bitrate = 128;
-  int active_daw_input_channel_count = 16;
+  int active_daw_input_channel_count = 4;
   int active_daw_output_channel_count = 4;
   bool session_capture_enabled = false;
   int session_capture_bits_per_sample = 32;

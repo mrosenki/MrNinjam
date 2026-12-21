@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/ui/daw_buses.h"
+
 #include "mrninjam/core/remix_stem_exporter.h"
 
 #include "mrninjam/core/ninjam_bridge.h"
@@ -196,8 +198,9 @@ struct SessionUiState {
   double local_monitor_master = 1.0;
   double local_input_activity_left = 0.0;
   double local_input_activity_right = 0.0;
+  DawBuses daw_buses{};
   int active_daw_input_channel_count = 16;
-  int active_daw_output_channel_count = 4;
+  int active_daw_output_channel_count = 16;
   int server_max_local_channels = 8;
   bool recording_requested = false;
   bool recording_active = false;
@@ -270,8 +273,6 @@ struct MixerUiCallbacks {
   std::function<void(int, int)> on_local_input_bitrate_changed;
   std::function<void()> on_local_input_add_requested;
   std::function<void(int, int)> on_local_input_add_mapping_requested;
-  std::function<void(int)> on_active_daw_input_channel_count_changed;
-  std::function<void(int)> on_active_daw_output_channel_count_changed;
   std::function<void(int)> on_local_input_remove_requested;
   std::function<void(double)> on_local_monitor_master_changed;
   std::function<void(const mrninjam::core::MonitorBusSettings&)> on_monitor_bus_settings_changed;

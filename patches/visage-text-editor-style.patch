@@ -1072,3 +1072,112 @@ diff --git a/visage_windowing/macos/windowing_macos.mm b/visage_windowing/macos/
    if (self.visage_window->isDragDropSource()) {
      visage::File file = self.visage_window->startDragDropSource();
      NSString* path = [NSString stringWithUTF8String:file.string().c_str()];
+diff --git a/visage_ui/popup_menu.h b/visage_ui/popup_menu.h
+--- a/visage_ui/popup_menu.h
++++ b/visage_ui/popup_menu.h
+@@ -41,6 +41,8 @@
+     static constexpr int kNotSet = INT_MIN;
+ 
+     PopupMenu() = default;
++    void setMaxRows(int rows) { max_rows_ = rows; }
++    int maxRows() const { return max_rows_; }
+     PopupMenu(const String& name, int id = -1, std::vector<PopupMenu> options = {}, bool is_break = false) :
+         name_(name), id_(id), is_break_(is_break), options_(std::move(options)) { }
+ 
+@@ -96,6 +98,7 @@
+     CallbackList<void(int)> on_selection_;
+     CallbackList<void()> on_cancel_;
+     String name_;
++    int max_rows_ = 0;
+     int id_ = -1;
+     bool is_break_ = false;
+     bool selected_ = false;
+@@ -124,6 +127,8 @@
+     void setFont(const Font& font) { font_ = font.withDpiScale(dpiScale()); }
+ 
+     float renderHeight() const;
++    float viewHeight(float available, int rows) const;
++    void revealSelection();
+     float renderWidth() const;
+ 
+     int yForIndex(int index) const;
+diff --git a/visage_ui/popup_menu.cpp b/visage_ui/popup_menu.cpp
+--- a/visage_ui/popup_menu.cpp
++++ b/visage_ui/popup_menu.cpp
+@@ -50,6 +50,25 @@
+     return options_.size() * popup_height + 2.0f * selection_padding;
+   }
+ 
++  float PopupList::viewHeight(float available, int rows) const {
++    if (rows > 0)
++      available = std::min(available, rows * paletteValue(PopupOptionHeight) +
++                                      2.0f * paletteValue(PopupSelectionPadding));
++    return std::min(available, renderHeight());
++  }
++
++  void PopupList::revealSelection() {
++    const float limit = std::max(0.0f, renderHeight() - height());
++    float offset = 0;
++    for (int i = 0; i < numOptions(); ++i) {
++      if (option(i).selected()) {
++        offset = yForIndex(i) + (paletteValue(PopupOptionHeight) - height()) * 0.5f;
++        break;
++      }
++    }
++    setYPosition(std::min(limit, std::max(0.0f, offset)));
++  }
++
+   float PopupList::renderWidth() const {
+     float width = paletteValue(PopupMinWidth);
+     float x_padding = paletteValue(PopupSelectionPadding) + paletteValue(PopupTextPadding);
+@@ -167,6 +186,7 @@
+   void PopupList::resized() {
+     ScrollableFrame::resized();
+     setScrollableHeight(renderHeight(), height());
++    setScrollBarBounds(width() - 10, 4, 9, std::max(0.f, height() - 8));
+   }
+ 
+   void PopupList::mouseDown(const MouseEvent& e) {
+@@ -271,7 +291,7 @@
+     setListFonts(font_);
+ 
+     lists_[0].setOptions(menu_.options());
+-    int h = std::min(height(), lists_[0].renderHeight());
++    int h = lists_[0].viewHeight(height(), menu_.maxRows());
+     int w = lists_[0].renderWidth();
+ 
+     Bounds window_bounds = parent_->relativeBounds(source);
+@@ -293,6 +313,7 @@
+     }
+ 
+     lists_[0].setBounds(x, y, w, h);
++    if (menu_.maxRows() > 0) lists_[0].revealSelection();
+     lists_[0].setVisible(true);
+     lists_[0].redraw();
+     opacity_animation_.target(true, true);
+@@ -377,7 +398,7 @@
+     lists_[source_index].setOpenMenu(lists_[source_index].hoverIndex());
+     if (source_index < kMaxSubMenus - 1) {
+       lists_[source_index + 1].setOptions(option.options());
+-      int h = lists_[source_index + 1].renderHeight();
++      int h = lists_[source_index + 1].viewHeight(height(), option.maxRows());
+       int w = lists_[source_index + 1].renderWidth();
+       int y = list->y() + selection_y;
+       int bottom = y + h;
+@@ -389,6 +410,7 @@
+         x = lists_[source_index].x() - w;
+ 
+       lists_[source_index + 1].setBounds(x, y, w, h);
++      if (option.maxRows() > 0) lists_[source_index + 1].revealSelection();
+       lists_[source_index + 1].setNoHover();
+       lists_[source_index + 1].setVisible(true);
+     }
+@@ -402,7 +424,7 @@
+     hover_index_ = -1;
+     for (auto& sub_list : lists_) {
+       if (sub_list.isVisible() && sub_list.bounds().contains(position)) {
+-        sub_list.setHoverFromPosition(position - sub_list.topLeft() + Point(0, list->yPosition()));
++        sub_list.setHoverFromPosition(position - sub_list.topLeft() + Point(0, sub_list.yPosition()));
+ 
+         hover_list_ = &sub_list;
+         hover_index_ = hover_list_->hoverIndex();

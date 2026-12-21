@@ -6,6 +6,26 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.17 - Compact routing menus
+
+- Show up to eight channels or pairs at once. Scroll longer lists with
+  the mouse wheel, trackpad or scrollbar. Reopen on the current route.
+
+## 0.4.16 - Fixed DAW buses and activation display
+
+- Expose 16 inputs and 16 outputs as stereo pairs on load, including when
+  reopening projects saved with smaller channel counts.
+- Show host activation per pair in DAW I/O. Mark inactive routes while
+  keeping mono and stereo assignments selectable.
+
+## 0.4.15 - Stereo buses for DAW routing
+
+- Start new instances with main input and output 1/2, sidechain input 3/4
+  and auxiliary output 3/4. Hosts control which buses are active.
+- Request additional stereo pairs through DAW I/O up to 16 channels each
+  way. Mono routes keep their individual channel numbers.
+- Check host patching when opening projects saved with the old single bus.
+
 ## 0.4.14 - Session playback cache cleanup
 
 - Close preview and streaming readers before removing temporary Session Mode

@@ -6,13 +6,20 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The 0.4.14 development build includes the native rack, Live Send and
+The 0.4.17 development build includes the native rack, Live Send and
 [Session Mode playback independent of recording](docs/RECORDING_RELIABILITY.md#session-mode-playback).
 GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
 and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
-for installation and the [0.4.6 Windows and Linux checklist](docs/TEST_0.4.6.md) for feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
+for installation and the [0.4.17 routing checklist](docs/TEST_BUILD.md#0417-routing-checklist) for feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
 currently offers the 0.2.19 tester prerelease. Its archives predate the native
 rack and the features described here.
+
+Open **DAW I/O** to inspect the eight stereo input and output pairs.
+The header counts active channels when the host reports every pair in
+that direction. Otherwise it shows the capacity of 16. Check the DAW for
+actual patching. Mono and stereo assignments remain available. Long menus
+show up to eight rows and scroll to the selected route when reopened.
+Check the routing on a copy of older projects before saving them.
 
 On Linux, install **Zenity** or **KDialog** to use the folder pickers.
 

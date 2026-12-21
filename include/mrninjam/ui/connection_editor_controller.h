@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/ui/daw_buses.h"
+
 #include <array>
 #include <future>
 #include <memory>
@@ -51,8 +53,9 @@ struct ConnectionEditorRuntimeSnapshot {
   mrninjam::core::ServerLicenseAgreement server_license_agreement;
   int connection_state = mrninjam::core::NinjamBridge::kConnectionStateUnavailable;
   int available_input_pair_count = 1;
+  DawBuses daw_buses{};
   int active_daw_input_channel_count = 16;
-  int active_daw_output_channel_count = 4;
+  int active_daw_output_channel_count = 16;
   int server_max_local_channels = mrninjam::core::NinjamBridge::kMaxSupportedLocalInputPairs;
   double target_session_bpm_value = mrninjam::core::NinjamBridge::kSessionBpmDefault;
   int target_session_bpi_value = mrninjam::core::NinjamBridge::kSessionBpiDefault;
@@ -178,10 +181,6 @@ class ConnectionEditorControllerHost {
   virtual bool IsMultitrackWavClipsEnabled() const = 0;
   virtual void SetMultitrackWavClipsEnabled(bool value) = 0;
   virtual int GetAvailableInputPairCount() const = 0;
-  virtual int GetActiveDawInputChannelCount() const = 0;
-  virtual void SetActiveDawInputChannelCount(int value) = 0;
-  virtual int GetActiveDawOutputChannelCount() const = 0;
-  virtual void SetActiveDawOutputChannelCount(int value) = 0;
   virtual mrninjam::core::LocalInputRouteConfig GetLocalInputRouteConfig(int index) const = 0;
   virtual void SetLocalInputRouteEnabled(int index, bool value) = 0;
   virtual void SetLocalInputRouteSourcePairIndex(int index, int source_pair_index) = 0;
@@ -280,8 +279,6 @@ class ConnectionEditorController final : public ConnectionEditorDelegate {
   void LocalInputSourceChanged(int route_index, int source_channel_index,
                                int source_channel_count) override;
   void LocalInputNameChanged(int route_index, const std::string& name) override;
-  void ActiveDawInputChannelCountChanged(int channel_count) override;
-  void ActiveDawOutputChannelCountChanged(int channel_count) override;
   void LocalInputPairSendLevelChanged(int pair_index, double value) override;
   void LiveSendAttenuationChanged(int route_index, int value) override;
   void LocalInputSendPanChanged(int route_index, double value) override;

@@ -7,7 +7,6 @@ predates the native rack. Check `BUILD.txt` for the source revision when
 comparing an archive with current documentation. Verify the SHA-256 checksum
 against the matching .sha256 file when one is supplied.
 
-For 0.4.6, use the [Windows and Linux changelog and checklist](TEST_0.4.6.md).
 Linux folder pickers require Zenity or KDialog.
 
 ## Install
@@ -25,6 +24,27 @@ Move older MrNinjam copies outside the DAW's plug-in scan paths, then reopen the
 DAW and rescan. Linux builds may require the system Ogg and Vorbis runtime
 libraries. This test package has no installer and has not been production
 signed or notarized. Host or OS security checks may reject the plug-in.
+
+## 0.4.17 routing checklist
+
+Test on Windows, Linux or macOS in each format your DAW supports. Use a
+fresh instance first. Work on a copy of older projects because the switch
+from a single multichannel bus to stereo pairs may require repatching.
+
+- [ ] Confirm the header shows 0.4.17. Open **DAW I/O** and compare the
+  eight input and output pairs with the buses enabled in the DAW. The DAW
+  controls activation. An active bus can still be unpatched. If any pair
+  is unreported, the header shows 16 for that direction.
+- [ ] Route distinct signals to main 1/2 and sidechain 3/4. Check each send
+  meter independently. Where supported, test 5/6 and 15/16 in both directions.
+- [ ] Try a mono route on channel 16. Disable an earlier pair in the host
+  if possible and verify that the later route keeps its channel number.
+- [ ] Open the input, monitor output and metronome output menus. Check that
+  long lists show up to eight rows, scroll with the wheel or scrollbar,
+  and reopen with the selected route visible.
+- [ ] Save and reopen the project. Check both the assignments and the audio.
+- [ ] Loop a Session Mode performance, listen for clicks at loop boundaries
+  and disconnect. Check that temporary clips clear and saved takes remain.
 
 ## Reporting a test
 
