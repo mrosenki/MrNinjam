@@ -136,6 +136,12 @@ boundary is extracted rather than as an unrelated churn-only patch.
   file open/read/seek and Session decoder lifetime so filesystem latency cannot
   delay Voice decoding. Normal and Session underflow is timestamped silence;
   Voice is consumed at the earliest callback without mandatory prefill.
+- The Session worker prepares short PCM windows at timeline zero and the
+  last parked or restart position. Four bounded pages allow two published
+  windows, one pinned audio reader and one writer. The callback validates
+  connection, topology and rate, then consumes the prepared prefix once.
+  Streaming takes over at the first uncovered frame. The decoder retains its
+  selected source through the current edit boundary during a replacement.
 - The connected `AudioProc()` path does not acquire `m_locchan_cs`,
   `m_users_cs`, or the worker serialization mutex and does not call the codec,
   filesystem, buffer-growth, object-destruction, join, or wait paths. Codec and
@@ -214,8 +220,10 @@ Channel topology changes are distinct from live gain/pan changes. Mixer changes
 must not unnecessarily delete and recreate NINJAM channels.
 
 Session Mix WAV and local-input WAV stems consume the post-SEND route signal
-and therefore remain available without a server connection. Connected remote
-stems are added through the NINJAM multitrack source/export path. Native RAW
+and therefore remain available without a server connection. The mix, local stems and remote Session Mode playback stems share one
+audio-block capture gate. The latter use the remote RECORD lane before
+monitor gain. Incoming remote source stems are exported separately through
+the NINJAM multitrack path. Native RAW
 session material remains connection-dependent because it requires server
 interval and participant data.
 

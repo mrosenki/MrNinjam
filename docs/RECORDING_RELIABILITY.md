@@ -114,6 +114,16 @@ Neither participant needs to record. To save a RAW take, select **Keep RAW
 session** and start recording before the performance. Playback storage is
 temporary. Starting a recording does not import earlier cached parts.
 
+When a replacement arrives during playback, the receiver finishes the
+current clip. Replay the edited range to hear the replacement. For a clean
+start, park the receiving transport at the desired position before pressing
+Play. A jump to an unprepared position can still take time to decode.
+
+If a REAPER instrument crackles when you unmute its track, try clearing
+**Preferences → Audio → Mute/Solo → Do not process muted tracks** on the
+sending computer. This keeps processing active while muted and can increase
+CPU use. It resolved the unmute noise in a REAPER-to-Bitwig test.
+
 ### Recording a received part
 
 **Session mix WAV** captures the RECORD mix as the DAW processes audio.
@@ -122,6 +132,23 @@ play through that part on the receiving timeline. Incoming clips can still
 reach RAW storage and remote WAV stems while the transport is stopped.
 Normal and Voice Chat channels do not require timeline playback, provided
 the host keeps processing audio.
+
+With **WAV stems** on, start recording after connecting and subscribing to
+the Session Mode channels. The stem folder can contain two versions of a part.
+
+- Import **session-playback** WAVs alongside the local stems and mix at the
+  same start position. Each follows the receiving DAW's playback, including
+  seeks, repeated sections and silence while stopped. These stems use RECORD
+  levels before monitor adjustments or Live Send attenuation. They can include
+  earlier cached material played during the take. Up to 32 subscribed Session
+  Mode channels present at the start of the take get separate playback files.
+- The **remote** WAVs come from clips received during the take. They can
+  differ in length and content from playback. Use them to access the incoming
+  material separately. Avoid layering both versions of the same part.
+
+When a host suspends audio callbacks, live WAV files pause together. Only
+processed frames are recorded. Re-exporting RAW clips cannot recreate your
+transport moves or the exact playback mix.
 
 For a correction, replay just 00:05–00:10 on the sender after sending
 00:00–00:15. Once transferred, the new section replaces those five seconds

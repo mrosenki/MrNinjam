@@ -22,6 +22,7 @@
 #include "mrninjam/core/connection_config.h"
 #include "mrninjam/core/debug_log.h"
 #include "mrninjam/core/ninjam_bridge.h"
+#include "mrninjam/format/clap/session_transport.h"
 #if defined(_WIN32)
 #include "mrninjam/platform/windows_upstream_compat.h"
 #endif
@@ -451,7 +452,42 @@ void operator delete[](void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
+static bool CheckLoopTransport() {
+  constexpr double block = 512.0 / 48000.0;
+  mrninjam::format::clap::SessionTransport clock;
+  const auto step = [&](double position, double start = 0., double end = 8., bool play = true) {
+    mrninjam::core::HostTransportState h{play, false, position, start, end};
+    clock.Advance(h, block, 48000.);
+    return h;
+  };
+  // Captured CLAP endpoint and VST3 loop-start sequences.
+  for (double reported : {8., 0.}) {
+    step(7.989333333448);
+    const auto wrap = step(reported);
+    const auto next = step(0.010666666552);
+    if (wrap.position_seconds != 0 || !wrap.seeked || next.seeked) return false;
+  }
+  step(8. - block, 2.);
+  if (step(8., 2.).position_seconds != 2.) return false;
+  step(3.);
+  if (step(8.).position_seconds != 8.) return false;
+  step(8. - block);
+  if (step(8., 1.).position_seconds != 8.) return false;
+  step(8. - block);
+  if (step(8., -1., -1.).position_seconds != 8.) return false;
+  step(8. - block);
+  if (step(8., 0., 8., false).position_seconds != 8. || step(8.).position_seconds != 8.)
+    return false;
+  step(8. - block);
+  const double last = 8. - 1. / 48000.;
+  return step(last).position_seconds == last && !step(511. / 48000.).seeked;
+}
+
 int main() {
+  if (!CheckLoopTransport()) {
+    std::cerr << "Session loop transport mismatch\n";
+    return 5;
+  }
   using mrninjam::core::ConnectionSettings;
   using mrninjam::core::NinjamBridge;
   // This guard is constructed before, and therefore destroyed after, every
@@ -676,7 +712,9 @@ int main() {
       first_voice_block = block;
       voice_source_block_at_first_output = server.latest_voice_upload_block();
     }
-    if (block >= 400 && block < 1000)
+    // Allow the decoder to refill after accelerated startup before measuring
+    // continuity from block 400. Keep the measured interval and stall unchanged.
+    if (block >= 368 && block < 1000)
       std::this_thread::sleep_for(std::chrono::milliseconds(3));
     CooperativeSchedule(block);
   }
@@ -720,6 +758,108 @@ int main() {
     std::cerr << "Session replay silent after stopping RAW capture\n";
     return 5;
   }
+  // With only the remote Session RECORD lane audible, its playback stem
+  // must equal the mix, including silence during a stopped transport.
+  for (int channel : {0, 1, 3}) {
+    secondary_bridge.SetRemoteUserChannelMuted(0, channel, true);
+    secondary_bridge.SetRemoteUserChannelMonitorMuted(0, channel, true);
+  }
+  secondary_bridge.SetSessionCaptureEnabled(true);
+  secondary_bridge.SetWavStemExportEnabled(true);
+  secondary_bridge.SetRecordingRequested(true);
+  tick_both();
+  const std::filesystem::path playback_directory = secondary_bridge.GetWavStemExportDirectory();
+  std::array<float, 512> zeros{};
+  const float* silent_inputs[6] = {};
+  for (auto& ptr : silent_inputs) ptr = zeros.data();
+  // Compare aligned starts with blocks straddling the loop by 511 and 128
+  // frames. Exercise the prepared/streaming handoff and both record lanes.
+  constexpr int parked = 2048;
+  constexpr int loop = 4608;
+  constexpr std::array<int, 4> sizes{512, 128, 257, 64};
+  for (int frame = -parked; frame < loop * 4;) {
+    const int offset = frame < 0 ? 0 : frame % loop;
+    int count = frame < 0 ? 512 : std::min(loop - offset, sizes[static_cast<std::size_t>(frame / loop)]);
+    if (frame == loop - 512) count = 511;
+    if (frame == loop - 1) count = 512;
+    if (frame == loop * 2 - 129) count = 257;
+
+    if (!secondary_bridge.ProcessAudio(silent_inputs, 6, secondary_left.data(),
+          secondary_right.data(), static_cast<std::size_t>(count), 1.0F, false,
+          {frame >= 0, frame >= 0 && offset == 0, offset / 48000.0, 0.0, loop / 48000.0})) return 5;
+    tick_both();
+    std::this_thread::sleep_for(std::chrono::microseconds(count * 22));
+    frame += count;
+  }
+  secondary_bridge.SetRecordingRequested(false);
+  if (!WaitFor(std::chrono::seconds(3), [&] {
+        return !secondary_bridge.GetSavedRecordingPath().empty();
+      }, tick_both)) return 5;
+  std::filesystem::path playback_file;
+  for (const auto& entry : std::filesystem::directory_iterator(playback_directory))
+    if (entry.path().filename().string().starts_with("session-playback-") &&
+        entry.path().extension() == ".wav") playback_file = entry.path();
+  std::ifstream playback(playback_file, std::ios::binary);
+  std::ifstream mix(secondary_bridge.GetSavedRecordingPath(), std::ios::binary);
+  playback.seekg(80);
+  mix.seekg(80);
+  float playback_peak = 0;
+  int first_audio = -1;
+  std::array<float, loop * 2> reference{};
+  for (int i = 0; i < (parked + loop * 4) * 2; ++i) {
+    float a, b;
+    if (!playback.read(reinterpret_cast<char*>(&a), sizeof(a)) ||
+        !mix.read(reinterpret_cast<char*>(&b), sizeof(b)) ||
+        a != b || (i < parked * 2 && a != 0)) {
+      std::cerr << "Session playback stem mismatch at sample " << i << "\n";
+      return 5;
+    }
+    if (i >= parked * 2) {
+      const int sample = i - parked * 2;
+      auto& expected = reference[static_cast<std::size_t>(sample % (loop * 2))];
+      if (sample < loop * 2) expected = a;
+      else if (std::fabs(a - expected) > 0.000001F) {
+        std::cerr << "Loop mismatch at frame " << sample / 2 << " expected "
+                  << expected << " got " << a << '\n';
+        return 5;
+      }
+    }
+    if (first_audio < 0 && std::fabs(a) > 0.00001F) first_audio = i / 2;
+    playback_peak = std::max(playback_peak, std::fabs(a));
+  }
+  if (playback_peak == 0 || playback.peek() != EOF || mix.peek() != EOF) return 5;
+  std::cerr << "Session onset after play: " << first_audio - parked << " frames\n";
+  if (first_audio < parked || first_audio >= parked + 64) return 5;
+  for (int start = 0; start < loop; start += 64) {
+    bool signal = false;
+    for (int i = start * 2; i < (start + 64) * 2; ++i)
+      signal |= std::fabs(reference[static_cast<std::size_t>(i)]) > 0.00001F;
+    if (!signal) {
+      std::cerr << "Unexpected Session silence at " << start << '\n';
+      return 5;
+    }
+  }
+  // Compare the monitor output with a stem that excludes the metronome.
+  // A free-running click can otherwise land anywhere in this comparison.
+  secondary_bridge.SetMetronomeEnabled(false);
+  // A host can also deliver the seek a few frames past zero without
+  // providing loop bounds. Do not replay the skipped prefix.
+  for (int start : {1, 127, 511}) {
+    if (!secondary_bridge.ProcessAudio(silent_inputs, 6, secondary_left.data(),
+          secondary_right.data(), 512U, 1.0F, false, {true, true, start / 48000.0})) return 5;
+    for (std::size_t j = 0; j < 512; ++j) {
+      const auto sample = (static_cast<std::size_t>(start) + j) * 2;
+      if (std::fabs(secondary_left[j] - reference[sample]) > 1.e-6F ||
+          std::fabs(secondary_right[j] - reference[sample + 1]) > 1.e-6F) {
+        std::cerr << "Late loop seek mismatch at " << start << " + " << j
+                  << " expected " << reference[sample] << "," << reference[sample+1]
+                  << " got " << secondary_left[j] << "," << secondary_right[j] << '\n';
+        return 5;
+      }
+    }
+  }
+  playback.close();
+  mix.close();
   const double updated_actual_bpm = bridge.GetActualSessionBpm();
   const int updated_actual_bpi = bridge.GetActualSessionBpi();
   if (!bridge.HasSessionProposalSyncedForConnection() ||
@@ -792,6 +932,14 @@ int main() {
     const auto diagnostics = bridge.GetRealtimePipelineDiagnostics();
     std::cerr << "worker drain timeout target=" << drain_target
               << " processed=" << diagnostics.local_processed_frames << '\n';
+    return 5;
+  }
+  // One unchanged stereo Normal send spans several intervals. Comparing
+  // the nominal bitrate with the stereo-adjusted bitrate used to rebuild
+  // its Vorbis encoder at each boundary.
+  const auto creations = bridge.GetRealtimePipelineDiagnostics().normal_encoder_creations;
+  if (creations != 1) {
+    std::cerr << "expected one persistent stereo Normal encoder, got " << creations << '\n';
     return 5;
   }
   report_phase("worker-drained");
@@ -954,17 +1102,32 @@ int main() {
 
   const std::filesystem::path completed_multitrack =
       bridge.GetMultitrackCaptureDirectory();
+  const auto original_stems = bridge.GetWavStemExportDirectory();
+  for (int restart = 0; restart < 3; ++restart) {
+    bridge.StopProcessing();
+    bridge.MainThreadTick();
+    if (!bridge.StartProcessing()) return 5;
+    bridge.Reset();
+    bridge.MainThreadTick();
+    if (original_stems.empty() || original_stems != bridge.GetWavStemExportDirectory() ||
+        completed_multitrack != bridge.GetMultitrackCaptureDirectory()) {
+      std::cerr << "host restart split the active take\n";
+      return 5;
+    }
+  }
   bridge.StopProcessing();
   bridge.Deactivate();
   std::filesystem::path remote_stem;
   std::filesystem::path local_stem;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root)) {
-    if (entry.path().extension() != ".wav") continue;
+    if (entry.path().extension() != ".wav" ||
+        entry.path().parent_path() == playback_directory) continue;
     const auto name = entry.path().filename().string();
     if (name.find("_remote-") != std::string::npos) remote_stem = entry.path();
     if (name.find("-local-") != std::string::npos) local_stem = entry.path();
   }
   if (remote_stem.empty() || local_stem.empty() ||
+      local_stem.parent_path() != original_stems || remote_stem.parent_path() != original_stems ||
       !mrninjam::core::ScanInterruptedTakes(recordings_root.string()).empty()) {
     std::cerr << "capture teardown did not complete the take\n";
     return 5;
@@ -1059,7 +1222,14 @@ int main() {
   secondary_server.Stop();
   report_phase("fixtures-stopped");
   if (!std::filesystem::is_empty(recordings_root / "SessionCache")) {
-    std::cerr << "Playback data left behind on disconnect\n";
+    int folders = 0, clips = 0, leases = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root / "SessionCache")) {
+      if (entry.is_directory()) ++folders;
+      if (entry.path().extension() == ".ogg") ++clips;
+      if (entry.path().filename() == ".mrninjam-playback-v1") ++leases;
+    }
+    std::cerr << "Playback data left behind on disconnect folders=" << folders
+              << " clips=" << clips << " leases=" << leases << '\n';
     return 5;
   }
   std::error_code cleanup_error;

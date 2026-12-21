@@ -10,6 +10,58 @@ observed behaviour toward `1.0.0`.
 This is the living product roadmap. Separate official-binary gates remain in
 [`public_release_roadmap.md`](public_release_roadmap.md).
 
+### 0.4.13 — Restore the first block at loop restart
+
+- [x] Handle both endpoint and loop-start reports during continuous playback.
+- [x] Compare both restart sequences with an aligned RAW playback reference.
+- [x] Confirm smooth four-bar loop restarts in Bitwig with sustained sine
+  and musical content sent from REAPER on macOS.
+
+### 0.4.12 — Investigate receiver loop starts
+
+- [x] Identify a 512-frame gap at repeated loop starts in Bitwig captures.
+- [x] Compare host timing, split blocks and prepared audio delivery over
+  three consecutive four-bar wraps before changing playback.
+
+### 0.4.11 — Session Mode loop restarts
+
+- [x] Reproduce missing buffers with an off-grid wrap and verify two
+  consecutive wraps against the same audio with aligned playback.
+- [x] Test split blocks and near-zero seeks in the connected fixture.
+- [ ] Verify continuous four-bar looping in Bitwig and REAPER, including
+  sustained notes, incoming edits and playback recordings.
+
+### 0.4.10 — Session Mode clip transitions
+
+- [x] Reproduce the periodic level dip using cached audio and test a
+  400 Hz tone across consecutive clips.
+- [ ] Confirm sustained tones and punch-in transitions in live DAW tests.
+
+### 0.4.9 — Session Mode loop playback
+
+- [x] Reproduce a missing first buffer offline and compare repeated loop
+  recordings at different host block sizes.
+- [x] Retest four-bar loops and mid-playback replacements in REAPER and Bitwig.
+  The previously reported start and end gaps were absent in the retest.
+
+### 0.4.8 — Session Mode and recording sync
+
+- [x] Exercise concurrent recorder startup and shutdown with sample markers.
+- [x] Compare a received Session playback stem against an isolated mix on
+  the same transport, including stopped blocks and cached playback.
+- [ ] Verify the same alignment with audible sends in REAPER and Bitwig.
+
+### 0.4.7 priority — interval stutter
+
+- [x] Reproduce Normal channel dropouts offline with the 0.4.6 engine.
+  Replay two 44.1 kHz RAW streams at 128 BPM, 8 BPI with eight local
+  stereo sends and a 48 kHz receiver. See [offline findings](INTERVAL_STUTTER.md).
+- [x] Avoid redundant stereo encoder recreation and keep local encoder
+  maintenance from blocking remote preparation across interval changes.
+- [x] Check sample alignment offline after a missed deadline. Test 128 and 512 frame
+  blocks, matched and mixed rates, multiple sends, and both recording states.
+- [ ] Repeat with remote partners before declaring the issue resolved.
+
 ## Status language
 
 - **Implemented** means the code exists in the public repository.
@@ -21,16 +73,31 @@ This is the living product roadmap. Separate official-binary gates remain in
 Passing CI is not DAW validation, and a locally installable build is not an
 official binary release.
 
-## Current baseline
+## Current preview and proposed milestones
 
-The current merged baseline is `0.2.17`. Recording reliability (#1) and the
-controlled interoperability work (#5) are closed. The Windows x64 Actions
-package is available for later hands-on validation.
+The 0.4.6 tester build is on [PR #27](https://github.com/mrosenki/MrNinjam/pull/27),
+based on [PR #26](https://github.com/mrosenki/MrNinjam/pull/26). At build time
+main was 0.2.18. [CI run 31](https://github.com/mrosenki/MrNinjam/actions/runs/50503664612)
+passed on Windows x64, Linux x64 and macOS arm64. The packages include CLAP
+and VST3. The next step is [Windows and Linux DAW testing](TEST_0.4.6.md).
 
-The next patch adds participant Solo on the Receive monitor path and updates
-the plug-in header to MrNinjam (#13). Initial development and DAW validation
-take place on macOS, followed by Windows and Linux builds. Windows DAW
-validation is a separate later step.
+These targets describe priorities and may change with tester feedback.
+
+| Version | Focus |
+| --- | --- |
+| **0.4.x** | Public preview, remote testing, stability and bug fixes |
+| **0.5.0** | Secure credential storage, connection usability and server management |
+| **0.6.0** | Session Mode testing, improvements and dedicated tutorials |
+| **0.7.0** | Realtime audio benchmarking, diagnostics and optimisation |
+| **0.8.0** | Companion server hosting application |
+| **0.9.0** | Release preparation, compatibility and performance testing |
+| **1.0.0** | Stable public release |
+| **1.x / experimental** | Direct peer-to-peer audio only if testing justifies it |
+
+Session Mode is already available for preview testing. The 0.6.0 milestone
+extends that work to mixed channel modes, seeking, loops and guided examples.
+Use 0.7.0 measurements of latency, reliability and audio quality to decide
+whether a direct connection would solve a demonstrated problem.
 
 ### Earlier integration milestones
 
@@ -136,7 +203,7 @@ Open at this boundary:
 - #8, #7, and #5 continue after the integration merge rather than
   enlarging the current branch stack.
 
-### Next `0.2.x` milestone — Participant monitoring and branding
+### `0.2.x` milestone — Participant monitoring and branding
 
 1. Validate participant Solo and the header on macOS in a live session.
 2. Run cross-platform builds after macOS validation. Schedule hands-on Windows
@@ -252,19 +319,22 @@ connection recovery, participant slot reuse, bus layouts, routing, timing,
 capture, recovery, and legacy-client interoperability. Do not create speculative
 large rewrites in place of observed, testable failures.
 
-Minor versions may group larger product milestones. Compatible corrections and
-refinements advance patch versions. Every installable milestone must keep the
+Reserve 1.0.0 for the first stable public release. Increment the minor version
+when a major feature milestone has been tested. Until then, give every distinct
+build delivered for testing its own patch number, including local fixes.
+Every installable build must keep the
 CMake project version, CLAP descriptor, VST3 metadata, and package metadata in
 sync while preserving the established IDs, parameter IDs, and supported
 saved-state schema.
 
 ### Session Mode playback and documentation checklist
 
-In a REAPER-to-Bitwig test, stopping recording on the receiver stopped
-timeline playback and remote metering. The sender could transmit without
-recording. Track the following work before documenting the fix as shipped.
+The preview decouples received playback from recording. In macOS testing,
+Bitwig played Session Mode clips from REAPER with recording off. See the
+[recording guide](RECORDING_RELIABILITY.md#session-mode-playback) for the
+difference between receiving clips and capturing a timeline performance.
 
-#### Proposed storage and recording behaviour
+#### Storage and recording behaviour
 
 - [x] Default to **Use recording folder**, including the default application
   recordings directory. Offer a custom path and folder picker under
@@ -316,6 +386,11 @@ recording. Track the following work before documenting the fix as shipped.
 - [x] Verified on macOS in 0.4.6 that REAPER and Bitwig can use separate
   playback folders, both retain their choices after reopening projects,
   and Reveal saved recordings opens Finder without crashing Bitwig.
+- [x] Check short, nested and overlapping Session Mode replacements offline.
+  Verify that the original clip resumes at the correct source offset, including
+  edits inside a processing block and one-frame tails.
+- [ ] Repeat short punch-ins live from REAPER to Bitwig and listen for
+  discontinuities at both ends of each edit.
 - [ ] Test both directions with recording off and Keep RAW session off.
   Start and stop mix, stem and RAW recording during playback. Check seeking,
   looping, repeated takes, mixed channel modes and clips crossing record

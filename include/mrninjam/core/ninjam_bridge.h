@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -78,6 +79,8 @@ struct HostTransportState {
   bool playing = false;
   bool seeked = false;
   double position_seconds = -1.0;
+  double loop_start_seconds = -1.0;
+  double loop_end_seconds = -1.0;
 };
 
 struct LocalInputOverload {
@@ -137,6 +140,7 @@ struct LocalInputRouteConfig {
 };
 
 struct RealtimePipelineDiagnostics {
+  unsigned normal_encoder_creations = 0;
   std::uint64_t local_submitted_frames = 0;
   std::uint64_t local_processed_frames = 0;
   std::uint64_t local_overflow_frames = 0;
@@ -485,6 +489,8 @@ class NinjamBridge {
   void AppendSessionFeedLine(const std::string& line);
   void ClearSessionFeedState();
   void ServiceRealtimeLifecycleRequests();
+  void ServiceCaptureRecorders();
+  void CloseCaptureGate();
   void ServiceSessionCaptureRecorder();
   void ServiceLocalStemCaptureRecorders();
   void StopLocalStemCaptureRecorders();
@@ -652,6 +658,7 @@ class NinjamBridge {
       remote_monitor_peak_right_bits_{};
   mutable std::atomic<std::uint32_t> remote_monitor_master_peak_left_bits_{0};
   mutable std::atomic<std::uint32_t> remote_monitor_master_peak_right_bits_{0};
+  mutable int current_remote_mix_offset_ = 0;
   mutable std::size_t current_remote_mix_frame_count_ = 0;
   mutable int current_remote_mix_output_channel_count_ = 2;
   std::atomic_bool recording_requested_{false};
@@ -660,6 +667,18 @@ class NinjamBridge {
   std::atomic_bool multitrack_capture_enabled_{false};
   std::atomic_bool wav_stem_export_enabled_{false};
   std::atomic_bool multitrack_wav_clips_enabled_{false};
+  // One publication for the whole take. Only the control thread waits for
+  // the last admitted audio block before finalising or changing writers.
+  static constexpr unsigned kCaptureMix = 1U, kCaptureStems = 2U, kCaptureBusy = 4U;
+  mutable std::atomic<unsigned> capture_gate_{0};
+  struct PlaybackStem {
+    std::uint64_t user_id = 0;
+    int channel = 0;
+    std::vector<float> left, right;
+    SessionCaptureRecorder recorder;
+  };
+  std::vector<std::unique_ptr<PlaybackStem>> playback_stems_;
+  mutable bool capturing_playback_block_ = false;
   mutable SessionCaptureRecorder session_capture_recorder_;
   // Main-thread policy latch: one start attempt per explicit request/config.
   bool session_capture_start_attempted_ = false;

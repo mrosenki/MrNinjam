@@ -6,6 +6,64 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.14 - Session playback cache cleanup
+
+- Close preview and streaming readers before removing temporary Session Mode
+  clips on disconnect. This addresses a potential Windows file lock.
+- Report remaining clip, folder and lease counts if the cleanup test fails.
+
+## 0.4.13 - Session Mode loop playback
+
+- Restore the first block of audio when Bitwig reports the loop endpoint
+  at the start of a repeated pass. Avoid a second seek on the next block.
+- Prevent a crash when disconnecting with a pending Session stop marker.
+- Remove temporary loop diagnostics.
+
+## 0.4.12 - Session Mode loop diagnostics
+
+- With diagnostic logging enabled, capture host timing and playback frame
+  counts around Session Mode loop boundaries. No playback changes.
+
+## 0.4.11 - Session Mode loop restarts
+
+- Process both sides of a loop boundary within one audio block when the host
+  provides the loop range. Preserve the correct recording and monitor offsets.
+- Use prepared playback audio when a host resumes a few samples past zero.
+
+## 0.4.10 - Session Mode clip transitions
+
+- Reduce periodic dips on sustained notes at two-second clip boundaries.
+  Use a short correction when adjacent waveforms line up and keep the
+  existing crossfade for trimmed joins and larger discontinuities.
+
+## 0.4.9 - Session Mode playback boundaries
+
+- Prepare the start of the timeline and the most recent playback position
+  in the background to reduce missing audio when starting or looping.
+- Finish the current Session clip before switching to an incoming replacement.
+  Seeking or looping back picks up the updated performance.
+
+## 0.4.8 - Session playback and recording sync
+
+- Restore the previous performance immediately after a short Session Mode
+  punch-in. Follow edit points inside audio blocks and crossfade adjoining
+  clips to reduce clicks without moving the timeline.
+- Start and stop the session mix and live WAV stems together on audio block
+  boundaries. Capture received Session Mode playback in separate
+  `session-playback` WAVs aligned with the mix. Keep the remote source exports.
+
+## 0.4.7 - Interval playback and recording stability
+
+- Keep the session mix and local WAV stems in one take when the DAW
+  temporarily suspends audio processing during transport changes.
+  Remote stems export to the same folder when the take ends.
+- Keep stereo send encoders across intervals when the channel format and
+  bitrate stay the same. Let remote audio preparation continue during local
+  encoding, including when several sends finish an interval together.
+- Prepare Normal channel audio further ahead within the existing queue.
+  After a missed deadline, advance the decoder with the playback timeline
+  so the rest of the interval stays in time.
+
 ## 0.4.6 - Session Mode and Finder
 
 - Isolate playback folder choices per plugin instance. Re-select custom

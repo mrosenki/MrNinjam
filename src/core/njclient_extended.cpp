@@ -1,6 +1,7 @@
 #include "mrninjam/core/njclient_extended.h"
 
 #include "mrninjam/core/session_cache.h"
+#include "session_join.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <functional>
 #include <mutex>
 #include <new>
 #include <string>
@@ -115,6 +117,7 @@ struct LocalMarker {
 
 enum class PacketMode : std::uint8_t { kNormal, kVoice, kSession };
 struct RemotePacket {
+  std::uint64_t session_user_id = 0;
   std::uint64_t topology_generation = 0U;
   std::uint64_t time_generation = 0U;
   std::int64_t timeline = 0;
@@ -151,17 +154,37 @@ struct RemoteTail {
   }
 };
 
+// Only the worker writes or allocates pages. The callback pins one immutable
+// page across blocks, so a refresh can never splice two versions of a start.
+struct SessionStart {
+  std::int64_t start = 0, end = 0;
+  std::uint64_t topology = 0, connection = 0;
+  std::uint64_t revision = 0;
+  int rate = 0;
+  std::vector<RemotePacket> packets;
+};
+
 struct SessionDecoder {
+  std::int64_t clip_end = -1;
+  std::uint64_t topology = 0;
+  std::uint64_t owner = 0;
   DecodeState* decoder = nullptr;
   std::array<unsigned char, 16> guid{};
   std::uint64_t generation = 0U;
-  double frames_left = 0.0;
+  std::int64_t next_frame = -1;
+  double next_offset = -1.0;
+  float previous[2]{};
+  bool have_pair = false;
+  float last_left = 0.0F;
+  float last_right = 0.0F;
   int samples_to_skip = 0;
   void Clear() {
     delete decoder;
     decoder = nullptr;
     guid.fill(0U);
-    frames_left = 0.0;
+    have_pair = false;
+    next_frame = -1;
+    next_offset = -1.0;
     samples_to_skip = 0;
   }
   ~SessionDecoder() { Clear(); }
@@ -206,6 +229,9 @@ struct MrNinjamNJClient::RealtimeState {
   SpscRing<RemotePacket> normal;
   SpscRing<RemotePacket> voice;
   SpscRing<RemotePacket> session;
+  // Control calls take both locks in this order. Decoder workers take only
+  // pipeline_mutex, which Run releases around private encoder operations.
+  std::mutex control_mutex;
   std::mutex pipeline_mutex;
   std::mutex path_mutex;
   mrninjam::core::SessionCache cache;
@@ -264,6 +290,12 @@ struct MrNinjamNJClient::RealtimeState {
 
   std::uint64_t worker_interval_generation = 0U;
   int normal_cursor = 0;
+  std::array<SessionStart, 4> starts;
+  std::atomic<SessionStart*> origin{nullptr};
+  std::atomic<SessionStart*> ready_start{nullptr};
+  std::atomic<SessionStart*> reading_start{nullptr};
+  std::atomic<std::int64_t> restart_frame{0};
+  std::uint64_t start_generation = 0;
   std::int64_t session_cursor = 0;
   std::uint64_t session_generation = 0U;
   std::uint64_t expected_local_timeline = 0U;
@@ -282,6 +314,9 @@ struct MrNinjamNJClient::RealtimeState {
   std::array<RemoteTail, kRemoteSlots> voice_tails{};
   std::array<RemoteTail, kRemoteSlots> session_tails{};
   std::vector<SessionDecoder> session_decoders;
+  // Visible to ResetPlayback even between preview rendering blocks. Windows
+  // cannot unlink cached clips while one of these readers still owns a FILE.
+  std::vector<SessionDecoder> preview_decoders;
 
   std::atomic<std::uint64_t> local_overflow{0U};
   std::atomic<std::uint64_t> published_local_timeline_end{0U};
@@ -340,6 +375,7 @@ MrNinjamNJClient::~MrNinjamNJClient() {
 void MrNinjamNJClient::ResetPlayback() {
   std::lock_guard<std::mutex> guard(realtime_->path_mutex);
   for (auto& decoder : realtime_->session_decoders) decoder.Clear();
+  for (auto& decoder : realtime_->preview_decoders) decoder.Clear();
   realtime_->cache.Reset();
   playback_root.clear();
   SessionWriteFailed = false;
@@ -375,6 +411,8 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
   try {
     state.session_decoders.clear();
     state.session_decoders.resize(kRemoteSlots);
+    state.preview_decoders.clear();
+    state.preview_decoders.resize(kRemoteSlots);
     state.metronome_scratch.assign(maximum_frame_count, 0.0F);
   } catch (const std::bad_alloc&) { return false; }
   if (!state.local.Prepare(kLocalPackets) ||
@@ -396,7 +434,7 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
       state.local.Bytes() + state.local_markers.Bytes() +
       state.normal.Bytes() +
       state.voice.Bytes() + state.session.Bytes() +
-      state.session_decoders.capacity() * sizeof(SessionDecoder) +
+      (state.session_decoders.capacity() + state.preview_decoders.capacity()) * sizeof(SessionDecoder) +
       maximum_frame_count * sizeof(float) * 4U;
   state.prepared.store(true, std::memory_order_release);
   state.codec_thread = std::thread(&MrNinjamNJClient::CodecWorkerLoop, this);
@@ -404,6 +442,7 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
 }
 
 void MrNinjamNJClient::Connect(char* host, char* user, char* pass) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::Connect(host, user, pass);
   ResetPlayback();
@@ -412,9 +451,10 @@ void MrNinjamNJClient::Connect(char* host, char* user, char* pass) {
 }
 
 int MrNinjamNJClient::Run() {
-  std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
+  std::unique_lock<std::mutex> lock(realtime_->pipeline_mutex);
   m_srate = realtime_->sample_rate.load(std::memory_order_acquire);
-  const int result = NJClient::Run();
+  const int result = NJClient::Run(&lock);
   PublishControlSnapshot();
   return result;
 }
@@ -432,6 +472,7 @@ void MrNinjamNJClient::PublishServerTiming(const int bpm, const int bpi) {
 }
 
 void MrNinjamNJClient::Disconnect() {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::Disconnect();
   ResetPlayback();
@@ -440,11 +481,13 @@ void MrNinjamNJClient::Disconnect() {
 }
 
 void MrNinjamNJClient::SetWorkDir(char* path) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> pipeline(realtime_->pipeline_mutex);
   NJClient::SetWorkDir(path);
 }
 
 void MrNinjamNJClient::DeleteLocalChannel(int channel) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::DeleteLocalChannel(channel);
   PublishControlSnapshot();
@@ -454,6 +497,7 @@ void MrNinjamNJClient::SetLocalChannelInfo(
     int channel, const char* name, bool set_source, int source,
     bool set_bitrate, int bitrate, bool set_broadcast, bool broadcast,
     bool set_output, int output, bool set_flags, int flags) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::SetLocalChannelInfo(channel, name, set_source, source, set_bitrate,
       bitrate, set_broadcast, broadcast, set_output, output, set_flags, flags);
@@ -463,6 +507,7 @@ void MrNinjamNJClient::SetLocalChannelInfo(
 void MrNinjamNJClient::SetLocalChannelMonitoring(
     int channel, bool set_volume, float volume, bool set_pan, float pan,
     bool set_mute, bool mute, bool set_solo, bool solo) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::SetLocalChannelMonitoring(channel, set_volume, volume, set_pan, pan,
       set_mute, mute, set_solo, solo);
@@ -473,6 +518,7 @@ void MrNinjamNJClient::SetUserChannelState(
     int user, int channel, bool set_subscribed, bool subscribed,
     bool set_volume, float volume, bool set_pan, float pan, bool set_mute,
     bool mute, bool set_solo, bool solo, bool set_output, int output) {
+  std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> lock(realtime_->pipeline_mutex);
   NJClient::SetUserChannelState(user, channel, set_subscribed, subscribed,
       set_volume, volume, set_pan, pan, set_mute, mute, set_solo, solo,
@@ -616,6 +662,9 @@ void MrNinjamNJClient::AudioProc(
   state.previous_playing = playing;
   state.have_position = valid_position;
   if (valid_position) state.expected_position = session_position + duration;
+  if (valid_position && (!playing || transport_changed))
+    state.restart_frame.store(std::llround(session_position * sample_rate), std::memory_order_release);
+  if (!playing || !valid_position || transport_changed) state.reading_start.store(nullptr);
   state.published_playing.store(playing, std::memory_order_release);
   state.published_position_bits.store(
       DoubleBits(valid_position ? session_position : -1.0), std::memory_order_release);
@@ -673,11 +722,13 @@ void MrNinjamNJClient::AudioProc(
       const int index = packet.user * MAX_USER_CHANNELS + packet.channel;
       if (index < 0 || index >= kRemoteSlots) return;
       const auto slot = static_cast<std::size_t>(index);
+      current_session_user_id_ = packet.session_user_id;
       state.callback(state.callback_user, packet.user, packet.channel,
           packet.left.data() + source_offset, packet.right.data() + source_offset,
           packet.channels, output_offset, count,
           state.remote_metadata[slot].load(std::memory_order_acquire),
           state.live_send_gains[slot]);
+      current_session_user_id_ = 0;
       return;
     }
     int route_count = output_channels >= 2 && (packet.output & 1024) == 0 ? 2 : 1;
@@ -711,11 +762,14 @@ void MrNinjamNJClient::AudioProc(
       state.interval_position = 0;
       state.metronome_position = 0.0;
       ++state.interval_generation;
-      state.published_interval_generation.store(state.interval_generation,
-          std::memory_order_release);
+      // Publish the interval generation last. Its first position must never be
+      // mistaken for the end of the previous interval by the decoder.
+      state.published_position.store(0, std::memory_order_release);
       state.published_active_bpm.store(state.active_bpm, std::memory_order_release);
       state.published_active_bpi.store(state.active_bpi, std::memory_order_release);
       state.published_length.store(state.interval_length, std::memory_order_release);
+      state.published_interval_generation.store(state.interval_generation,
+          std::memory_order_release);
       interval_started = true;
     }
     const int segment_frames = std::min(remaining, state.interval_length - state.interval_position);
@@ -904,20 +958,58 @@ void MrNinjamNJClient::AudioProc(
         std::llround(session_position * sample_rate));
     const std::int64_t last_sample = first_sample + frames;
     bool delivered = false;
+    // A seek invalidates queued packets immediately. Cover the worker's
+    // wakeup and decode time with samples prepared while parked or looping.
+    // Publish the hazard before validating the pointer (single audio reader).
+    if (state.start_generation != state.transport_generation) {
+      state.start_generation = state.transport_generation;
+      // A host may first report a wrap several samples into the loop.
+      // Use any prepared window covering that exact position, without
+      // rounding the playhead back to the beginning or replaying samples.
+      const auto pin = [&](const auto& source) {
+        auto* page = source.load();
+        state.reading_start.store(page);
+        if (page && page == source.load() && page->connection == connection_generation &&
+            page->topology == topology && page->rate == sample_rate &&
+            first_sample >= page->start && first_sample < page->end &&
+            !page->packets.empty()) return true;
+        state.reading_start.store(nullptr);
+        return false;
+      };
+      if (first_sample == 0 || !pin(state.ready_start)) pin(state.origin);
+    }
+    auto stream_start = first_sample;
+    if (const auto* page = state.reading_start.load()) {
+      if (!page->packets.empty() && page->connection == connection_generation && page->topology == topology &&
+          page->rate == sample_rate && first_sample >= page->start && first_sample < page->end) {
+        stream_start = std::min(page->end, last_sample);
+        for (const auto& packet : page->packets) {
+          if (packet.timeline >= stream_start) break;
+          const auto first = std::max(first_sample, packet.timeline);
+          const auto last = std::min(stream_start, packet.timeline + packet.frames);
+          if (last <= first) continue;
+          deliver(packet, static_cast<int>(first - packet.timeline),
+              static_cast<int>(first - first_sample), static_cast<int>(last - first));
+          delivered = true;
+        }
+      }
+      if (stream_start == first_sample || stream_start == page->end)
+        state.reading_start.store(nullptr);
+    }
     for (auto& tail : state.session_tails) {
       if (!tail.active) continue;
       const auto& packet = tail.packet;
       const auto packet_end = packet.timeline + packet.frames;
       if (packet.topology_generation != topology ||
           packet.time_generation != state.transport_generation ||
-          packet_end <= first_sample) {
+          packet_end <= stream_start) {
         tail.Clear();
         state.stale_session.fetch_add(1U, std::memory_order_relaxed);
         continue;
       }
       const auto packet_start = packet.timeline + tail.offset;
       if (packet_start >= last_sample) continue;
-      const auto first = std::max(first_sample, packet_start);
+      const auto first = std::max(stream_start, packet_start);
       const auto last = std::min(last_sample, packet_end);
       if (last > first) {
         deliver(packet, static_cast<int>(first - packet.timeline),
@@ -933,14 +1025,16 @@ void MrNinjamNJClient::AudioProc(
       if (packet->topology_generation != topology ||
           packet->time_generation < state.transport_generation ||
           (packet->time_generation == state.transport_generation &&
-           packet->timeline + packet->frames <= first_sample)) {
+           packet->timeline + packet->frames <= stream_start)) {
         state.session.Pop();
         state.stale_session.fetch_add(1U, std::memory_order_relaxed);
         continue;
       }
-      if (packet->time_generation > state.transport_generation || packet->timeline >= last_sample)
+      // Keep any packet straddling the prepared prefix for the next callback.
+      if (stream_start == last_sample || packet->time_generation > state.transport_generation ||
+          packet->timeline >= last_sample)
         break;
-      const auto first = std::max(first_sample, packet->timeline);
+      const auto first = std::max(stream_start, packet->timeline);
       const auto last = std::min(last_sample, packet->timeline + packet->frames);
       if (last > first) {
         deliver(*packet, static_cast<int>(first - packet->timeline),
@@ -1279,20 +1373,25 @@ void MrNinjamNJClient::ProcessLocalHandoff() {
 
 void MrNinjamNJClient::RenderLiveRemote() {
   auto& state = *realtime_;
+  std::lock_guard<std::mutex> pipeline(state.pipeline_mutex);
   const auto generation = state.published_interval_generation.load(std::memory_order_acquire);
+  // Before the first audio callback, length and rate are placeholders.
+  // Never promote a queued clip or resample it against that dummy clock.
+  if (generation == 0U) return;
   const int audio_position = state.published_position.load(std::memory_order_acquire);
   const int interval_length = state.published_length.load(std::memory_order_acquire);
   const int sample_rate = state.sample_rate.load(std::memory_order_acquire);
-  const int lookahead = static_cast<int>(std::max<std::size_t>(512U,
-      std::min<std::size_t>(state.maximum_frames * 2U, 8192U)));
-  std::lock_guard<std::mutex> pipeline(state.pipeline_mutex);
+  // Normal channels have interval timestamps. Decode ahead without delaying
+  // playout. Leave room for both sides of a transition in the packet ring.
+  const int channels = std::max(1, state.normal_count.load(std::memory_order_relaxed));
+  const int capacity = std::max(1, static_cast<int>(kRemotePackets) / (2 * channels));
+  const int target = std::clamp(sample_rate / 40, 512, 4096);
+  const int lookahead = std::min(capacity * kPacketFrames,
+      std::max(target, static_cast<int>(std::min<std::size_t>(state.maximum_frames * 2U, 8192U))));
   m_srate = sample_rate;
   if (state.worker_interval_generation < generation ||
-      state.worker_interval_generation > generation + 1U) {
-    BeginWorkerInterval(generation, audio_position);
-  }
-  if (state.worker_interval_generation == generation)
-    state.normal_cursor = std::max(state.normal_cursor, audio_position);
+      state.worker_interval_generation > generation + 1U)
+    BeginWorkerInterval(generation, 0);
   const auto topology = state.topology_generation.load(std::memory_order_acquire);
 
   m_users_cs.Enter();
@@ -1302,7 +1401,11 @@ void MrNinjamNJClient::RenderLiveRemote() {
         ? std::min(interval_length, lookahead)
         : std::min(interval_length, audio_position + lookahead);
     while (state.normal_cursor < render_end) {
-      const int count = std::min(kPacketFrames, render_end - state.normal_cursor);
+      // A missed deadline must consume the corresponding codec samples too.
+      // Merely jumping the timestamp shifts the rest of the part later.
+      const bool discard = !preparing_next && state.normal_cursor < audio_position;
+      const int limit = discard ? audio_position : render_end;
+      const int count = std::min(kPacketFrames, limit - state.normal_cursor);
       for (int user_index = 0; user_index < m_remoteusers.GetSize(); ++user_index) {
         RemoteUser* user = m_remoteusers.Get(user_index);
         if (user == nullptr) continue;
@@ -1317,7 +1420,7 @@ void MrNinjamNJClient::RenderLiveRemote() {
               state.scratch_left.data(), state.scratch_right.data()};
           mixInChannel(user, user_index, channel_index, false, 1.0F, 0.0F,
               destination, 0, count, sample_rate, 2, 0, 1.0, true, false, -1.0);
-          if (!HasSignal(state.scratch_left.data(), state.scratch_right.data(), count))
+          if (discard || !HasSignal(state.scratch_left.data(), state.scratch_right.data(), count))
             continue;
           RemotePacket packet;
           packet.topology_generation = topology;
@@ -1415,30 +1518,83 @@ void MrNinjamNJClient::CodecWorkerLoop() {
   }
 }
 
-void MrNinjamNJClient::RenderSessionRemote() {
+std::uint64_t MrNinjamNJClient::SessionUserId(std::string_view name) {
+  return std::max<std::uint64_t>(1, std::hash<std::string_view>{}(name));
+}
+
+void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
+  const bool prime = start_frame >= 0;
   auto& state = *realtime_;
-  if (!state.published_playing.load(std::memory_order_acquire)) return;
+  if (!prime && !state.published_playing.load(std::memory_order_acquire)) return;
   const double position = BitsDouble(
       state.published_position_bits.load(std::memory_order_acquire));
   const auto generation =
       state.published_transport_generation.load(std::memory_order_acquire);
   const int sample_rate = state.sample_rate.load(std::memory_order_acquire);
-  if (!std::isfinite(position) || position < 0.0 || sample_rate <= 0) return;
-  const auto audio_cursor = static_cast<std::int64_t>(
-      std::llround(position * static_cast<double>(sample_rate)));
-  if (generation != state.session_generation) {
-    std::lock_guard<std::mutex> guard(state.path_mutex);
+  if (sample_rate <= 0 || (!prime && (!std::isfinite(position) || position < 0.0))) return;
+  const auto audio_cursor = prime ? start_frame
+      : static_cast<std::int64_t>(std::llround(position * sample_rate));
+  const auto topology = state.topology_generation.load(std::memory_order_acquire);
+  const auto connection = state.connection_generation.load(std::memory_order_acquire);
+  auto& destination_page = start_frame == 0 ? state.origin : state.ready_start;
+  SessionStart* page = nullptr;
+  if (prime) {
+    // Timeline updates are serialised by Run. Avoid reopening the same Ogg
+    // files every worker tick when the arrangement has not changed.
+    std::uint64_t revision;
+    {
+      std::lock_guard<std::mutex> pipeline(state.pipeline_mutex);
+      revision = SessionRevision;
+    }
+    const auto* current = destination_page.load();
+    if (current && current->revision == revision && current->start == audio_cursor &&
+        current->topology == topology && current->connection == connection &&
+        current->rate == sample_rate) return;
+    const auto* origin = state.origin.load();
+    const auto* ready = state.ready_start.load();
+    const auto* reading = state.reading_start.load();
+    for (auto& candidate : state.starts)
+      if (&candidate != ready && &candidate != reading && &candidate != origin) {
+        page = &candidate;
+        break;
+      }
+    if (!page) return;
+    page->packets.clear();
+    page->revision = revision;
+    page->start = audio_cursor;
+    page->topology = topology;
+    page->connection = connection;
+    page->rate = sample_rate;
+
+  } else if (generation != state.session_generation) {
+    std::lock_guard<std::mutex> path_lock(state.path_mutex);
     for (auto& decoder : state.session_decoders) decoder.Clear();
     state.session_generation = generation;
     state.session_cursor = audio_cursor;
   }
-  state.session_cursor = std::max(state.session_cursor, audio_cursor);
+  // Never hold path_mutex while acquiring pipeline_mutex. Release preview
+  // readers on every exit, including when a download is still incomplete.
+  struct PreviewCleanup {
+    RealtimeState& state;
+    bool active;
+    ~PreviewCleanup() {
+      if (!active) return;
+      std::lock_guard<std::mutex> guard(state.path_mutex);
+      for (auto& decoder : state.preview_decoders) decoder.Clear();
+    }
+  } cleanup{state, prime};
+  auto& decoders = prime ? state.preview_decoders : state.session_decoders;
+  auto preview_cursor = audio_cursor;
+  auto& cursor = prime ? preview_cursor : state.session_cursor;
+  cursor = std::max(cursor, audio_cursor);
+  const auto lanes = std::max(1, state.session_count.load());
+  const auto budget = static_cast<std::size_t>(kRemotePackets / 2) / lanes * kPacketFrames;
   const auto render_end = audio_cursor + static_cast<std::int64_t>(
-      std::max<std::size_t>(512U,
-          std::min<std::size_t>(state.maximum_frames * 2U, 8192U)));
-  const auto topology = state.topology_generation.load(std::memory_order_acquire);
+      std::min(std::max<std::size_t>(kPacketFrames, budget),
+          std::clamp<std::size_t>(state.maximum_frames * 4U, 2048U, 8192U)));
 
   struct Descriptor {
+    std::uint64_t session_user_id = 0;
     int user = 0;
     int channel = 0;
     int output = 0;
@@ -1450,11 +1606,11 @@ void MrNinjamNJClient::RenderSessionRemote() {
     double remaining = 0.0;
   };
 
-  while (state.session_cursor < render_end &&
+  while (cursor < render_end &&
          !state.stop.load(std::memory_order_acquire)) {
-    const int count = static_cast<int>(std::min<std::int64_t>(
-        kPacketFrames, render_end - state.session_cursor));
-    const double render_position = static_cast<double>(state.session_cursor) / sample_rate;
+    int count = static_cast<int>(std::min<std::int64_t>(
+        kPacketFrames, render_end - cursor));
+    const double render_position = static_cast<double>(cursor) / sample_rate;
     std::vector<Descriptor> descriptors;
     descriptors.reserve(static_cast<std::size_t>(
         std::max(0, state.session_count.load(std::memory_order_acquire))));
@@ -1472,9 +1628,29 @@ void MrNinjamNJClient::RenderSessionRemote() {
           if ((user->chanpresentmask & user->submask & mask) == 0 ||
               (channel.flags & 4) == 0 || (channel.flags & 2) != 0) continue;
           Descriptor descriptor;
-          if (!channel.GetSessionInfo(render_position, descriptor.guid.data(),
-                  &descriptor.offset, &descriptor.remaining, 1.0 / sample_rate) ||
-              descriptor.remaining <= 16.0 / sample_rate) continue;
+          // Stop every channel at the earliest edit or end of silence. This
+          // keeps packets in timeline order even for a one-frame remainder.
+          const auto slot = static_cast<std::size_t>(user_index * MAX_USER_CHANNELS + channel_index);
+          if (slot >= decoders.size()) continue;
+          const auto& active = decoders[slot];
+          descriptor.session_user_id = SessionUserId(user->name.Get());
+          // Keep the selected source (including silent audio) through its
+          // original edit boundary, even when a replacement arrives mid-clip.
+          const bool pinned = active.decoder && active.next_frame == cursor &&
+              active.clip_end > cursor && active.topology == topology &&
+              active.owner == descriptor.session_user_id;
+          if (pinned) {
+            descriptor.guid = active.guid;
+            descriptor.offset = active.next_offset;
+            descriptor.remaining = static_cast<double>(active.clip_end - cursor) / sample_rate;
+          }
+          const bool found = pinned || channel.GetSessionInfo(render_position,
+              descriptor.guid.data(), &descriptor.offset, &descriptor.remaining,
+              0.25 / sample_rate);
+          if (descriptor.remaining < static_cast<double>(count) / sample_rate)
+            count = std::clamp(static_cast<int>(std::llround(
+                descriptor.remaining * sample_rate)), 1, count);
+          if (!found) continue;
           descriptor.user = user_index;
           descriptor.channel = channel_index;
           descriptor.output = channel.out_chan_index + m_remote_chanoffs;
@@ -1487,27 +1663,68 @@ void MrNinjamNJClient::RenderSessionRemote() {
       m_users_cs.Leave();
     }
     std::lock_guard<std::mutex> path_lock(state.path_mutex);
+    if (state.connection_generation.load(std::memory_order_acquire) != connection) return;
     const auto& work_directory = state.cache.Directory();
     for (const auto& descriptor : descriptors) {
       if (work_directory.empty()) break;
-      if (state.published_transport_generation.load(std::memory_order_acquire) != generation)
+      if (!prime && state.published_transport_generation.load(std::memory_order_acquire) != generation)
         return;
       const int slot = descriptor.user * MAX_USER_CHANNELS + descriptor.channel;
       if (slot < 0 || slot >= kRemoteSlots) continue;
-      auto& media = state.session_decoders[static_cast<std::size_t>(slot)];
-      if (media.generation != generation || media.decoder == nullptr ||
-          media.guid != descriptor.guid || media.frames_left <= 0.0) {
+      auto& media = decoders[static_cast<std::size_t>(slot)];
+      const bool adjacent = media.decoder && media.generation == generation &&
+          media.next_frame == cursor && media.topology == topology &&
+          media.owner == descriptor.session_user_id;
+      overlapFadeState fade;
+      if (!adjacent || media.guid != descriptor.guid ||
+          std::abs(media.next_offset - descriptor.offset) > 0.5 / sample_rate) {
+        const bool full_boundary = adjacent && media.have_pair &&
+            std::abs(media.next_offset - SESSION_CHUNK_SIZE) <= 0.5 / sample_rate &&
+            descriptor.offset < 0.5 / sample_rate &&
+            media.decoder->decode_codec->GetSampleRate() == sample_rate;
+        const int old_channels = adjacent ? media.decoder->decode_codec->GetNumChannels() : 0;
+        if (adjacent) media.decoder->calcOverlap(&fade);
+        const float last_left = media.last_left;
+        const float last_right = media.last_right;
         media.Clear();
         media.decoder = OpenSessionFile(work_directory, descriptor.guid.data());
         media.guid = descriptor.guid;
         media.generation = generation;
-        if (media.decoder == nullptr || media.decoder->decode_codec == nullptr) continue;
+        if (media.decoder == nullptr || media.decoder->decode_codec == nullptr) {
+          // A file may still be arriving. Retry rather than caching a hole.
+          if (prime) return;
+          continue;
+        }
         const int media_rate = media.decoder->decode_codec->GetSampleRate();
         const int channels = std::max(1, media.decoder->decode_codec->GetNumChannels());
-        media.samples_to_skip = std::max(0,
-            static_cast<int>(descriptor.offset * media_rate) * channels);
-        media.frames_left = descriptor.remaining * media_rate + 100.0;
+        // Resume at the same fractional source position as continuous playback.
+        const double source = descriptor.offset * media_rate;
+        const double whole = media_rate == sample_rate ? std::round(source)
+                                                       : std::floor(source);
+        media.samples_to_skip = static_cast<int>(whole) * channels;
+        if (media_rate != sample_rate) media.decoder->resample_state = source - whole;
+        const float last[] = {last_left, last_right};
+        const bool smooth = full_boundary && media_rate == sample_rate &&
+            channels == old_channels && mrninjam::core::SmoothSessionJoin(
+                media.decoder->decode_codec->Get(),
+                media.decoder->decode_codec->Available() / channels,
+                channels, media.previous, last);
+        if (smooth) fade.fade_sz = 0;
+        // A fully drained clip may have no Vorbis overlap. In that case
+        // blend from the last output sample rather than jumping at the splice.
+        if (adjacent && !smooth && (fade.fade_sz == 0 || fade.fade_nch != channels) &&
+            channels <= 2) {
+          fade.fade_nch = channels;
+          fade.fade_sz = std::clamp(media_rate / 1000, 1, 128);
+          for (int i = 0; i < fade.fade_sz; ++i) {
+            fade.fade_buf[i * channels] = last_left;
+            if (channels == 2) fade.fade_buf[i * channels + 1] = last_right;
+          }
+        }
       }
+      media.clip_end = cursor + std::llround(descriptor.remaining * sample_rate);
+      media.topology = topology;
+      media.owner = descriptor.session_user_id;
       auto* decoder = media.decoder;
       auto* codec = decoder->decode_codec;
       const int channels = std::max(1, codec->GetNumChannels());
@@ -1517,19 +1734,20 @@ void MrNinjamNJClient::RenderSessionRemote() {
         codec->Skip(skip);
         media.samples_to_skip -= skip;
       }
+      if (media.samples_to_skip > 0) continue;
+      if (fade.fade_sz > 0) media.decoder->applyOverlap(&fade);
       int needed = resampleLengthNeeded(codec->GetSampleRate(), sample_rate,
           count, &decoder->resample_state);
       while (codec->Available() <= needed * channels && !decoder->runDecode(256)) {}
-      int available = std::min(codec->Available(),
-          static_cast<int>(std::max(1.0, media.frames_left + 0.5)) * channels);
+      const int available = codec->Available();
       int output_frames = count;
-      if (available <= needed * channels) {
+      if (available < needed * channels) {
         needed = available / channels;
         output_frames = static_cast<int>(static_cast<double>(sample_rate) /
             std::max(1, codec->GetSampleRate()) * (needed - decoder->resample_state));
         output_frames = std::clamp(output_frames, 0, count);
       }
-      media.frames_left -= needed;
+      if (available < channels) continue;
       if (output_frames <= 0 || available < needed * channels) continue;
       state.session_scratch_left.fill(0.0F);
       state.session_scratch_right.fill(0.0F);
@@ -1539,13 +1757,23 @@ void MrNinjamNJClient::RenderSessionRemote() {
           destination, sample_rate, 2, output_frames, 1.0F, 0.0F,
           &decoder->resample_state, codec->Available() / channels);
       codec->Skip(needed * channels);
+      media.next_frame = cursor + output_frames;
+      media.next_offset = descriptor.offset + static_cast<double>(output_frames) / sample_rate;
+      media.have_pair = output_frames >= 2 || (adjacent && media.next_offset > 1.5 / sample_rate);
+      media.previous[0] = output_frames >= 2
+          ? state.session_scratch_left[output_frames - 2] : media.last_left;
+      media.previous[1] = output_frames >= 2
+          ? state.session_scratch_right[output_frames - 2] : media.last_right;
+      media.last_left = state.session_scratch_left[output_frames - 1];
+      media.last_right = state.session_scratch_right[output_frames - 1];
       if (!HasSignal(state.session_scratch_left.data(),
               state.session_scratch_right.data(), output_frames))
         continue;
       RemotePacket packet;
       packet.topology_generation = topology;
       packet.time_generation = generation;
-      packet.timeline = state.session_cursor;
+      packet.timeline = cursor;
+      packet.session_user_id = descriptor.session_user_id;
       packet.user = descriptor.user;
       packet.channel = descriptor.channel;
       packet.frames = output_frames;
@@ -1557,24 +1785,40 @@ void MrNinjamNJClient::RenderSessionRemote() {
       packet.mode = PacketMode::kSession;
       std::copy_n(state.session_scratch_left.data(), output_frames, packet.left.data());
       std::copy_n(state.session_scratch_right.data(), output_frames, packet.right.data());
-      if (state.published_transport_generation.load(std::memory_order_acquire) != generation) {
+      if (!prime && state.published_transport_generation.load(std::memory_order_acquire) != generation) {
         state.stale_session.fetch_add(1U, std::memory_order_relaxed);
         return;
       }
-      if (!state.session.Push(packet))
+      if (prime) {
+        if (page->packets.size() >= kRemotePackets) return;
+        page->packets.push_back(packet);
+      } else if (!state.session.Push(packet))
         state.session_overflow.fetch_add(1U, std::memory_order_relaxed);
     }
-    state.session_cursor += count;
+    cursor += count;
+  }
+  if (prime) {
+    page->end = cursor;
+    destination_page.store(page);
   }
 }
 
 void MrNinjamNJClient::SessionWorkerLoop() {
   auto& state = *realtime_;
   int idle_cycles = 0;
+  auto refresh = std::chrono::steady_clock::now();
   while (!state.stop.load(std::memory_order_acquire)) {
     if (state.session_count.load(std::memory_order_acquire) > 0) {
       idle_cycles = 0;
-      RenderSessionRemote();
+      RenderSessionRemote(-1);
+      const auto now = std::chrono::steady_clock::now();
+      const auto restart = state.restart_frame.load();
+      const auto* ready = state.ready_start.load();
+      if (now >= refresh || (restart > 0 && (!ready || ready->start != restart))) {
+        if (restart > 0) RenderSessionRemote(restart);
+        RenderSessionRemote(0);
+        refresh = now + std::chrono::milliseconds(10);
+      }
     } else if (++idle_cycles >= 250) {
       break;
     }
