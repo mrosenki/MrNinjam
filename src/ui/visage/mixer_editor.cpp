@@ -403,7 +403,7 @@ void DrawButton(visage::Canvas& canvas, const std::string& label, float x, float
 }
 
 void DrawDropdown(visage::Canvas& canvas, const std::string& label, float x, float y,
-                  float width, float height) {
+                  float width, float height, bool dim = false) {
   constexpr float radius = 5;
   constexpr float inset = 7;
   const float label_width = width - 2 * inset - 11;
@@ -422,7 +422,7 @@ void DrawDropdown(visage::Canvas& canvas, const std::string& label, float x, flo
   canvas.segment(cx, cy + 1.5f, cx + 3, cy - 1.5f, 1.3f, true);
   canvas.saveState();
   canvas.trimClampBounds(x + inset, y, label_width, height);
-  DrawText(canvas, label, width < 75 ? 10 : 11, kText, x + inset, y, label_width, height);
+  DrawText(canvas, label, width < 75 ? 10 : 11, dim ? kTextMuted : kText, x + inset, y, label_width, height);
   canvas.restoreState();
 }
 
@@ -869,6 +869,7 @@ public:
 
   int routeIndex() const { return index_; }
   int meterChannelCount() const { return source_channel_count_; }
+  DawBuses daw_buses_{};
   void setActiveOutputChannelCount(int count) {
     count = std::clamp(count, 2, 16);
     if (active_output_channel_count_ == count) return;
@@ -1456,20 +1457,21 @@ private:
     const auto label = [&](const char* text, const visage::Bounds& field) {
       DrawText(canvas, text, 9, kTextMuted, field.x(), field.y() - 15, field.width(), 14);
     };
-    const auto selector = [&](const std::string& text, const visage::Bounds& bounds) {
-      DrawDropdown(canvas, text, bounds.x(), bounds.y(), bounds.width(), bounds.height());
+    const auto selector = [&](const std::string& text, const visage::Bounds& bounds, bool dim = false) {
+      DrawDropdown(canvas, text, bounds.x(), bounds.y(), bounds.width(), bounds.height(), dim);
     };
     label("CUSTOM TRACK NAME", geometry.name);
     if (local) {
       label("DAW INPUT", geometry.input);
-      selector(InputRouteLabel(source_channel_index_, source_channel_count_), geometry.input);
+      selector(InputRouteLabel(source_channel_index_, source_channel_count_), geometry.input,
+               daw_buses_.inputs.inactive(source_channel_index_ / 2));
       label("MODE", geometry.mode);
       label("BITRATE", geometry.bitrate);
       selector(channelModeLabel(), geometry.mode);
       selector(bitrateLabel(), geometry.bitrate);
     }
     label("MON OUT", geometry.output);
-    selector(outputRouteLabel(), geometry.output);
+    selector(outputRouteLabel(), geometry.output, daw_buses_.outputs.outputInactive(output_pair_index_));
     if (local) {
       const auto& remove = geometry.remove;
       DrawButton(canvas, "REMOVE SEND", remove.x(), remove.y(), remove.width(), remove.height());
@@ -1642,9 +1644,10 @@ private:
 
   void showSourceMenu(float x, float y) {
     visage::PopupMenu menu;
+    menu.setMaxRows(8);
     for (std::size_t choice_index = 0; choice_index < source_menu_choices_.size(); ++choice_index) {
       const auto& choice = source_menu_choices_[choice_index];
-      menu.addOption(static_cast<int>(choice_index), choice.label)
+      menu.addOption(static_cast<int>(choice_index), choice.label + daw_buses_.inputs.suffix(choice.source_channel_index / 2))
           .enable(choice.enabled || choice.selected).select(choice.selected);
     }
     menu.onSelection() += [this](int choice_index) {
@@ -2130,14 +2133,15 @@ private:
 
   void showOutputMenu(float x, float y) {
     visage::PopupMenu menu;
+    menu.setMaxRows(8);
     for (int first = 0; first + 1 < active_output_channel_count_; first += 2) {
       const int route = first / 2;
-      menu.addOption(route, OutputMenuLabel(route))
+      menu.addOption(route, OutputMenuLabel(route) + daw_buses_.outputs.outputSuffix(route))
           .select(output_pair_index_ == route);
     }
     for (int channel = 0; channel < active_output_channel_count_; ++channel) {
       const int route = 8 + channel;
-      menu.addOption(route, OutputMenuLabel(route))
+      menu.addOption(route, OutputMenuLabel(route) + daw_buses_.outputs.outputSuffix(route))
           .select(output_pair_index_ == route);
     }
     menu.onSelection() += [this](int choice) {
@@ -2543,11 +2547,6 @@ public:
     return {b.io, b.y, b.io_width, b.size};
   }
 
-  void showIoPopup(visage::PopupMenu menu) {
-    menu.show(this, {rackButtons().io, height()});
-    return;
-  }
-
   void mouseEnter(const visage::MouseEvent&) override {
     setCursorStyle(visage::MouseCursor::Pointing);
   }
@@ -2669,9 +2668,11 @@ private:
     DrawConnectionIcon(canvas, left + icon_space * 0.35f, pill.yCenter(), narrow ? 0.65f : 0.85f);
     DrawFittedHeading(canvas, label, nominal_size, 7, dpiScale(), status_color,
                       {left + icon_space, pill.y(), text_width, pill.height()});
-    const auto io = std::to_string(state_.active_daw_input_channel_count) + " in / " +
-                    std::to_string(state_.active_daw_output_channel_count) + " out";
-    DrawButton(canvas, narrow ? io : "DAW I/O · " + io, b.io, b.y, b.io_width, b.size);
+    const auto inputs = std::to_string(state_.daw_buses.inputs.channels());
+    const auto outputs = std::to_string(state_.daw_buses.outputs.channels());
+    const auto io = narrow ? inputs + "/" + outputs
+                           : "DAW I/O · " + inputs + " in / " + outputs + " out";
+    DrawButton(canvas, io, b.io, b.y, b.io_width, b.size);
     DrawZoomButton(canvas, zoomButton(b, false), false, zoom_percent_ > 50);
     DrawText(canvas, std::to_string(zoom_percent_) + "%", narrow ? 9 : 11, kText,
              b.zoom + kZoomButtonSize, b.y, b.zoom_width - 2 * kZoomButtonSize,
@@ -2723,7 +2724,9 @@ private:
     const auto area = [&](float x, float width) { return visage::Bounds(x, b.y, width, b.size); };
     return HelpAt(point, {
         {b.connection, "Connect to the configured server or disconnect from the current session."},
-        {area(b.io, b.io_width), "Choose the number of inputs and outputs MrNinjam exposes to the DAW."},
+        {area(b.io, b.io_width), state_.daw_buses.inputs.complete() && state_.daw_buses.outputs.complete()
+            ? "View DAW buses and active channel counts. Your DAW controls activation."
+            : "View DAW buses. Counts show capacity where the DAW does not report all pairs."},
         {area(b.zoom, b.zoom_width), "Change the workspace zoom."},
         {area(b.metronome, b.metronome_width), "Turn the metronome on or off."},
         {area(b.record, b.record_width), "Start or stop recording with the selected capture options."},
@@ -3356,7 +3359,8 @@ public:
   std::function<void(int)> onOutput;
 
   void setState(double gain, float left, float right, double pan, bool muted, bool solo,
-                bool audible, int output_route = 0, int output_count = 2) {
+                bool audible, int output_route = 0, int output_count = 2, BusStatus status = {}) {
+    output_status_ = status;
     if (drag_ != Drag::Gain) gain_ = static_cast<float>(gain);
     if (drag_ != Drag::Pan) pan_ = static_cast<float>(pan);
     left_.Push(left);
@@ -3400,7 +3404,8 @@ public:
     if (click_) {
       DrawText(canvas, "DAW OUT", 9, kTextMuted, 8, height() - 48,
                width() - 16, 16, visage::Font::kCenter);
-      DrawDropdown(canvas, outputName(output_route_), 8, height() - 31, width() - 16, 23);
+      DrawDropdown(canvas, outputName(output_route_), 8, height() - 31, width() - 16, 23,
+                   output_status_.outputInactive(output_route_));
     }
   }
 
@@ -3486,10 +3491,11 @@ private:
 
   void showOutputs() {
     visage::PopupMenu menu;
+    menu.setMaxRows(8);
     for (int i = 0; i < output_count_ / 2; ++i)
-      menu.addOption(i, OutputMenuLabel(i)).select(i == output_route_);
+      menu.addOption(i, OutputMenuLabel(i) + output_status_.suffix(i)).select(i == output_route_);
     for (int i = 0; i < output_count_; ++i)
-      menu.addOption(i + 8, outputName(i + 8)).select(i + 8 == output_route_);
+      menu.addOption(i + 8, outputName(i + 8) + output_status_.suffix(i / 2)).select(i + 8 == output_route_);
     menu.onSelection() += [this](int route) {
       output_route_ = route;
       if (onOutput) onOutput(route);
@@ -3510,6 +3516,7 @@ private:
   bool audible_ = true;
   float gain_ = 1.0f;
   float pan_ = 0.0f;
+  BusStatus output_status_{};
   int output_route_ = 0;
   int output_count_ = 2;
   PeakMeterBallistics left_;
@@ -4071,6 +4078,7 @@ public:
   }
 
   void addRow(std::unique_ptr<ChannelStrip> row) {
+    row->daw_buses_ = daw_buses_;
     row->setActiveOutputChannelCount(active_daw_outputs_);
     row->setRackSettingsVisible(rack_settings_visible_);
     row->onSettingsTabToggled = [this] {
@@ -4185,7 +4193,9 @@ public:
     send_group_strip_->setRemoteState(view);
   }
 
-  void setActiveDawOutputs(int count) {
+  void setActiveDawOutputs(int count, DawBuses buses) {
+    daw_buses_ = buses;
+    for (auto& row : rows_) row->daw_buses_ = buses;
     active_daw_outputs_ = std::clamp(count, 2, 16);
     for (auto& row : rows_) row->setActiveOutputChannelCount(active_daw_outputs_);
   }
@@ -4856,7 +4866,8 @@ private:
   std::unordered_map<std::string, ParticipantGroup*> remote_groups_by_name_;
   std::vector<std::string> remote_signature_;
   std::unordered_map<std::string, std::string> remote_aliases_;
-  int active_daw_outputs_ = 4;
+  DawBuses daw_buses_{};
+  int active_daw_outputs_ = 16;
   bool collapsed_ = false;
   InlineEditorCoordinator* inline_editor_coordinator_ = nullptr;
   std::chrono::steady_clock::time_point last_meter_advance_ =
@@ -8169,6 +8180,58 @@ private:
   bool topics_ = false;
 };
 
+class DawIoOverview : public visage::Frame {
+public:
+  DawIoOverview() : Frame("daw-io-overview") { setOnTop(true); }
+
+  void show(visage::Point anchor, DawBuses buses) {
+    x_ = std::clamp(anchor.x - 153, 0.f, std::max(0.f, width() - 306));
+    y_ = std::clamp(anchor.y, 0.f, std::max(0.f, height() - 296));
+    buses_ = buses;
+    setVisible(true);
+    redraw();
+  }
+
+  void update(DawBuses buses) {
+    if (isVisible() && buses != buses_) {
+      buses_ = buses;
+      redraw();
+    }
+  }
+
+  void mouseDown(const visage::MouseEvent&) override { setVisible(false); }
+
+  void draw(visage::Canvas& canvas) override {
+    canvas.setColor(kPanelRaised);
+    canvas.roundedRectangle(x_, y_, 306, 296, 8);
+    canvas.setColor(kBorder);
+    canvas.roundedRectangleBorder(x_, y_, 306, 296, 8, 1);
+    DrawHeading(canvas, "DAW I/O", 13, kText, x_ + 14, y_ + 7, 160, 22);
+    DrawText(canvas, "CLOSE", 10, kCyan, x_ + 252, y_ + 7, 48, 22);
+    DrawHeading(canvas, "PAIR", 10, kTextMuted, x_ + 14, y_ + 35, 60, 18);
+    DrawHeading(canvas, "INPUT", 10, kTextMuted, x_ + 90, y_ + 35, 95, 18);
+    DrawHeading(canvas, "OUTPUT", 10, kTextMuted, x_ + 194, y_ + 35, 98, 18);
+    for (int i = 0; i < 8; ++i) {
+      const float y = y_ + 56 + i * 25;
+      DrawText(canvas, std::to_string(2*i+1) + "/" + std::to_string(2*i+2),
+               12, kText, x_ + 14, y, 60, 21);
+      auto status = [&](BusStatus bus, float offset) {
+        const bool active = bus.known(i) && !bus.inactive(i);
+        DrawText(canvas, !bus.known(i) ? "Unreported" : active ? "Active" : "Inactive",
+                 12, active ? kGreen : kTextMuted, x_ + offset, y, 98, 21);
+      };
+      status(buses_.inputs, 90);
+      status(buses_.outputs, 194);
+    }
+    DrawText(canvas, "Host activation only. Cable routing may differ.",
+             11, kTextMuted, x_ + 14, y_ + 262, 280, 23);
+  }
+
+private:
+  float x_ = 0, y_ = 0;
+  DawBuses buses_{};
+};
+
 class RackVisibilityMenu : public visage::Frame {
 public:
   struct Item {
@@ -8461,6 +8524,7 @@ public:
       saveNativeLayout();
     };
     addChild(compact_chrome_);
+    addChild(io_overview_, false);
     addChild(visibility_menu_, false);
     addChild(tutorial_highlight_, false);
     compact_chrome_.setOnTop(true);
@@ -8468,7 +8532,7 @@ public:
     compact_chrome_.addChild(header_reveal_);
     header_reveal_.onMouseEnter() += [this](const auto&) { peekHeader(true); };
     header_.onMouseExit() += [this](const auto&) {
-      if (!visibility_menu_.isVisible()) peekHeader(false);
+      if (!visibility_menu_.isVisible() && !io_overview_.isVisible()) peekHeader(false);
     };
     compact_chrome_.setVisible(false);
     header_.onMetronomeEnabledChanged = [this](bool value) {
@@ -8895,7 +8959,7 @@ public:
   }
 
   std::string_view helpForPointer(const visage::MouseEvent& event) const {
-    if (event.isTouch() || visibility_menu_.isVisible())
+    if (event.isTouch() || io_overview_.isVisible() || visibility_menu_.isVisible())
       return {};
     for (auto* target = event.event_frame; target && target != this; target = target->parent()) {
       if (target == &input_panel_.guideAddSend())
@@ -8925,6 +8989,7 @@ public:
   void resized() override {
     visibility_menu_.setVisible(false);
     header_.setVisibilityMenuActive(false);
+    io_overview_.setVisible(false);
     visibility_menu_.setBounds(localBounds());
     tutorial_highlight_.setBounds(localBounds());
     if (rack_compact_)
@@ -8934,7 +8999,7 @@ public:
 
   bool mouseWheel(const visage::MouseEvent& event) override {
     if (recovery_export_overlay_.isVisible() ||
-        server_license_overlay_.isVisible() || visibility_menu_.isVisible())
+        server_license_overlay_.isVisible() || io_overview_.isVisible() || visibility_menu_.isVisible())
       return false;
 
     const float y = event.precise_wheel_delta_y;
@@ -9024,8 +9089,9 @@ public:
     input_panel_.updateRackSendGroup(state, send_peak_left, send_peak_right);
     updateMonitorMasters();
     monitor_masters_.setRoutes(state);
-    input_panel_.setActiveDawOutputs(state.active_daw_output_channel_count);
-    remote_panel_.setActiveDawOutputs(state.active_daw_output_channel_count);
+    io_overview_.update(state.daw_buses);
+    input_panel_.setActiveDawOutputs(state.active_daw_output_channel_count, state.daw_buses);
+    remote_panel_.setActiveDawOutputs(state.active_daw_output_channel_count, state.daw_buses);
     input_panel_.setAddSendAvailability(nextSendMapping() ? "" :
         serverHasSendRoom() ? "NO FREE INPUTS" : "SEND LIMIT");
     notes_panel_.onRecordingChanged = [this](bool value) {
@@ -9362,7 +9428,7 @@ public:
       const bool muted = bus == Buses::Click ? !state.metronome_enabled : (buses.mute_mask & bit) != 0;
       strip.setState(gain, left, right, buses.pan[bus], muted, (buses.solo_mask & bit) != 0,
                      buses.audible(bus) && !muted, buses.click_output_route,
-                     state.active_daw_output_channel_count);
+                     state.active_daw_output_channel_count, state.daw_buses.outputs);
     };
     set(monitor_masters_.local, Buses::Local, state.local_monitor_master,
         state.local_monitor_peaks[0], state.local_monitor_peaks[1]);
@@ -9780,6 +9846,7 @@ public:
       }
     }
     if (tutorial_pin_ > 0) add_tutorial();
+    io_overview_.setVisible(false);
     visibility_menu_.setBounds(localBounds());
     visibility_menu_.show(header_.visibilityMenuAnchor() - positionInWindow(), std::move(items));
     footer_.setHelp({});
@@ -10214,8 +10281,28 @@ public:
       hover.event_frame = &header_;
       hover.window_position = header_.positionInWindow() + visage::Point(io.xCenter(), io.yCenter());
       header_.processMouseMove(hover);
-      if (!footer_.hasStatus() && !footer_.message().starts_with("Choose the number of inputs"))
+      if (!footer_.hasStatus() && !footer_.message().starts_with("View DAW buses"))
         errors.emplace_back("hovering DAW I/O did not reach the footer through its parent");
+      showPluginIoMenu();
+      if (!io_overview_.isVisible()) errors.emplace_back("DAW bus overview did not open");
+      io_overview_.setVisible(false);
+      {
+        visage::PopupMenu routes;
+        routes.setMaxRows(8);
+        for (int route = 0; route < 24; ++route)
+          routes.addOption(route, OutputMenuLabel(route)).select(route == 23);
+        visage::PopupList list;
+        list.setOptions(routes.options());
+        list.setBounds(0, 0, 190, list.viewHeight(900, routes.maxRows()));
+        list.revealSelection();
+        if (list.yPosition() <= 0 || list.scrollBar().viewRange() <= list.height())
+          errors.emplace_back("routing popup did not scroll to mono output 16");
+        list.setHoverFromPosition({10, list.height() - 12 + list.yPosition()});
+        if (list.hoverIndex() != 23) errors.emplace_back("last output route was unreachable");
+        list.setYPosition(0);
+        list.setHoverFromPosition({10, 12});
+        if (list.hoverIndex() != 0) errors.emplace_back("main output route was unreachable");
+      }
       footer_.setAudioPaused(true);
       if (!footer_.message().starts_with("Audio processing paused"))
         errors.emplace_back("footer help hid the audio warning");
@@ -10625,24 +10712,10 @@ public:
 
 private:
   void showPluginIoMenu() {
-    visage::PopupMenu menu;
-    visage::PopupMenu inputs("Plugin inputs");
-    visage::PopupMenu outputs("Plugin outputs");
-    for (int count : {2, 4, 6, 8, 16})
-      inputs.addOption(100 + count, std::to_string(count) + " input channels")
-          .select(count == session_ui_state_.active_daw_input_channel_count);
-    for (int count : {2, 4, 6, 8, 16})
-      outputs.addOption(200 + count, std::to_string(count) + " output channels")
-          .select(count == session_ui_state_.active_daw_output_channel_count);
-    menu.addSubMenu(std::move(inputs));
-    menu.addSubMenu(std::move(outputs));
-    menu.onSelection() += [this](int id) {
-      if (id >= 200 && ui_callbacks_.on_active_daw_output_channel_count_changed)
-        ui_callbacks_.on_active_daw_output_channel_count_changed(id - 200);
-      else if (id >= 100 && ui_callbacks_.on_active_daw_input_channel_count_changed)
-        ui_callbacks_.on_active_daw_input_channel_count_changed(id - 100);
-    };
-    header_.showIoPopup(std::move(menu));
+    const auto b = header_.guideIoBounds();
+    io_overview_.setBounds(localBounds());
+    io_overview_.show(header_.positionInWindow() + visage::Point(b.xCenter(), b.bottom()) -
+                      positionInWindow(), session_ui_state_.daw_buses);
   }
 
   static constexpr int kMaxAddSendInputs = 16;
@@ -10685,16 +10758,17 @@ private:
   void showAddSessionSendMenu() {
     visage::PopupMenu menu;
     visage::PopupMenu mono("Mono");
+    mono.setMaxRows(8);
     visage::PopupMenu stereo("Stereo");
     const auto used = usedSendInputs();
     const int active = activeAddSendInputs();
     const bool server_has_room = serverHasSendRoom();
     for (int start = 0; start < active; ++start)
-      mono.addOption(100 + start, "Input " + std::to_string(start + 1))
+      mono.addOption(100 + start, "Input " + std::to_string(start + 1) + session_ui_state_.daw_buses.inputs.suffix(start / 2))
           .enable(server_has_room && !used[static_cast<std::size_t>(start)]);
     for (int start = 0; start + 1 < active; start += 2)
       stereo.addOption(200 + start, "Input " + std::to_string(start + 1) + "/" +
-                                      std::to_string(start + 2))
+                                      std::to_string(start + 2) + session_ui_state_.daw_buses.inputs.suffix(start / 2))
           .enable(server_has_room && !used[static_cast<std::size_t>(start)] &&
                   !used[static_cast<std::size_t>(start + 1)]);
     menu.addSubMenu(std::move(mono));
@@ -10713,6 +10787,7 @@ private:
   visage::Frame header_reveal_{"compact-header-reveal"};
   visage::Frame compact_notifications_{"compact-notifications"};
   WorkspaceFooter footer_;
+  DawIoOverview io_overview_;
   RackVisibilityMenu visibility_menu_;
   TutorialHighlight tutorial_highlight_;
   visage::Frame workspace_;

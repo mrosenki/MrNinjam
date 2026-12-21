@@ -616,7 +616,7 @@ class NinjamBridge {
   mutable std::atomic<std::size_t> last_runtime_monitor_frame_count_{0};
   mutable std::atomic_bool last_runtime_monitor_valid_{false};
   std::atomic<int> observed_input_channel_count_{2};
-  std::atomic<int> active_daw_input_channel_count_{kMaxSupportedAudioChannels};
+  std::atomic<int> active_daw_input_channel_count_{4};
   std::atomic<int> active_daw_output_channel_count_{kDefaultActiveOutputChannelCount};
   bool level_diagnostics_enabled_ = false;
   std::uint64_t level_diagnostics_last_log_ms_ = 0;

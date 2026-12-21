@@ -170,6 +170,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
   session.save_enabled = state.save_enabled;
   session.reload_enabled = state.reload_enabled;
   session.replace_form_fields = state.replace_form_fields;
+  session.daw_buses = state.daw_buses;
   session.active_daw_input_channel_count = state.active_daw_input_channel_count;
   session.active_daw_output_channel_count = state.active_daw_output_channel_count;
   for (std::size_t route_index = 0; route_index < state.local_input_pairs.size(); ++route_index) {
@@ -400,12 +401,6 @@ public:
         },
         .on_local_input_add_mapping_requested = [this](int source, int count) {
           if (delegate_ != nullptr) delegate_->LocalInputRouteAddRequested(source, count);
-        },
-        .on_active_daw_input_channel_count_changed = [this](int count) {
-          if (delegate_ != nullptr) delegate_->ActiveDawInputChannelCountChanged(count);
-        },
-        .on_active_daw_output_channel_count_changed = [this](int count) {
-          if (delegate_ != nullptr) delegate_->ActiveDawOutputChannelCountChanged(count);
         },
         .on_local_input_remove_requested = [this](int route_index) {
           if (delegate_ != nullptr) delegate_->LocalInputRouteRemoveRequested(route_index);

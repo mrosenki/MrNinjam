@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(MrNinjam VERSION 0.4.14 LANGUAGES C CXX)
+project(MrNinjam VERSION 0.4.17 LANGUAGES C CXX)
 
 # Keep the host-visible CLAP version (also consumed by clap-wrapper for VST3)
 # and vcpkg package metadata aligned with the authoritative project version.
@@ -254,6 +254,14 @@ if(MRNINJAM_ENABLE_VST3)
     )
   endif()
 
+  mrninjam_prepare_patched_dependency(
+    MRNINJAM_CLAP_WRAPPER_SOURCE_DIR
+    "clap-wrapper"
+    "${MRNINJAM_CLAP_WRAPPER_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/patches/clap-wrapper-stereo-buses.patch"
+  )
+  set(CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR "${MRNINJAM_CLAP_WRAPPER_SOURCE_DIR}"
+      CACHE STRING "Use the staged stereo bus adapter on incremental builds" FORCE)
   set(CLAP_SDK_ROOT "${MRNINJAM_CLAP_SOURCE_DIR}" CACHE PATH "CLAP SDK root" FORCE)
   set(VST3_SDK_ROOT "${MRNINJAM_VST3_SOURCE_DIR}" CACHE PATH "VST3 SDK root" FORCE)
   set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "Use pinned wrapper dependencies" FORCE)

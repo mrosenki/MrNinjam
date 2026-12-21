@@ -445,6 +445,7 @@ ConnectionEditorViewState ConnectionEditorController::BuildViewState(
   state.local_monitor_peaks = snapshot.local_monitor_peaks;
   state.remote_monitor_peaks = snapshot.remote_monitor_peaks;
   state.local_monitor_master_value = snapshot.local_monitor_master_value;
+  state.daw_buses = snapshot.daw_buses;
   state.active_daw_input_channel_count = snapshot.active_daw_input_channel_count;
   state.active_daw_output_channel_count = snapshot.active_daw_output_channel_count;
   state.server_max_local_channels = snapshot.server_max_local_channels;
@@ -1011,19 +1012,6 @@ void ConnectionEditorController::LocalInputNameChanged(const int route_index,
   host_->SetLocalInputRouteName(route_index, name);
   notice_text_ = name.empty() ? "Session send name now follows its source."
                               : "Session send renamed.";
-  host_->RequestViewRefresh(false);
-}
-
-void ConnectionEditorController::ActiveDawInputChannelCountChanged(const int channel_count) {
-  if (host_ == nullptr) return;
-  host_->SetActiveDawInputChannelCount(channel_count);
-  notice_text_ = "DAW input layout set to " + std::to_string(channel_count) + " channels.";
-  host_->RequestViewRefresh(false);
-}
-
-void ConnectionEditorController::ActiveDawOutputChannelCountChanged(const int channel_count) {
-  if (host_ == nullptr) return;
-  host_->SetActiveDawOutputChannelCount(channel_count);
   host_->RequestViewRefresh(false);
 }
 

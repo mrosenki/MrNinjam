@@ -38,7 +38,7 @@ inline constexpr Step kGettingStarted[] = {
     {"Set up your first session", "MrNinjam connects your DAW to a NINJAM room. You play along with audio from the previous interval. Start by routing an input, set up monitoring, then join a room.", Target::None, {}, ChapterId::Inputs},
 };
 inline constexpr Step kInputs[] = {
-    {"Choose DAW inputs and outputs", "Use DAW I/O in the header to choose how many channels MrNinjam exposes. Route your instrument or microphone to a plugin input in the DAW.", Target::Io, "Show DAW I/O"},
+    {"Check DAW inputs and outputs", "Open DAW I/O to check the eight stereo pairs in each direction. Use 1/2 for the main input and 3/4 for the sidechain. Activate extra pairs in your DAW. Inactive routes stay selectable. Unreported means the DAW has not supplied a status. Check your DAW for cable connections.", Target::Io, "Show DAW I/O"},
     {"Add and route a send", "In the Local Sends panel, choose Add Send. Use a strip’s Settings tab to open its settings, or the panel gear to open all send settings. Check DAW Input and Mon Out, and enter a track name if useful.", Target::SendSettings, "Show Send Settings", ChapterId::Count, 0, Target::AddSend, "Add Send"},
     {"Set the outgoing level", "Raise the yellow SEND fader while playing and check the meter. ON includes the channel in your send. The cyan MONITOR controls set what you hear locally. All Sends shows the highest outgoing peak on each side across the separate sends, after the All Sends gain and pan. For example, two sends that both peak at −12 dBFS on the left give an All Sends left reading of −12 dBFS.", Target::None, {}, ChapterId::FaderColours},
     {"Adjust Live Send", "Drag the cyan triangle beside a SEND meter to turn down what compatible listeners hear. Drag to the bottom to mute, or double-click to reset to 0 dB. The link highlights All Sends, which applies the adjustment across your channels. The dim meter layer shows the audio sent for recording. The brighter layer shows the estimated level before the listener’s own monitor settings.", Target::None, {}, ChapterId::Count, 0, Target::LiveSend, "cyan triangle"},
@@ -76,7 +76,7 @@ inline constexpr Step kRecording[] = {
 inline constexpr Step kWorkspace[] = {
     {"Arrange the rack", "Use Show / Hide Sections to choose which panels appear. The rail chevrons open or collapse individual panels. Drag the grip beside Local Sends or Remote Receive to change its width. Double-click it to fit the channels."},
     {"Zoom and use compact mode", "Use − and + beside the metronome to scale the interface. Compact mode hides the header and idle footer. Move the pointer to the top edge to reveal the header."},
-    {"Check the header", "The header shows connection state and session timing. DAW I/O manages the plugin channel count. The metronome and recording controls are also available here.", Target::Io, "Show DAW I/O", ChapterId::GettingStarted},
+    {"Check the header", "The header shows connection state and session timing. DAW I/O shows bus activation. If reports are incomplete, the count shows capacity for that direction. The metronome and recording controls are also available here.", Target::Io, "Show DAW I/O", ChapterId::GettingStarted},
 };
 
 inline constexpr Step kFaderColours[] = {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mrninjam/ui/daw_buses.h"
+
 #include <array>
 #include <functional>
 #include <cstdint>
@@ -169,8 +171,9 @@ struct ConnectionEditorViewState {
   double metronome_level_value = 0.0;
   bool metronome_enabled = true;
   double local_monitor_master_value = 1.0;
+  DawBuses daw_buses{};
   int active_daw_input_channel_count = 16;
-  int active_daw_output_channel_count = 4;
+  int active_daw_output_channel_count = 16;
   int server_max_local_channels = mrninjam::core::NinjamBridge::kMaxSupportedLocalInputPairs;
   double session_interval_progress = 0.0;
   double selected_remote_channel_level_value = 1.0;
@@ -240,8 +243,6 @@ class ConnectionEditorDelegate {
   virtual void LocalInputSourceChanged(int route_index, int source_channel_index,
                                        int source_channel_count) = 0;
   virtual void LocalInputNameChanged(int route_index, const std::string& name) = 0;
-  virtual void ActiveDawInputChannelCountChanged(int channel_count) = 0;
-  virtual void ActiveDawOutputChannelCountChanged(int channel_count) = 0;
   virtual void LocalInputPairSendLevelChanged(int pair_index, double value) = 0;
   virtual void LiveSendAttenuationChanged(int route_index, int value) = 0;
   virtual void LocalInputSendPanChanged(int route_index, double value) = 0;

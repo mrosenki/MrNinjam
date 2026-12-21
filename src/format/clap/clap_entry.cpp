@@ -28,7 +28,7 @@
 
 #include <clap/clap.h>
 #include <clap/ext/audio-ports.h>
-#include <clap/ext/configurable-audio-ports.h>
+#include <clap/ext/audio-ports-activation.h>
 #include <clap/ext/gui.h>
 #include <clap/ext/params.h>
 #include <clap/ext/state.h>
@@ -137,8 +137,10 @@ struct MrNinjamInstance {
   const clap_host_t* host = nullptr;
   const clap_host_params_t* host_params = nullptr;
   const clap_host_gui_t* host_gui = nullptr;
-  const clap_host_audio_ports_t* host_audio_ports = nullptr;
   const clap_host_timer_support_t* host_timer_support = nullptr;
+  std::atomic<uint32_t> input_status{0}, output_status{0};
+  std::vector<float> silence;
+  std::array<std::vector<float>, 2> discarded_main;
   bool is_reaper_host = false;
   mrninjam::core::ParameterModel params;
   mrninjam::core::NinjamBridge runtime;
@@ -308,13 +310,6 @@ void RequestHostParamsRescanValues(MrNinjamInstance* instance) {
   }
   mrninjam::core::DebugLog("clap", "rescan(values) -> host_params");
   instance->host_params->rescan(instance->host, CLAP_PARAM_RESCAN_VALUES);
-}
-
-void RequestHostAudioPortsRescan(MrNinjamInstance* instance) {
-  if (instance == nullptr || instance->host == nullptr || instance->host_audio_ports == nullptr ||
-      instance->host_audio_ports->rescan == nullptr) return;
-  mrninjam::core::DebugLog("clap", "rescan(channel-count) -> host_audio_ports");
-  instance->host_audio_ports->rescan(instance->host, CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT);
 }
 
 void RequestHostEditorControlSync(MrNinjamInstance* instance) {
@@ -770,6 +765,8 @@ mrninjam::ui::ConnectionEditorRuntimeSnapshot BuildConnectionEditorRuntimeSnapsh
   snapshot.multitrack_wav_clips_enabled = false;
   snapshot.recording_requested = instance->runtime.IsRecordingRequested();
   snapshot.available_input_pair_count = instance->runtime.GetAvailableInputPairCount();
+  snapshot.daw_buses.inputs.bits = instance->input_status.load(std::memory_order_relaxed);
+  snapshot.daw_buses.outputs.bits = instance->output_status.load(std::memory_order_relaxed);
   snapshot.active_daw_input_channel_count = instance->runtime.GetActiveDawInputChannelCount();
   snapshot.active_daw_output_channel_count = instance->runtime.GetActiveDawOutputChannelCount();
   snapshot.server_max_local_channels = instance->runtime.GetServerMaxLocalChannels();
@@ -1055,25 +1052,6 @@ class ClapConnectionEditorHost final : public mrninjam::ui::ConnectionEditorCont
   int GetAvailableInputPairCount() const override {
     return instance_ == nullptr ? 1 : instance_->runtime.GetAvailableInputPairCount();
   }
-  int GetActiveDawInputChannelCount() const override {
-    return instance_ == nullptr ? 2 : instance_->runtime.GetActiveDawInputChannelCount();
-  }
-  void SetActiveDawInputChannelCount(const int value) override {
-    if (instance_ != nullptr) {
-      instance_->runtime.SetActiveDawInputChannelCount(value);
-      RequestHostAudioPortsRescan(instance_);
-    }
-  }
-  int GetActiveDawOutputChannelCount() const override {
-    return instance_ == nullptr ? 4 : instance_->runtime.GetActiveDawOutputChannelCount();
-  }
-  void SetActiveDawOutputChannelCount(const int value) override {
-    if (instance_ != nullptr) {
-      instance_->runtime.SetActiveDawOutputChannelCount(value);
-      RequestHostAudioPortsRescan(instance_);
-    }
-  }
-
   mrninjam::core::LocalInputRouteConfig GetLocalInputRouteConfig(
       const int index) const override {
     return instance_ == nullptr ? mrninjam::core::LocalInputRouteConfig()
@@ -1537,12 +1515,12 @@ bool CLAP_ABI PluginInit(const clap_plugin_t* plugin) {
         instance->host->get_extension(instance->host, CLAP_EXT_PARAMS));
     instance->host_gui = static_cast<const clap_host_gui_t*>(
         instance->host->get_extension(instance->host, CLAP_EXT_GUI));
-    instance->host_audio_ports = static_cast<const clap_host_audio_ports_t*>(
-        instance->host->get_extension(instance->host, CLAP_EXT_AUDIO_PORTS));
     instance->host_timer_support = static_cast<const clap_host_timer_support_t*>(
         instance->host->get_extension(instance->host, CLAP_EXT_TIMER_SUPPORT));
   }
   const bool ok = instance->runtime.Initialize(48000.0, false);
+  instance->runtime.SetActiveDawInputChannelCount(16);
+  instance->runtime.SetActiveDawOutputChannelCount(16);
   SyncEditorDraftSettingsFromRuntime(instance);
   mrninjam::core::DebugLogf("clap",
                                 "HostInfo name=%s vendor=%s version=%s",
@@ -1597,6 +1575,12 @@ bool CLAP_ABI PluginActivate(const clap_plugin_t* plugin,
     return false;
   }
   SyncEditorDraftSettingsFromRuntime(instance);
+  try {
+    instance->silence.assign(max_frames_count, 0.0f);
+    for (auto& channel : instance->discarded_main) channel.resize(max_frames_count);
+  } catch (const std::bad_alloc&) {
+    return false;
+  }
   if (!instance->runtime.Activate(max_frames_count)) {
     mrninjam::core::DebugLog("clap", "PluginActivate failed: Activate");
     return false;
@@ -1719,37 +1703,36 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
     return CLAP_PROCESS_CONTINUE;
   }
 
-  const clap_audio_buffer_t& input = process->audio_inputs[0];
-  clap_audio_buffer_t& output = process->audio_outputs[0];
-
-  if (input.channel_count < 2 || output.channel_count < 2 || input.data32 == nullptr ||
-      output.data32 == nullptr || input.data32[0] == nullptr || input.data32[1] == nullptr ||
-      output.data32[0] == nullptr || output.data32[1] == nullptr) {
-    return CLAP_PROCESS_ERROR;
+  if (!process->audio_inputs || !process->audio_outputs ||
+      process->frames_count > instance->silence.size()) return CLAP_PROCESS_ERROR;
+  constexpr uint32_t max_channels = mrninjam::core::NinjamBridge::kMaxSupportedAudioChannels;
+  std::array<const float*, max_channels> runtime_inputs{};
+  std::array<float*, max_channels> outputs{};
+  // Preserve each pair's slot even when the host omits an inactive sidechain.
+  runtime_inputs.fill(instance->silence.data());
+  const mrninjam::ui::BusStatus input_status{instance->input_status.load(std::memory_order_relaxed)};
+  const mrninjam::ui::BusStatus output_status{instance->output_status.load(std::memory_order_relaxed)};
+  const uint32_t runtime_input_count = 2 * std::min(process->audio_inputs_count, max_channels / 2);
+  for (uint32_t ch = 0; ch < runtime_input_count; ++ch) {
+    const auto& bus = process->audio_inputs[ch / 2];
+    if (!input_status.inactive(static_cast<int>(ch / 2)) && bus.data32 && ch % 2 < bus.channel_count && bus.data32[ch % 2])
+      runtime_inputs[ch] = bus.data32[ch % 2];
   }
-
+  const uint32_t output_count = 2 * std::min(process->audio_outputs_count, max_channels / 2);
+  for (uint32_t ch = 0; ch < output_count; ++ch) {
+    auto& bus = process->audio_outputs[ch / 2];
+    bus.constant_mask = 0;
+    if (bus.data32 && ch % 2 < bus.channel_count && bus.data32[ch % 2]) {
+      if (output_status.inactive(static_cast<int>(ch / 2))) {
+        std::fill_n(bus.data32[ch % 2], process->frames_count, 0.0f);
+        bus.constant_mask |= 1ULL << (ch % 2);
+      } else outputs[ch] = bus.data32[ch % 2];
+    }
+  }
+  // Auxiliary-only routing can leave the primary output inactive.
+  for (uint32_t ch = 0; ch < 2; ++ch)
+    if (!outputs[ch]) outputs[ch] = instance->discarded_main[ch].data();
   instance->audio_processing_heartbeat.MarkValidAudioBlock(process->frames_count);
-
-  for (uint32_t channel_index = 2; channel_index < output.channel_count; ++channel_index) {
-    if (output.data32[channel_index] != nullptr) {
-      std::fill_n(output.data32[channel_index], process->frames_count, 0.0F);
-    }
-  }
-
-  std::array<const float*, mrninjam::core::NinjamBridge::kMaxSupportedAudioChannels>
-      runtime_inputs = {
-      input.data32[0],
-      input.data32[1],
-  };
-  std::size_t runtime_input_count = 2;
-  for (uint32_t channel_index = 2; channel_index < input.channel_count &&
-                                   channel_index < runtime_inputs.size();
-       ++channel_index) {
-    if (input.data32[channel_index] == nullptr) {
-      break;
-    }
-    runtime_inputs[runtime_input_count++] = input.data32[channel_index];
-  }
   instance->runtime.SetObservedInputChannelCount(static_cast<int>(runtime_input_count));
 
   mrninjam::core::HostTransportState host_transport;
@@ -1788,8 +1771,8 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
 
   if (!instance->runtime.ProcessAudio(runtime_inputs.data(),
                                       runtime_input_count,
-                                      output.data32[0],
-                                      output.data32[1],
+                                      outputs[0],
+                                      outputs[1],
                                       process->frames_count,
                                       1.0F,
                                       false,
@@ -1797,10 +1780,10 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
     return CLAP_PROCESS_ERROR;
   }
 
-  for (uint32_t channel = 2; channel < output.channel_count; ++channel) {
-    if (output.data32[channel] != nullptr &&
+  for (uint32_t channel = 2; channel < output_count; ++channel) {
+    if (outputs[channel] != nullptr &&
         !instance->runtime.CopyLastOutputChannel(static_cast<int>(channel),
-                                                 output.data32[channel],
+                                                 outputs[channel],
                                                  process->frames_count))
       return CLAP_PROCESS_ERROR;
   }
@@ -1815,19 +1798,19 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
     const uint32_t event_time = std::min(event->time, process->frames_count);
     if (instance->runtime.IsProcessing() && event_time > frame) {
       const float gain = static_cast<float>(instance->params.GetGain());
-      if (!instance->runtime.ProcessAudio(output.data32[0] + frame,
-                                          output.data32[1] + frame,
-                                          output.data32[0] + frame,
-                                          output.data32[1] + frame,
+      if (!instance->runtime.ProcessAudio(outputs[0] + frame,
+                                          outputs[1] + frame,
+                                          outputs[0] + frame,
+                                          outputs[1] + frame,
                                           event_time - frame,
                                           gain,
                                           true)) {
         return CLAP_PROCESS_ERROR;
       }
-      for (uint32_t channel = 2; channel < output.channel_count; ++channel)
-        if (output.data32[channel] != nullptr)
+      for (uint32_t channel = 2; channel < output_count; ++channel)
+        if (outputs[channel] != nullptr)
           for (uint32_t sample = frame; sample < event_time; ++sample)
-            output.data32[channel][sample] *= gain;
+            outputs[channel][sample] *= gain;
     }
 
     frame = std::max(frame, event_time);
@@ -1836,19 +1819,19 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
 
   if (instance->runtime.IsProcessing() && frame < process->frames_count) {
     const float gain = static_cast<float>(instance->params.GetGain());
-    if (!instance->runtime.ProcessAudio(output.data32[0] + frame,
-                                        output.data32[1] + frame,
-                                        output.data32[0] + frame,
-                                        output.data32[1] + frame,
+    if (!instance->runtime.ProcessAudio(outputs[0] + frame,
+                                        outputs[1] + frame,
+                                        outputs[0] + frame,
+                                        outputs[1] + frame,
                                         process->frames_count - frame,
                                         gain,
                                         true)) {
       return CLAP_PROCESS_ERROR;
     }
-    for (uint32_t channel = 2; channel < output.channel_count; ++channel)
-      if (output.data32[channel] != nullptr)
+    for (uint32_t channel = 2; channel < output_count; ++channel)
+      if (outputs[channel] != nullptr)
         for (uint32_t sample = frame; sample < process->frames_count; ++sample)
-          output.data32[channel][sample] *= gain;
+          outputs[channel][sample] *= gain;
   }
 
   EmitPendingStatusParamEvents(instance, process->out_events);
@@ -2440,9 +2423,8 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
       mrninjam::core::NinjamBridge::ClampTransmitMode(state.transmit_mode));
   instance->runtime.SetTransmitBitrate(
       mrninjam::core::NinjamBridge::ClampTransmitBitrate(state.transmit_bitrate));
-  instance->runtime.SetActiveDawInputChannelCount(state.active_daw_input_channel_count);
-  instance->runtime.SetActiveDawOutputChannelCount(state.active_daw_output_channel_count);
-  RequestHostAudioPortsRescan(instance);
+  // Old project counts are retained in the codec only. Never truncate routes
+  // or override the host's current bus activation when recalling a preset.
   instance->runtime.SetSessionCaptureEnabled(state.session_capture_enabled);
   instance->runtime.SetSessionCaptureBitsPerSample(state.session_capture_bits_per_sample);
   instance->runtime.SetWavStemExportEnabled(state.wav_stem_export_enabled);
@@ -2545,104 +2527,34 @@ bool CLAP_ABI StateLoad(const clap_plugin_t* plugin, const clap_istream_t* strea
   return true;
 }
 
-uint32_t CLAP_ABI AudioPortsCount(const clap_plugin_t* /*plugin*/, const bool is_input) {
-  (void)is_input;
-  return 1U;
-}
+uint32_t CLAP_ABI AudioPortsCount(const clap_plugin_t*, bool) { return 8; }
 
-bool CLAP_ABI AudioPortsGet(const clap_plugin_t* plugin,
-                            const uint32_t index,
-                            const bool is_input,
-                            clap_audio_port_info_t* info) {
-  if (info == nullptr) {
-    return false;
-  }
-  if (index != 0U) {
-    return false;
-  }
+bool CLAP_ABI CanActivateWhileProcessing(const clap_plugin_t*) { return true; }
 
-  std::memset(info, 0, sizeof(*info));
-  const auto* instance = ToInstance(plugin);
-  info->id = 0U;
-  if (is_input) {
-    std::snprintf(info->name, sizeof(info->name), "%s", "Input");
-    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = static_cast<uint32_t>(
-        instance == nullptr ? mrninjam::core::NinjamBridge::kMaxSupportedAudioChannels
-                            : instance->runtime.GetActiveDawInputChannelCount());
-    info->port_type = nullptr;
-  } else {
-    std::snprintf(info->name, sizeof(info->name), "%s", "Output");
-    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = static_cast<uint32_t>(
-        instance == nullptr ? mrninjam::core::NinjamBridge::kDefaultActiveOutputChannelCount
-                            : instance->runtime.GetActiveDawOutputChannelCount());
-    info->port_type = nullptr;
-  }
-  info->in_place_pair = CLAP_INVALID_ID;
+bool CLAP_ABI SetPortActive(const clap_plugin_t* plugin, bool input, uint32_t index,
+                           bool active, uint32_t sample_size) {
+  auto* instance = ToInstance(plugin);
+  if (!instance || index >= 8 || (sample_size && sample_size != 32)) return false;
+  auto& status = input ? instance->input_status : instance->output_status;
+  const uint32_t bit = 1u << index;
+  auto old = status.load(std::memory_order_relaxed);
+  while (!status.compare_exchange_weak(old, (old & ~bit) | (bit << 8) | (active ? bit : 0u),
+                                       std::memory_order_relaxed)) {}
   return true;
 }
 
-bool IsSupportedAudioPortConfiguration(
-    const clap_audio_port_configuration_request_t* requests,
-    const uint32_t request_count) {
-  if (requests == nullptr || request_count != 2U) {
-    return false;
-  }
-
-  bool has_input = false;
-  bool has_output = false;
-  for (uint32_t index = 0; index < request_count; ++index) {
-    const auto& request = requests[index];
-    if (request.port_index != 0U || request.channel_count < 2U ||
-        request.channel_count >
-            static_cast<uint32_t>(mrninjam::core::NinjamBridge::kMaxSupportedAudioChannels)) {
-      return false;
-    }
-    if (request.is_input) {
-      if (has_input) return false;
-      has_input = true;
-    } else {
-      if (has_output) return false;
-      has_output = true;
-    }
-  }
-  return has_input && has_output;
-}
-
-bool CLAP_ABI AudioPortsCanApplyConfiguration(
-    const clap_plugin_t* /*plugin*/,
-    const clap_audio_port_configuration_request_t* requests,
-    const uint32_t request_count) {
-  return IsSupportedAudioPortConfiguration(requests, request_count);
-}
-
-bool CLAP_ABI AudioPortsApplyConfiguration(
-    const clap_plugin_t* plugin,
-    const clap_audio_port_configuration_request_t* requests,
-    const uint32_t request_count) {
-  auto* instance = ToInstance(plugin);
-  if (instance == nullptr ||
-      !IsSupportedAudioPortConfiguration(requests, request_count)) {
-    return false;
-  }
-  const mrninjam::core::DebugLogInstanceScope log_scope(
-      instance->debug_log_instance_id);
-
-  int input_channels = instance->runtime.GetActiveDawInputChannelCount();
-  int output_channels = instance->runtime.GetActiveDawOutputChannelCount();
-  for (uint32_t index = 0; index < request_count; ++index) {
-    if (requests[index].is_input) {
-      input_channels = static_cast<int>(requests[index].channel_count);
-    } else {
-      output_channels = static_cast<int>(requests[index].channel_count);
-    }
-  }
-  instance->runtime.SetActiveDawInputChannelCount(input_channels);
-  instance->runtime.SetActiveDawOutputChannelCount(output_channels);
-  mrninjam::core::DebugLogf(
-      "clap", "Host applied audio layout: %d inputs / %d outputs",
-      input_channels, output_channels);
+bool CLAP_ABI AudioPortsGet(const clap_plugin_t* plugin, uint32_t index,
+                            bool is_input, clap_audio_port_info_t* info) {
+  if (!info || index >= AudioPortsCount(plugin, is_input)) return false;
+  *info = {};
+  info->id = index;
+  info->flags = index == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
+  info->channel_count = 2;
+  info->port_type = CLAP_PORT_STEREO;
+  info->in_place_pair = CLAP_INVALID_ID;
+  const char* name = is_input ? (index == 0 ? "Main Input" : index == 1 ? "Sidechain" : "Input")
+                              : (index == 0 ? "Main Output" : "Output");
+  std::snprintf(info->name, sizeof(info->name), "%s %u/%u", name, index * 2 + 1, index * 2 + 2);
   return true;
 }
 
@@ -2839,15 +2751,12 @@ void CLAP_ABI PluginOnTimer(const clap_plugin_t* plugin, const clap_id timer_id)
 }
 
 const void* CLAP_ABI PluginGetExtension(const clap_plugin_t* /*plugin*/, const char* id) {
+  static const clap_plugin_audio_ports_activation_t activation = {
+      CanActivateWhileProcessing, SetPortActive};
   static const clap_plugin_audio_ports_t kAudioPortsExtension = {
       AudioPortsCount,
       AudioPortsGet,
   };
-  static const clap_plugin_configurable_audio_ports_t
-      kConfigurableAudioPortsExtension = {
-          AudioPortsCanApplyConfiguration,
-          AudioPortsApplyConfiguration,
-      };
   static const clap_plugin_params_t kParamsExtension = {
       ParamsCount,
       ParamsGetInfo,
@@ -2885,12 +2794,10 @@ const void* CLAP_ABI PluginGetExtension(const clap_plugin_t* /*plugin*/, const c
     return nullptr;
   }
 
+  if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS_ACTIVATION) == 0 ||
+      std::strcmp(id, CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT) == 0) return &activation;
   if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) {
     return &kAudioPortsExtension;
-  }
-  if (std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) == 0 ||
-      std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS_COMPAT) == 0) {
-    return &kConfigurableAudioPortsExtension;
   }
   if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) {
     return &kParamsExtension;
