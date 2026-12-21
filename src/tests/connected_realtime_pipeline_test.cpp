@@ -1222,7 +1222,14 @@ int main() {
   secondary_server.Stop();
   report_phase("fixtures-stopped");
   if (!std::filesystem::is_empty(recordings_root / "SessionCache")) {
-    std::cerr << "Playback data left behind on disconnect\n";
+    int folders = 0, clips = 0, leases = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root / "SessionCache")) {
+      if (entry.is_directory()) ++folders;
+      if (entry.path().extension() == ".ogg") ++clips;
+      if (entry.path().filename() == ".mrninjam-playback-v1") ++leases;
+    }
+    std::cerr << "Playback data left behind on disconnect folders=" << folders
+              << " clips=" << clips << " leases=" << leases << '\n';
     return 5;
   }
   std::error_code cleanup_error;

@@ -314,6 +314,9 @@ struct MrNinjamNJClient::RealtimeState {
   std::array<RemoteTail, kRemoteSlots> voice_tails{};
   std::array<RemoteTail, kRemoteSlots> session_tails{};
   std::vector<SessionDecoder> session_decoders;
+  // Visible to ResetPlayback even between preview rendering blocks. Windows
+  // cannot unlink cached clips while one of these readers still owns a FILE.
+  std::vector<SessionDecoder> preview_decoders;
 
   std::atomic<std::uint64_t> local_overflow{0U};
   std::atomic<std::uint64_t> published_local_timeline_end{0U};
@@ -372,6 +375,7 @@ MrNinjamNJClient::~MrNinjamNJClient() {
 void MrNinjamNJClient::ResetPlayback() {
   std::lock_guard<std::mutex> guard(realtime_->path_mutex);
   for (auto& decoder : realtime_->session_decoders) decoder.Clear();
+  for (auto& decoder : realtime_->preview_decoders) decoder.Clear();
   realtime_->cache.Reset();
   playback_root.clear();
   SessionWriteFailed = false;
@@ -407,6 +411,8 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
   try {
     state.session_decoders.clear();
     state.session_decoders.resize(kRemoteSlots);
+    state.preview_decoders.clear();
+    state.preview_decoders.resize(kRemoteSlots);
     state.metronome_scratch.assign(maximum_frame_count, 0.0F);
   } catch (const std::bad_alloc&) { return false; }
   if (!state.local.Prepare(kLocalPackets) ||
@@ -428,7 +434,7 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
       state.local.Bytes() + state.local_markers.Bytes() +
       state.normal.Bytes() +
       state.voice.Bytes() + state.session.Bytes() +
-      state.session_decoders.capacity() * sizeof(SessionDecoder) +
+      (state.session_decoders.capacity() + state.preview_decoders.capacity()) * sizeof(SessionDecoder) +
       maximum_frame_count * sizeof(float) * 4U;
   state.prepared.store(true, std::memory_order_release);
   state.codec_thread = std::thread(&MrNinjamNJClient::CodecWorkerLoop, this);
@@ -1532,7 +1538,6 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
   const auto connection = state.connection_generation.load(std::memory_order_acquire);
   auto& destination_page = start_frame == 0 ? state.origin : state.ready_start;
   SessionStart* page = nullptr;
-  std::vector<SessionDecoder> preview;
   if (prime) {
     // Timeline updates are serialised by Run. Avoid reopening the same Ogg
     // files every worker tick when the arrangement has not changed.
@@ -1560,13 +1565,25 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
     page->topology = topology;
     page->connection = connection;
     page->rate = sample_rate;
-    preview.resize(kRemoteSlots);
+
   } else if (generation != state.session_generation) {
+    std::lock_guard<std::mutex> path_lock(state.path_mutex);
     for (auto& decoder : state.session_decoders) decoder.Clear();
     state.session_generation = generation;
     state.session_cursor = audio_cursor;
   }
-  auto& decoders = prime ? preview : state.session_decoders;
+  // Never hold path_mutex while acquiring pipeline_mutex. Release preview
+  // readers on every exit, including when a download is still incomplete.
+  struct PreviewCleanup {
+    RealtimeState& state;
+    bool active;
+    ~PreviewCleanup() {
+      if (!active) return;
+      std::lock_guard<std::mutex> guard(state.path_mutex);
+      for (auto& decoder : state.preview_decoders) decoder.Clear();
+    }
+  } cleanup{state, prime};
+  auto& decoders = prime ? state.preview_decoders : state.session_decoders;
   auto preview_cursor = audio_cursor;
   auto& cursor = prime ? preview_cursor : state.session_cursor;
   cursor = std::max(cursor, audio_cursor);
@@ -1646,6 +1663,7 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
       m_users_cs.Leave();
     }
     std::lock_guard<std::mutex> path_lock(state.path_mutex);
+    if (state.connection_generation.load(std::memory_order_acquire) != connection) return;
     const auto& work_directory = state.cache.Directory();
     for (const auto& descriptor : descriptors) {
       if (work_directory.empty()) break;

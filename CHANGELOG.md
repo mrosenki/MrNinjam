@@ -6,6 +6,12 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.14 - Session playback cache cleanup
+
+- Close preview and streaming readers before removing temporary Session Mode
+  clips on disconnect. This addresses a potential Windows file lock.
+- Report remaining clip, folder and lease counts if the cleanup test fails.
+
 ## 0.4.13 - Session Mode loop playback
 
 - Restore the first block of audio when Bitwig reports the loop endpoint
