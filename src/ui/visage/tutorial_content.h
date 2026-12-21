@@ -85,7 +85,7 @@ inline constexpr Step kFaderColours[] = {
 };
 inline constexpr Step kCaptureOutputs[] = {
     {"Session mix WAV", "Save the session as a single WAV. Choose this when you want one file to listen back to or share.", Target::Record, "Show capture outputs"},
-    {"WAV stems", "Local stems write to WAV during the take. For a connected take, MrNinjam saves remote clips during recording and renders them into WAV stems when you stop. You can also select Session mix WAV for the same take."},
+    {"WAV stems", "Local stems write to WAV during the take. For a connected take, MrNinjam saves remote clips during recording and renders them into WAV stems when you stop. For Session Mode, import the session-playback WAV alongside your local stems. It follows the receiving transport and RECORD level. The remote WAV contains incoming clips, even those received while stopped."},
     {"Keep RAW session", "WAV stems saves RAW clips during connected takes. Enable Keep RAW session to retain those clips after a successful export so you can export them again later.", Target::RawExport, "Show the RAW exporter", ChapterId::Record, 3},
 };
 

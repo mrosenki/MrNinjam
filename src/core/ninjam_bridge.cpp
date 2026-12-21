@@ -539,6 +539,7 @@ void NinjamBridge::FinishMultitrackCapture() {
 }
 
 void NinjamBridge::FinishLifecycleWorkers() {
+  CloseCaptureGate();
   session_capture_recorder_.Stop();
   StopLocalStemCaptureRecorders();
   if (multitrack_capture_active_) {
@@ -977,11 +978,8 @@ void NinjamBridge::StopProcessing() {
   if (state_.load(std::memory_order_acquire) == RuntimeState::kProcessing) {
     state_.store(RuntimeState::kActive, std::memory_order_release);
   }
-  session_capture_recorder_.RequestStop();
-  for (auto& recorder : local_stem_recorders_) {
-    recorder.RequestStop();
-  }
-  local_stem_capture_active_.store(false, std::memory_order_release);
+  // Hosts can suspend callbacks during transport changes. Keep the take open
+  // until recording is stopped or the instance is deactivated.
   pending_realtime_lifecycle_events_.fetch_or(kLifecycleStopped,
                                               std::memory_order_release);
 }
@@ -1006,8 +1004,7 @@ void NinjamBridge::MainThreadTick() {
     actual_session_bpi_ = session_bpi_;
     connection_state_ = IsRuntimeConnectionAvailable() ? kConnectionStateDisconnected
                                                        : kConnectionStateUnavailable;
-    ServiceSessionCaptureRecorder();
-    ServiceLocalStemCaptureRecorders();
+    ServiceCaptureRecorders();
     return;
   }
 
@@ -1568,8 +1565,7 @@ void NinjamBridge::MainThreadTick() {
   actual_session_bpm_ = session_bpm_;
   last_failure_reason_ = kLastFailureNone;
 #endif
-  ServiceSessionCaptureRecorder();
-  ServiceLocalStemCaptureRecorders();
+  ServiceCaptureRecorders();
   if (multitrack_capture_active_ && !local_stem_capture_directory_.empty()) {
     SaveStemRecoveryInfo(multitrack_capture_directory_, local_stem_capture_directory_,
                          session_capture_recorder_.GetActiveFilePath(),
@@ -1579,11 +1575,30 @@ void NinjamBridge::MainThreadTick() {
   }
 }
 
+void NinjamBridge::CloseCaptureGate() {
+  // An admitted block owns every writer until all its samples are queued.
+  // Never wait on the audio thread, or for a future host callback.
+  capture_gate_.fetch_and(kCaptureBusy, std::memory_order_acq_rel);
+  while (capture_gate_.load(std::memory_order_acquire) & kCaptureBusy)
+    std::this_thread::yield();
+}
+
+void NinjamBridge::ServiceCaptureRecorders() {
+  ServiceSessionCaptureRecorder();
+  ServiceLocalStemCaptureRecorders();
+  const unsigned ready = (session_capture_recorder_.IsActive() ? kCaptureMix : 0U) |
+      (local_stem_capture_active_.load(std::memory_order_acquire) ? kCaptureStems : 0U);
+  if ((capture_gate_.load(std::memory_order_acquire) & ~kCaptureBusy) != ready) {
+    CloseCaptureGate();
+    capture_gate_.store(ready, std::memory_order_release);
+  }
+}
+
 void NinjamBridge::ServiceSessionCaptureRecorder() {
   const bool should_record =
       recording_requested_.load(std::memory_order_acquire) &&
-      session_capture_enabled_.load(std::memory_order_acquire) && IsProcessing();
-  if (should_record && !session_capture_recorder_.IsActive() &&
+      session_capture_enabled_.load(std::memory_order_acquire);
+  if (should_record && IsProcessing() && !session_capture_recorder_.IsActive() &&
       !session_capture_start_attempted_) {
     session_capture_start_attempted_ = true;
     const std::string recordings_dir =
@@ -1607,6 +1622,7 @@ void NinjamBridge::ServiceSessionCaptureRecorder() {
   } else if (!should_record && session_capture_recorder_.NeedsCleanup()) {
     DebugLogf("bridge", "Session capture stopping status=%s",
               session_capture_recorder_.GetStatusText().c_str());
+    CloseCaptureGate();
     session_capture_recorder_.Stop();
   }
   if (!should_record) {
@@ -1615,6 +1631,13 @@ void NinjamBridge::ServiceSessionCaptureRecorder() {
 }
 
 void NinjamBridge::StopLocalStemCaptureRecorders() {
+  CloseCaptureGate();
+  for (auto& stem : playback_stems_) {
+    stem->recorder.Stop();
+    if (stem->recorder.GetState() == SessionCaptureState::kCompleted)
+      saved_local_stems_directory_ = stem->recorder.GetDirectory();
+  }
+  playback_stems_.clear();
   bool had_capture =
       local_stem_capture_active_.load(std::memory_order_acquire);
   for (auto& recorder : local_stem_recorders_) {
@@ -1634,14 +1657,14 @@ void NinjamBridge::StopLocalStemCaptureRecorders() {
 void NinjamBridge::ServiceLocalStemCaptureRecorders() {
   const bool should_record =
       recording_requested_.load(std::memory_order_acquire) &&
-      wav_stem_export_enabled_.load(std::memory_order_acquire) && IsProcessing();
+      wav_stem_export_enabled_.load(std::memory_order_acquire);
   if (!should_record) {
     local_stem_capture_start_attempted_ = false;
     bool needs_cleanup = false;
     for (const auto& recorder : local_stem_recorders_) {
       needs_cleanup = needs_cleanup || recorder.NeedsCleanup();
     }
-    if (needs_cleanup) {
+    if (needs_cleanup || !playback_stems_.empty()) {
       StopLocalStemCaptureRecorders();
     }
     return;
@@ -1650,7 +1673,8 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
     const bool any_recorder_active = std::any_of(
         local_stem_recorders_.begin(), local_stem_recorders_.end(),
         [](const SessionCaptureRecorder& recorder) { return recorder.IsActive(); });
-    if (any_recorder_active) {
+    if (any_recorder_active || std::any_of(playback_stems_.begin(), playback_stems_.end(),
+            [](const auto& stem) { return stem->recorder.IsActive(); })) {
       return;
     }
     StopLocalStemCaptureRecorders();
@@ -1658,7 +1682,7 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
     multitrack_capture_status_text_ = "WAV stem recording error";
     return;
   }
-  if (local_stem_capture_start_attempted_) {
+  if (!IsProcessing() || local_stem_capture_start_attempted_) {
     return;
   }
   std::array<LocalInputRouteConfig, kMaxSupportedLocalInputPairs> routes{};
@@ -1710,10 +1734,47 @@ void NinjamBridge::ServiceLocalStemCaptureRecorders() {
     }
   }
   take_local_stem_count_ = stem_number;
+  bool incomplete_playback = false;
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  // RAW clips use project positions and may arrive while playback is stopped.
+  // Also print the Session RECORD lanes on the same sample clock as the mix.
+  if (multitrack_capture_active_) {
+    for (const auto& user : GetSessionOverview().remote_users) {
+      for (const auto& channel : user.channels) {
+        if (channel.channel_mode != kChannelModeSession || !channel.subscribed ||
+            RemoteRouteSlotIndex(user.runtime_user_index, channel.runtime_channel_index) < 0)
+          continue;
+        // Bound the number of extra disk workers and their ten-second rings.
+        if (playback_stems_.size() >= kMaxRemoteUsers) {
+          incomplete_playback = true;
+          break;
+        }
+        auto stem = std::make_unique<PlaybackStem>();
+        stem->user_id = MrNinjamNJClient::SessionUserId(user.name);
+        stem->channel = channel.runtime_channel_index;
+        stem->left.resize(prepared_maximum_frame_count_);
+        stem->right.resize(prepared_maximum_frame_count_);
+        const auto scope = "session-playback-" + std::to_string(playback_stems_.size() + 1);
+        if (stem->recorder.Start(sample_rate_, local_stem_capture_directory_, channel.name,
+                user.name.substr(0, user.name.find('@')), session_capture_bits_per_sample_.load(std::memory_order_acquire),
+                scope)) {
+          playback_stems_.push_back(std::move(stem));
+          started_any = true;
+        } else {
+          incomplete_playback = true;
+        }
+      }
+    }
+  }
+#endif
   local_stem_capture_active_.store(started_any, std::memory_order_release);
   multitrack_capture_status_text_ =
       started_any ? "Writing local WAV stems"
                   : "WAV stems unavailable: no enabled inputs";
+  if (incomplete_playback) {
+    multitrack_capture_status_text_ = "Some Session playback stems could not start";
+    DebugLog("bridge", "Session playback stem limit reached or file unavailable");
+  }
   DebugLogf("bridge", "Local WAV stem capture started=%d path=%s",
             started_any ? 1 : 0, local_stem_capture_directory_.c_str());
 }
@@ -2347,8 +2408,10 @@ void NinjamBridge::RemoteChannelAudioCallback(
     float& live_send_gain) {
   if (user_data == nullptr) return;
   const float target_gain = LiveSendGain(DecodeLiveSendAttenuation(metadata_volume));
-  static_cast<NinjamBridge*>(user_data)->MixRemoteChannelAudio(
-      user_index, channel_index, left, right, channel_count, sample_offset,
+  auto* bridge = static_cast<NinjamBridge*>(user_data);
+  bridge->MixRemoteChannelAudio(
+      user_index, channel_index, left, right, channel_count,
+      sample_offset + bridge->current_remote_mix_offset_,
       frame_count, target_gain, &live_send_gain);
 }
 
@@ -2438,6 +2501,17 @@ void NinjamBridge::MixRemoteChannelAudio(
   float monitor_peak_left = 0.0f;
   float monitor_peak_right = 0.0f;
   float live_gain = live_send_gain && *live_send_gain >= 0.0f ? *live_send_gain : target_gain;
+  PlaybackStem* playback = nullptr;
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  if (capturing_playback_block_ && client_->CurrentSessionUserId() != 0) {
+    for (const auto& stem : playback_stems_) {
+      if (stem->user_id == client_->CurrentSessionUserId() && stem->channel == channel_index) {
+        playback = stem.get();
+        break;
+      }
+    }
+  }
+#endif
   const float live_step = 1.0f / static_cast<float>(std::max(1.0, sample_rate_ * 0.005));
   for (int frame = 0; frame < frame_count; ++frame) {
     const float source_left = left[frame];
@@ -2461,6 +2535,10 @@ void NinjamBridge::MixRemoteChannelAudio(
     monitor_peak_right = std::max(monitor_peak_right, std::fabs(monitor_right));
     const std::size_t target_frame =
         static_cast<std::size_t>(sample_offset + frame);
+    if (playback) {
+      playback->left[target_frame] += record_left;
+      playback->right[target_frame] += record_right;
+    }
     if (session_capture_left_buffer_.size() > target_frame) {
       session_capture_left_buffer_[target_frame] += record_left;
       session_capture_right_buffer_[target_frame] += record_right;
@@ -2543,7 +2621,10 @@ double NinjamBridge::GetRemoteUserChannelMonitorPeakLevel(
 void NinjamBridge::SetSessionCaptureEnabled(const bool value) {
   session_capture_enabled_.store(value, std::memory_order_release);
   session_capture_start_attempted_ = false;
-  if (!value) {
+  if (!value && session_capture_recorder_.NeedsCleanup()) {
+    CloseCaptureGate();
+    if (local_stem_capture_active_.load(std::memory_order_acquire))
+      capture_gate_.store(kCaptureStems, std::memory_order_release);
     session_capture_recorder_.Stop();
   }
   DebugLogf("bridge", "SetSessionCaptureEnabled=%d", value ? 1 : 0);
@@ -2631,6 +2712,7 @@ void NinjamBridge::SetRecordingRequested(const bool value) {
   session_capture_start_attempted_ = false;
   local_stem_capture_start_attempted_ = false;
   if (!value) {
+    CloseCaptureGate();
     session_capture_recorder_.Stop();
     StopLocalStemCaptureRecorders();
     if (!multitrack_capture_active_ && multitrack_capture_directory_.empty()) {
@@ -3776,11 +3858,19 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
   };
   const float send_left = static_cast<float>(send_group.gain * (1.0 - std::max(0.0, send_group.pan)));
   const float send_right = static_cast<float>(send_group.gain * (1.0 + std::min(0.0, send_group.pan)));
-  const bool capture_session_mix =
-      !apply_gain && session_capture_recorder_.IsActive();
-  const bool capture_local_stems =
-      !apply_gain &&
-      local_stem_capture_active_.load(std::memory_order_acquire);
+  unsigned capture = apply_gain ? 0U : capture_gate_.load(std::memory_order_acquire);
+  if (capture && !capture_gate_.compare_exchange_strong(
+          capture, capture | kCaptureBusy, std::memory_order_acq_rel))
+    capture = 0U;
+  const bool capture_session_mix = (capture & kCaptureMix) != 0;
+  const bool capture_local_stems = (capture & kCaptureStems) != 0;
+  capturing_playback_block_ = capture_local_stems && !playback_stems_.empty();
+  if (capturing_playback_block_) {
+    for (const auto& stem : playback_stems_) {
+      std::fill_n(stem->left.data(), frame_count, 0.0F);
+      std::fill_n(stem->right.data(), frame_count, 0.0F);
+    }
+  }
 
   if (!apply_gain) {
     last_runtime_monitor_valid_.store(false, std::memory_order_release);
@@ -4042,16 +4132,32 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
       runtime_in[channel_index] =
           const_cast<float*>(runtime_send_input_ptrs_[channel_index]);
     }
-    client_->AudioProc(runtime_in.data(),
-                       static_cast<int>(std::min(input_channel_count, runtime_in.size())),
-                       runtime_out.data(),
-                       active_output_channel_count,
-                       static_cast<int>(frame_count),
-                       static_cast<int>(std::lround(sample_rate_)),
-                       false,
-                       transport.playing,
-                       transport.seeked,
-                       transport.position_seconds);
+    // Keep capture and routing on the original host block. Only the client
+    // clock wraps, so callbacks for the second span need a block-relative offset.
+    const int rate = static_cast<int>(std::lround(sample_rate_));
+    const int frames = static_cast<int>(frame_count);
+    int split = frames;
+    if (transport.playing && transport.loop_start_seconds >= 0.0 &&
+        transport.position_seconds >= transport.loop_start_seconds &&
+        transport.position_seconds < transport.loop_end_seconds &&
+        (transport.loop_end_seconds - transport.loop_start_seconds) * rate >= frames) {
+      const double left = (transport.loop_end_seconds - transport.position_seconds) * rate;
+      if (left < frames) split = static_cast<int>(std::lround(left));
+    }
+    const auto render = [&](int count, bool seek, double seconds) {
+      client_->AudioProc(runtime_in.data(),
+                         static_cast<int>(std::min(input_channel_count, runtime_in.size())),
+                         runtime_out.data(), active_output_channel_count, count, rate,
+                         false, transport.playing, seek, seconds);
+    };
+    if (split > 0) render(split, transport.seeked, transport.position_seconds);
+    if (split < frames) {
+      for (auto& ptr : runtime_in) if (ptr) ptr += split;
+      for (auto& ptr : runtime_out) if (ptr) ptr += split;
+      current_remote_mix_offset_ = split;
+      render(frames - split, true, transport.loop_start_seconds);
+      current_remote_mix_offset_ = 0;
+    }
     int interval_position = 0;
     int interval_length = 0;
     client_->GetPosition(&interval_position, &interval_length);
@@ -4170,6 +4276,13 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
       }
     }
   }
+
+  if (capturing_playback_block_) {
+    for (const auto& stem : playback_stems_)
+      stem->recorder.Push(stem->left.data(), stem->right.data(), frame_count);
+    capturing_playback_block_ = false;
+  }
+  if (capture) capture_gate_.fetch_and(~kCaptureBusy, std::memory_order_release);
 
 #if MRNINJAM_HAS_NJCLIENT_RUNTIME
   if (!apply_gain && runtime_monitor_ready) {
@@ -4366,6 +4479,7 @@ RealtimePipelineDiagnostics NinjamBridge::GetRealtimePipelineDiagnostics() const
   RealtimePipelineDiagnostics result;
 #if MRNINJAM_HAS_NJCLIENT_RUNTIME
   if (client_ != nullptr) {
+    result.normal_encoder_creations = client_->normal_encoder_creations.load(std::memory_order_relaxed);
     const auto stats = client_->GetRealtimeStatistics();
     result.local_submitted_frames = stats.local_submitted_frames;
     result.local_processed_frames = stats.local_processed_frames;

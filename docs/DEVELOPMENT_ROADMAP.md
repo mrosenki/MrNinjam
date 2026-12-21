@@ -10,6 +10,58 @@ observed behaviour toward `1.0.0`.
 This is the living product roadmap. Separate official-binary gates remain in
 [`public_release_roadmap.md`](public_release_roadmap.md).
 
+### 0.4.13 — Restore the first block at loop restart
+
+- [x] Handle both endpoint and loop-start reports during continuous playback.
+- [x] Compare both restart sequences with an aligned RAW playback reference.
+- [x] Confirm smooth four-bar loop restarts in Bitwig with sustained sine
+  and musical content sent from REAPER on macOS.
+
+### 0.4.12 — Investigate receiver loop starts
+
+- [x] Identify a 512-frame gap at repeated loop starts in Bitwig captures.
+- [x] Compare host timing, split blocks and prepared audio delivery over
+  three consecutive four-bar wraps before changing playback.
+
+### 0.4.11 — Session Mode loop restarts
+
+- [x] Reproduce missing buffers with an off-grid wrap and verify two
+  consecutive wraps against the same audio with aligned playback.
+- [x] Test split blocks and near-zero seeks in the connected fixture.
+- [ ] Verify continuous four-bar looping in Bitwig and REAPER, including
+  sustained notes, incoming edits and playback recordings.
+
+### 0.4.10 — Session Mode clip transitions
+
+- [x] Reproduce the periodic level dip using cached audio and test a
+  400 Hz tone across consecutive clips.
+- [ ] Confirm sustained tones and punch-in transitions in live DAW tests.
+
+### 0.4.9 — Session Mode loop playback
+
+- [x] Reproduce a missing first buffer offline and compare repeated loop
+  recordings at different host block sizes.
+- [x] Retest four-bar loops and mid-playback replacements in REAPER and Bitwig.
+  The previously reported start and end gaps were absent in the retest.
+
+### 0.4.8 — Session Mode and recording sync
+
+- [x] Exercise concurrent recorder startup and shutdown with sample markers.
+- [x] Compare a received Session playback stem against an isolated mix on
+  the same transport, including stopped blocks and cached playback.
+- [ ] Verify the same alignment with audible sends in REAPER and Bitwig.
+
+### 0.4.7 priority — interval stutter
+
+- [x] Reproduce Normal channel dropouts offline with the 0.4.6 engine.
+  Replay two 44.1 kHz RAW streams at 128 BPM, 8 BPI with eight local
+  stereo sends and a 48 kHz receiver. See [offline findings](INTERVAL_STUTTER.md).
+- [x] Avoid redundant stereo encoder recreation and keep local encoder
+  maintenance from blocking remote preparation across interval changes.
+- [x] Check sample alignment offline after a missed deadline. Test 128 and 512 frame
+  blocks, matched and mixed rates, multiple sends, and both recording states.
+- [ ] Repeat with remote partners before declaring the issue resolved.
+
 ## Status language
 
 - **Implemented** means the code exists in the public repository.
@@ -267,8 +319,10 @@ connection recovery, participant slot reuse, bus layouts, routing, timing,
 capture, recovery, and legacy-client interoperability. Do not create speculative
 large rewrites in place of observed, testable failures.
 
-Minor versions may group larger product milestones. Compatible corrections and
-refinements advance patch versions. Every installable milestone must keep the
+Reserve 1.0.0 for the first stable public release. Increment the minor version
+when a major feature milestone has been tested. Until then, give every distinct
+build delivered for testing its own patch number, including local fixes.
+Every installable build must keep the
 CMake project version, CLAP descriptor, VST3 metadata, and package metadata in
 sync while preserving the established IDs, parameter IDs, and supported
 saved-state schema.
@@ -332,6 +386,11 @@ difference between receiving clips and capturing a timeline performance.
 - [x] Verified on macOS in 0.4.6 that REAPER and Bitwig can use separate
   playback folders, both retain their choices after reopening projects,
   and Reveal saved recordings opens Finder without crashing Bitwig.
+- [x] Check short, nested and overlapping Session Mode replacements offline.
+  Verify that the original clip resumes at the correct source offset, including
+  edits inside a processing block and one-frame tails.
+- [ ] Repeat short punch-ins live from REAPER to Bitwig and listen for
+  discontinuities at both ends of each edit.
 - [ ] Test both directions with recording off and Keep RAW session off.
   Start and stop mix, stem and RAW recording during playback. Check seeking,
   looping, repeated takes, mixed channel modes and clips crossing record

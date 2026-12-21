@@ -361,6 +361,14 @@ if(MRNINJAM_ENABLE_TESTS)
     COMMAND mrninjam_realtime_packet_continuity_test
   )
 
+  add_executable(mrninjam_session_punch_test tests/session_punch_test.cpp)
+  target_link_libraries(mrninjam_session_punch_test PRIVATE mrninjam_ninjam_runtime)
+  target_include_directories(mrninjam_session_punch_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  if(MSVC)
+    target_compile_options(mrninjam_session_punch_test PRIVATE /Zc:strictStrings-)
+  endif()
+  add_test(NAME mrninjam_session_punch_test COMMAND mrninjam_session_punch_test)
+
   add_executable(mrninjam_connected_realtime_pipeline_test
     tests/connected_realtime_pipeline_test.cpp
   )

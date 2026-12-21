@@ -22,6 +22,7 @@
 #include "mrninjam/format/clap/audio_processing_heartbeat.h"
 #include "mrninjam/format/clap/main_thread_pump_policy.h"
 #include "mrninjam/format/clap/plugin_config.h"
+#include "mrninjam/format/clap/session_transport.h"
 #include "mrninjam/ui/connection_editor_controller.h"
 #include "mrninjam/ui/editor_shell.h"
 
@@ -200,9 +201,7 @@ struct MrNinjamInstance {
   double last_logged_actual_session_bpm = std::numeric_limits<double>::quiet_NaN();
   int last_logged_connect_attempt_count = std::numeric_limits<int>::min();
   int last_logged_last_failure_reason = std::numeric_limits<int>::min();
-  bool transport_position_valid = false;
-  bool transport_was_playing = false;
-  double expected_transport_seconds = 0.0;
+  mrninjam::format::clap::SessionTransport session_transport;
 };
 
 MrNinjamInstance* ToInstance(const clap_plugin_t* plugin) {
@@ -1693,8 +1692,7 @@ void CLAP_ABI PluginReset(const clap_plugin_t* plugin) {
   const mrninjam::core::DebugLogInstanceScope log_scope(
       instance->debug_log_instance_id);
   instance->runtime.Reset();
-  instance->transport_position_valid = false;
-  instance->transport_was_playing = false;
+  instance->session_transport = {};
   RequestHostMainThreadCallback(instance, true);
 }
 
@@ -1762,20 +1760,30 @@ clap_process_status CLAP_ABI PluginProcess(const clap_plugin_t* plugin,
     host_transport.position_seconds =
         static_cast<double>(process->transport->song_pos_seconds) /
         static_cast<double>(CLAP_SECTIME_FACTOR);
-    const double block_seconds = static_cast<double>(process->frames_count) /
-                                 std::max(instance->runtime.GetSampleRate(), 1.0);
-    host_transport.seeked = instance->transport_position_valid && host_transport.playing &&
-                            instance->transport_was_playing &&
-                            std::fabs(host_transport.position_seconds -
-                                      instance->expected_transport_seconds) >
-                                std::max(0.05, block_seconds * 2.0);
-    instance->transport_position_valid = true;
-    instance->transport_was_playing = host_transport.playing;
-    instance->expected_transport_seconds =
-        host_transport.position_seconds + (host_transport.playing ? block_seconds : 0.0);
+    const auto& timeline = *process->transport;
+    if (host_transport.playing && (timeline.flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE)) {
+      if (timeline.loop_end_seconds > timeline.loop_start_seconds) {
+        host_transport.loop_start_seconds =
+            static_cast<double>(timeline.loop_start_seconds) / CLAP_SECTIME_FACTOR;
+        host_transport.loop_end_seconds =
+            static_cast<double>(timeline.loop_end_seconds) / CLAP_SECTIME_FACTOR;
+      } else if ((timeline.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) &&
+                 (timeline.flags & CLAP_TRANSPORT_HAS_TEMPO) && timeline.tempo > 0 &&
+                 timeline.tempo_inc == 0 && timeline.loop_start_beats == 0 &&
+                 timeline.loop_end_beats > 0) {
+        // The VST3 wrapper supplies cycle bounds in beats only. Derive the
+        // distance to the end from this block's beat, not a project-wide BPM.
+        const double remaining = (static_cast<double>(timeline.loop_end_beats) -
+            static_cast<double>(timeline.song_pos_beats)) / CLAP_BEATTIME_FACTOR;
+        host_transport.loop_start_seconds = 0;
+        host_transport.loop_end_seconds =
+            host_transport.position_seconds + remaining * 60.0 / timeline.tempo;
+      }
+    }
+    const double rate = std::max(instance->runtime.GetSampleRate(), 1.0);
+    instance->session_transport.Advance(host_transport, process->frames_count / rate, rate);
   } else {
-    instance->transport_position_valid = false;
-    instance->transport_was_playing = false;
+    instance->session_transport = {};
   }
 
   if (!instance->runtime.ProcessAudio(runtime_inputs.data(),

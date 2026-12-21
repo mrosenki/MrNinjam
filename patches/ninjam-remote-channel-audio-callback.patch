@@ -1,19 +1,18 @@
 diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
-index a970226..ba00206 100644
 --- a/ninjam/njclient.cpp
 +++ b/ninjam/njclient.cpp
-@@ -17,6 +17,10 @@
+@@ -16,6 +16,10 @@
+     along with NINJAM; if not, write to the Free Software
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
- 
++
 +/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   server timing notifications and independent Session playback storage. */
-+
+ 
  /*
  
-   For a full description of everything here, see njclient.h
-@@ -283,6 +287,8 @@ class RemoteUser_Channel
+@@ -283,6 +287,8 @@
      int out_chan_index;
  
      int flags;
@@ -22,7 +21,7 @@ index a970226..ba00206 100644
  
      WDL_String name;
  
-@@ -358,6 +364,7 @@ public:
+@@ -358,6 +364,7 @@
  private:
    unsigned int m_fourcc;
    NJClient *m_parent;
@@ -30,7 +29,19 @@ index a970226..ba00206 100644
    FILE *m_fp;
    DecodeMediaBuffer *m_decbuf;
  };
-@@ -405,6 +412,7 @@ public:
+@@ -388,4 +395,10 @@
+       m_emptybufs.Empty(true);
+       m_emptybufs_attr.Empty(true);
+-      m_samplequeue.Empty(true);
++      // Session stop markers are sentinels, not allocated buffers.
++      for (int i = 0; i < m_samplequeue.GetSize(); ++i)
++      {
++        WDL_HeapBuf *buf = m_samplequeue.Get(i);
++        if (buf != (WDL_HeapBuf *)-1) delete buf;
++      }
++      m_samplequeue.Empty(false);
+     }
+@@ -405,6 +412,7 @@
    ~Local_Channel();
  
    int channel_idx;
@@ -38,7 +49,15 @@ index a970226..ba00206 100644
  
    int src_channel; // 0 or 1 etc.. &1024 = stereo!
    int bitrate;
-@@ -614,6 +622,12 @@ NJClient::NJClient()
+@@ -436,6 +444,7 @@
+ 
+ #ifndef NJCLIENT_NO_XMIT_SUPPORT
+   I_NJEncoder  *m_enc;
++  int m_enc_rate_used = 0;
+   int m_enc_bitrate_used;
+   int m_enc_nch_used;
+   Net_Message *m_enc_header_needsend;
+@@ -614,6 +623,12 @@
    ChatMessage_User=0;
    ChannelMixer=0;
    ChannelMixer_User=0;
@@ -51,7 +70,7 @@ index a970226..ba00206 100644
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
-@@ -692,6 +706,13 @@ void NJClient::writeLog(const char *fmt, ...)
+@@ -692,6 +707,13 @@
  
  }
  
@@ -65,7 +84,7 @@ index a970226..ba00206 100644
  void NJClient::SetLogFile(char *name)
  {
    m_log_cs.Enter();
-@@ -746,6 +767,8 @@ void NJClient::updateBPMinfo(int bpm, int bpi)
+@@ -746,6 +768,8 @@
    m_bpi=bpi;
    m_beatinfo_updated=1;
    m_misc_cs.Leave();
@@ -74,7 +93,35 @@ index a970226..ba00206 100644
  }
  
  
-@@ -1144,7 +1167,18 @@ int NJClient::Run() // nonzero if sleep ok
+@@ -951,7 +975,26 @@
+   return 0;
+ }
+ 
+-int NJClient::Run() // nonzero if sleep ok
++// Only the network pump owns the encoder and its dequeued input block.
++// The caller serializes channel edits and disconnects for the whole Run.
++// Let the codec worker render remote channels during local Vorbis work.
++namespace {
++struct EncoderWork {
++  EncoderWork(const EncoderWork&) = delete;
++  EncoderWork& operator=(const EncoderWork&) = delete;
++  std::unique_lock<std::mutex>* lock;
++  explicit EncoderWork(std::unique_lock<std::mutex>* pipeline) : lock(pipeline) {
++    if (lock) lock->unlock();
++  }
++  ~EncoderWork() { if (lock) lock->lock(); }
++};
++
++constexpr int encoderBitrate(int base, int channels) {
++  return base + (channels > 1 ? base / 3 : 0);
++}
++}
++
++int NJClient::Run(std::unique_lock<std::mutex>* pipeline) // nonzero if sleep ok
+ {
+   WDL_HeapBuf *p=0;
+   while (!m_wavebq->GetBlock(&p))
+@@ -1144,7 +1187,18 @@
                        theuser->channels[cid].next_ds[1]=0;
  //                      OutputDebugString("channel flags changed, flushing sources\n");
                      }
@@ -93,7 +140,7 @@ index a970226..ba00206 100644
  
                      if (!(theuser->channels[cid].flags&4))
                      {
-@@ -1217,6 +1251,9 @@ int NJClient::Run() // nonzero if sleep ok
+@@ -1217,6 +1271,9 @@
                for (x = 0; x < m_remoteusers.GetSize() && strcmp((theuser=m_remoteusers.Get(x))->name.Get(),dib.username); x ++);
                if (x < m_remoteusers.GetSize() && dib.chidx >= 0 && dib.chidx < MAX_USER_CHANNELS)
                {              
@@ -103,7 +150,92 @@ index a970226..ba00206 100644
                  //printf("Getting interval for %s, channel %d\n",dib.username,dib.chidx);
                  if (!memcmp(dib.guid,zero_guid,sizeof(zero_guid)))
                  {
-@@ -1910,7 +1947,7 @@ void NJClient::process_samples(float **inbuf, int innch, float **outbuf, int out
+@@ -1338,3 +1395,4 @@
+                         // add to this channel's session list
+                         theuser->channels[chanidx].AddSessionInfo(guid,st,len);
++                        ++SessionRevision;
+                         theuser->last_session_pos=st+len;
+@@ -1420,7 +1477,13 @@
+ #endif
+     
+     double blockstarttime=0.0;
+-    while (!lc->m_bq.GetBlock(&p,&block_nch,&blockstarttime))
++    // The codec worker may refill this queue while the encoder runs.
++    // Snapshot the number of (data, attributes) pairs so a busy channel
++    // cannot indefinitely delay later channels or the next network poll.
++    lc->m_bq.m_cs.Enter();
++    int pending = lc->m_bq.m_samplequeue.GetSize() / 2;
++    lc->m_bq.m_cs.Leave();
++    while (pending-- > 0 && !lc->m_bq.GetBlock(&p,&block_nch,&blockstarttime))
+     {
+       wantsleep=0;
+       if (lc->channel_idx >= m_max_localch)
+@@ -1451,7 +1514,14 @@
+         // encode data
+         if (!lc->m_enc)
+         {
+-          lc->m_enc = CreateNJEncoder(m_srate,lc->m_enc_nch_used=block_nch,lc->m_enc_bitrate_used = lc->bitrate+(block_nch>1?lc->bitrate/3:0),WDL_RNG_int32());
++          const int rate = m_srate;
++          lc->m_enc_rate_used = rate;
++          if (!(lc->flags & (2 | 4)))
++            normal_encoder_creations.fetch_add(1, std::memory_order_relaxed);
++          lc->m_enc_nch_used = block_nch;
++          lc->m_enc_bitrate_used = encoderBitrate(lc->bitrate, block_nch);
++          EncoderWork work(pipeline);
++          lc->m_enc = CreateNJEncoder(rate, block_nch, lc->m_enc_bitrate_used, WDL_RNG_int32());
+         }
+ 
+         if (lc->m_need_header)
+@@ -1510,6 +1580,7 @@
+               lc->m_wavewritefile->WriteFloatsNI(ps,0,sz,2);
+             }
+ 
++            EncoderWork work(pipeline);
+             lc->m_enc->Encode((float*)p->Get(),sz,1,block_nch>1 ? sz:0);
+             lc->m_curwritefile_writelen+=sz;
+           }
+@@ -1558,7 +1629,10 @@
+         if (lc->m_enc)
+         {
+           // finish any encoding
+-          lc->m_enc->Encode(NULL,0);
++          {
++            EncoderWork work(pipeline);
++            lc->m_enc->Encode(NULL,0);
++          }
+ 
+           // send any final message, with the last one with a flag 
+           // saying "we're done"
+@@ -1620,22 +1694,16 @@
+             }
+           }
+ 
+-          //delete m_enc;
+-        //  m_enc=0;
+-          if (lc->m_enc_nch_used != ((lc->src_channel&1024)?2:1))
++          const int channels = (lc->src_channel & 1024) ? 2 : 1;
++          const bool keep = lc->m_enc_rate_used == m_srate && lc->m_enc_nch_used == channels &&
++              lc->m_enc_bitrate_used == encoderBitrate(lc->bitrate, channels);
++          EncoderWork work(pipeline);
++          if (keep) lc->m_enc->reinit();
++          else
+           {
+             delete lc->m_enc;
+             lc->m_enc=0;
+           }
+-          else
+-            lc->m_enc->reinit();
+-
+-        }
+-
+-        if (lc->m_enc && lc->bitrate != lc->m_enc_bitrate_used)
+-        {
+-          delete lc->m_enc;
+-          lc->m_enc=0;
+         }
+         lc->m_need_header=true;
+         lc->m_curwritefile_writelen=0.0;
+@@ -1910,7 +1978,7 @@
            if (m_issoloactive) muteflag = !(user->solomask & (1<<ch));
            else muteflag=(user->mutedmask & (1<<ch)) || user->muted;
  
@@ -112,7 +244,7 @@ index a970226..ba00206 100644
              user->volume*user->channels[ch].volume,lpan,
                outbuf,user->channels[ch].out_chan_index + m_remote_chanoffs,len,srate,outnch,offset,decay,isPlaying,isSeek,cursessionpos);
          }
-@@ -2120,7 +2157,7 @@ static void mixFloatsNIOutput(float *src, int src_srate, int src_nch,  // length
+@@ -2120,7 +2188,7 @@
  
  
  
@@ -121,7 +253,7 @@ index a970226..ba00206 100644
                              bool muted, float vol, float pan, float **outbuf, int out_channel, 
                              int len, int srate, int outnch, int offs, double vudecay,
                              bool isPlaying, bool isSeek, double playPos)
-@@ -2304,7 +2341,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2304,7 +2372,7 @@
      float *sptr=chan->decode_codec->Get();
  
      // process VU meter, yay for powerful CPUs
@@ -130,16 +262,26 @@ index a970226..ba00206 100644
      {
        float *p=sptr;
        int l=(needed)*srcnch;
-@@ -2353,20 +2390,44 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2353,20 +2421,44 @@
  
        float lvol=vol;
        float *tmpbuf[2]={outbuf[idx]+offs,use_nch > 1 ? (outbuf[idx+1]+offs) : 0};
 -      if (use_nch==1 && srcnch>1)
-+      if (RemoteChannelAudioCallback)
-       {
+-      {
 -        tmpbuf[1]=tmpbuf[0];
 -        lvol*=0.5f;
 -        use_nch=2;
+-      }
+-
+-      mixFloatsNIOutput(sptr,
+-              chan->decode_codec->GetSampleRate(),
+-              srcnch,
+-              tmpbuf,
+-              srate,use_nch,len_out,
+-              lvol,pan,&chan->resample_state,
+-              chan->decode_codec->Available() / srcnch);
++      if (RemoteChannelAudioCallback)
++      {
 +        const int scratch_channels = srcnch > 1 ? 2 : 1;
 +        const int scratch_bytes = len_out * scratch_channels * (int)sizeof(float);
 +        if (remote_mix_tmpblock.GetSize() < scratch_bytes)
@@ -158,7 +300,7 @@ index a970226..ba00206 100644
 +        RemoteChannelAudioCallback(RemoteChannelAudio_User,useridx,chanidx,
 +                                   scratch_left,scratch_right,scratch_channels,
 +                                   offs,len_out,userchan->channel_metadata_volume,userchan->live_send_gain);
-       }
++      }
 +      else
 +      {
 +        if (use_nch==1 && srcnch>1)
@@ -167,14 +309,7 @@ index a970226..ba00206 100644
 +          lvol*=0.5f;
 +          use_nch=2;
 +        }
- 
--      mixFloatsNIOutput(sptr,
--              chan->decode_codec->GetSampleRate(),
--              srcnch,
--              tmpbuf,
--              srate,use_nch,len_out,
--              lvol,pan,&chan->resample_state,
--              chan->decode_codec->Available() / srcnch);
++
 +        mixFloatsNIOutput(sptr,
 +                chan->decode_codec->GetSampleRate(),
 +                srcnch,
@@ -186,7 +321,7 @@ index a970226..ba00206 100644
      }
  
      // advance the queue
-@@ -2399,7 +2460,7 @@ void NJClient::mixInChannel(RemoteUser *user, int chanidx,
+@@ -2399,7 +2491,7 @@
          writeUserChanLog("v",user,userchan,chanidx);
      }
      if (sessionmode || (chan && chan->decode_codec && (chan->decode_fp||chan->decode_buf))) 
@@ -195,7 +330,7 @@ index a970226..ba00206 100644
          isPlaying,false,playPos + len_out/(double)srate);
    }
  }
-@@ -2851,7 +2912,7 @@ void NJClient::NotifyServerOfChannelChange()
+@@ -2851,12 +2943,34 @@
        if (!ch && idx > mv) break;
  
        if (ch)
@@ -204,10 +339,10 @@ index a970226..ba00206 100644
        else
          sci.build_add_rec("",0,0,0x80);
      }
-@@ -2859,6 +2920,28 @@ void NJClient::NotifyServerOfChannelChange()
+     m_netcon->Send(sci.build());
    }
- }
- 
++}
++
 +bool NJClient::SetChannelMetadataVolume(int channel, short volume)
 +{
 +  WDL_MutexLock lock(&m_locchan_cs);
@@ -228,12 +363,20 @@ index a970226..ba00206 100644
 +  RemoteUser *candidate=m_remoteusers.Get(user);
 +  return candidate && channel >= 0 && channel < MAX_USER_CHANNELS
 +         ? candidate->channels[channel].channel_metadata_volume : 0;
-+}
-+
+ }
+ 
  void NJClient::SetWorkDir(char *path)
- {
-   m_workdir.Set(path?path:"");
-@@ -3030,6 +3113,8 @@ RemoteDownload::~RemoteDownload()
+@@ -2951,3 +3065,3 @@
+   if (st<0.0 || len < 0.2) return;
+-  const double min_length=0.05;
++  const double min_length=1.e-7; // Keep short tails, discard rounding noise.
+   const int max_entries=65536;
+@@ -2974,3 +3088,3 @@
+       {
+-        ChannelSessionInfo *ns=new ChannelSessionInfo(guid,st+len,prev->start_time+prev->length - (st+len));
++        ChannelSessionInfo *ns=new ChannelSessionInfo(prev->guid,st+len,prev->start_time+prev->length - (st+len));
+         ns->offset = prev->offset + (ns->start_time-prev->start_time);
+@@ -3030,6 +3144,8 @@
  
  void RemoteDownload::Close()
  {
@@ -242,7 +385,7 @@ index a970226..ba00206 100644
    if (m_fp) fclose(m_fp);
    m_fp=0;
    startPlaying(1);
-@@ -3047,7 +3132,13 @@ void RemoteDownload::Open(NJClient *parent, unsigned int fourcc, bool forceToDis
+@@ -3047,7 +3163,13 @@
    Close();
    m_fp=0;
    m_decbuf=new DecodeMediaBuffer;
@@ -257,7 +400,7 @@ index a970226..ba00206 100644
    {
      WDL_String s;
      parent->makeFilenameFromGuid(&s,guid);
-@@ -3112,6 +3203,16 @@ void RemoteDownload::startPlaying(int force)
+@@ -3112,6 +3234,16 @@
  
  void RemoteDownload::Write(const void *buf, int len)
  {
@@ -275,23 +418,34 @@ index a970226..ba00206 100644
    {
      fwrite(buf,1,len,m_fp);
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
-index 8df9dd1..9a7b093 100644
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
-@@ -17,6 +17,12 @@
+@@ -16,6 +16,14 @@
+     along with NINJAM; if not, write to the Free Software
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
- 
++
 +/* Modified by mrosenki for MrNinjam:
 +   add project integration callbacks for decoded remote-channel audio and
 +   server timing notifications and independent Session playback storage. */
 +
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
-+
++#include <atomic>
++#include <mutex>
+ 
  /*
  
-   This file defines the interface for the NJClient class, which handles 
-@@ -157,6 +163,8 @@ public:
+@@ -101,7 +109,8 @@
+   void Disconnect();
+ 
+   // call Run() from your main (UI) thread
+-  int Run();// returns nonzero if sleep is OK
++  std::atomic<unsigned> normal_encoder_creations{0};
++  int Run(std::unique_lock<std::mutex>* pipeline = nullptr);// returns nonzero if sleep is OK
+ 
+   char *GetErrorStr() { return m_errstr.Get(); }
+ 
+@@ -157,6 +166,8 @@
    float GetLocalChannelPeak(int ch, int whichch=-1);
    void SetLocalChannelProcessor(int ch, void (*cbf)(float *, int ns, void *), void *inst);
    void GetLocalChannelProcessor(int ch, void **func, void **inst);
@@ -300,7 +454,7 @@ index 8df9dd1..9a7b093 100644
    void SetLocalChannelInfo(int ch, const char *name, bool setsrcch, int srcch, bool setbitrate, int bitrate, bool setbcast, bool broadcast, bool setoutch=false, int outch=0, bool setflags=false, int flags=0);
    char *GetLocalChannelInfo(int ch, int *srcch, int *bitrate, bool *broadcast, int *outch=0, int *flags=0);
    void SetLocalChannelMonitoring(int ch, bool setvol, float vol, bool setpan, float pan, bool setmute, bool mute, bool setsolo, bool solo);
-@@ -169,6 +177,7 @@ public:
+@@ -169,6 +180,7 @@
  
    int IsASoloActive() { return m_issoloactive; }
  
@@ -308,17 +462,18 @@ index 8df9dd1..9a7b093 100644
    void SetLogFile(char *name=NULL);
  
    void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
-@@ -200,6 +209,27 @@ public:
+@@ -199,6 +211,27 @@
+   // return 0 if you want the default behavior
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
- 
++
 +  // Optional project integration hook. When installed, decoded remote audio is
 +  // delivered before the legacy remote volume/pan/output stage so a host can
 +  // build independent record and monitor lanes without decoding twice.
 +  FILE *(*OpenSessionClip)(void *, const unsigned char *) = nullptr;
 +  void *SessionClipUser = nullptr;
 +  bool SessionWriteFailed = false;
-+  unsigned long long SessionBytes = 0;
++  unsigned long long SessionBytes = 0, SessionRevision = 0;
 +  void (*RemoteChannelAudioCallback)(void *userData, int useridx, int channelidx,
 +                                     const float *left, const float *right,
 +                                     int channel_count, int sample_offset, int len,
@@ -332,11 +487,10 @@ index 8df9dd1..9a7b093 100644
 +  // intentionally distinct from authentication/connection status.
 +  void (*ServerTimingCallback)(void *userData, int bpm, int bpi);
 +  void *ServerTiming_User;
-+
+ 
    WDL_Mutex m_remotechannel_rd_mutex;
  
-   bool is_likely_lobby() const {
-@@ -260,7 +290,7 @@ protected:
+@@ -260,7 +293,7 @@
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -345,7 +499,7 @@ index 8df9dd1..9a7b093 100644
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +300,7 @@ protected:
+@@ -270,6 +303,7 @@
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;

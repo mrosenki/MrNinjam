@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <ninjam/njclient.h>
 
@@ -81,6 +82,10 @@ class MrNinjamNJClient final : public NJClient {
   };
   RealtimeStatistics GetRealtimeStatistics() const;
   std::size_t GetPreparedRealtimeMemoryBytes() const;
+  // Valid only inside the audio callback. A roster slot can be reassigned.
+  static std::uint64_t SessionUserId(std::string_view name);
+  std::uint64_t CurrentSessionUserId() const { return current_session_user_id_; }
+
   void SetRealtimeWorkerPausedForTesting(bool paused);
   enum class RealtimePacketModeForTesting { kNormal, kVoice, kSession };
   void SetRealtimeAudioEnabledForTesting();
@@ -91,6 +96,7 @@ class MrNinjamNJClient final : public NJClient {
       const float* right);
 
  private:
+  std::uint64_t current_session_user_id_ = 0;
   struct RealtimeState;
   std::unique_ptr<RealtimeState> realtime_;
 
@@ -103,5 +109,5 @@ class MrNinjamNJClient final : public NJClient {
   void BeginWorkerInterval(std::uint64_t generation, int cursor);
   void ProcessLocalHandoff();
   void RenderLiveRemote();
-  void RenderSessionRemote();
+  void RenderSessionRemote(std::int64_t start_frame);
 };
