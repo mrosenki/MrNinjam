@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -483,7 +484,150 @@ static bool CheckLoopTransport() {
   return step(last).position_seconds == last && !step(511. / 48000.).seeked;
 }
 
-int main() {
+static int CheckRecordingLoopback(bool voice_test, FixtureServer& server,
+                                  mrninjam::core::NinjamBridge& bridge,
+                                  mrninjam::core::ConnectionSettings settings,
+                                  const std::filesystem::path& recordings_root) {
+  // Use the actual loopback codec worker. Preloading packets directly into
+  // the callback FIFO would bypass the producer's queue limit.
+  constexpr int voice_blocks = 440;
+  std::array<std::array<float, 512>, 6> inputs{};
+  std::array<const float*, 6> input_ptrs{};
+  for (std::size_t i = 0; i < inputs.size(); ++i) input_ptrs[i] = inputs[i].data();
+  std::array<float, 512> output_left{}, output_right{};
+  double position = 0.0;
+  double voice_peak = 0.0;
+  bridge.SetMetronomeEnabled(false);
+  bridge.SetLocalMonitorMaster(0.0);
+  unsigned noise = 1U;
+  int first_signal = -1;
+  int measured = 0;
+  int empty_tails = 0;
+  const auto run_blocks = [&](int blocks) {
+    for (int block = 0; block < blocks; ++block) {
+      for (int frame = 0; frame < 512; ++frame) {
+        const double time = position + frame / 48000.0;
+        for (auto& input : inputs) {
+          noise = noise * 1664525U + 1013904223U;
+          input[static_cast<std::size_t>(frame)] = static_cast<float>(
+              0.15 * std::sin(time * 440.0 * 6.283185307) +
+              0.05 * (static_cast<double>(noise >> 16U) / 32768.0 - 1.0));
+        }
+      }
+      if (!bridge.ProcessAudio(input_ptrs.data(), input_ptrs.size(), output_left.data(),
+              output_right.data(), 512U, 1.0F, false, {true, false, position})) return false;
+      position += 512.0 / 48000.0;
+      bridge.MainThreadTick();
+      if (voice_test) {
+        for (int channel : {0, 2, 3})
+          bridge.SetRemoteUserChannelMonitorMuted(0, channel, true);
+        voice_peak = std::max(voice_peak, bridge.GetRemoteUserChannelMonitorPeakLevel(0, 1));
+        if (block >= 60) {
+          const auto audible = [](float x) { return std::fabs(x) > 1.e-6F; };
+          if (std::any_of(output_left.begin(), output_left.begin() + 256, audible)) {
+            if (first_signal < 0) first_signal = block;
+            ++measured;
+            if (std::none_of(output_left.begin() + 256, output_left.end(), audible))
+              ++empty_tails;
+          }
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(11));
+    }
+    return true;
+  };
+  if (!run_blocks(voice_test ? voice_blocks : 180)) return 6;
+  if (voice_test) {
+    const auto depth = bridge.GetRealtimePipelineDiagnostics().voice_peak_queued_packets;
+    std::cerr << "Voice first=" << first_signal << " peak=" << voice_peak
+              << " depth=" << depth << " empty second halves " << empty_tails
+              << "/" << measured << '\n';
+    // Allow brief codec startup and network scheduling jitter. Sustained
+    // whole-block gaps must not mask the half-block regression.
+    if (measured < 240 || measured < (voice_blocks - first_signal) * 9 / 10 ||
+        empty_tails > measured / 20 || depth > 10U || depth < 8U)
+      return 6;
+  } else {
+    namespace fs = std::filesystem;
+    FixtureServer reconnect;
+    if (!reconnect.Start()) return 7;
+    const fs::path stems = bridge.GetWavStemExportDirectory();
+    const auto raw1 = bridge.GetMultitrackCaptureDirectory();
+    bridge.SetConnectRequested(false);
+    if (!WaitFor(std::chrono::seconds(5), [&] {
+          return !bridge.IsConnected() && !bridge.IsWavStemExportActive();
+        }, [&] { bridge.MainThreadTick(); })) return 7;
+    const auto read = [](const fs::path& file) {
+      std::ifstream stream(file, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    const auto remote = [&](const std::string& prefix) {
+      for (const auto& entry : fs::directory_iterator(stems))
+        if (entry.path().extension() == ".wav" &&
+            entry.path().filename().string().find(prefix) != std::string::npos)
+          return entry.path();
+      return fs::path{};
+    };
+    const auto first = remote("_remote-");
+    const auto bytes = read(first);
+    if (bytes.empty()) { std::cerr << "Missing first export\n"; return 7; }
+    server.Stop();
+    settings.host = "127.0.0.1:" + std::to_string(reconnect.port());
+    bridge.ApplyConnectionSettings(settings);
+    bridge.SetConnectRequested(true);
+    if (!WaitFor(std::chrono::seconds(5), [&] { return bridge.IsConnected(); },
+                 [&] { bridge.MainThreadTick(); }) || !run_blocks(240)) return 7;
+    const auto raw2 = bridge.GetMultitrackCaptureDirectory();
+    bridge.SetRecordingRequested(false);
+    if (!WaitFor(std::chrono::seconds(5), [&] { return !bridge.IsWavStemExportActive(); },
+                 [&] { bridge.MainThreadTick(); })) return 7;
+    if (read(first) != bytes) { std::cerr << "Reconnect overwrote first stem\n"; return 7; }
+    const auto second = remote("_remote-seg2-");
+    if (second.empty() || raw1 == raw2 || stems != bridge.GetWavStemExportDirectory()) {
+      std::cerr << "Missing independent second segment\n";
+      return 7;
+    }
+    const auto second_bytes = read(second);
+    // Simulate a conflicting final WAV and a partial from another writer.
+    // A failed automatic export must not delete the unconverted RAW source.
+    const auto partial = fs::path(first.string() + ".partial");
+    std::ofstream(partial) << "other writer";
+    std::ofstream(first) << "existing stem";
+    auto collision = mrninjam::core::RemixStemExportOptions{};
+    collision.output_directory = stems.string();
+    collision.filename_timestamp = stems.filename().string().substr(10, 15);
+    collision.filename_scope = "remote";
+    collision.include_local_tracks = false;
+    collision.use_output_directory_directly = true;
+    collision.track_number_offset = 3;
+    collision.preserve_session_directory = false;
+    mrninjam::core::RemixStemExporter exporter;
+    if (!exporter.Start(raw1, collision)) return 7;
+    exporter.Wait();
+    if (read(first) != "existing stem" || read(partial) != "other writer" ||
+        !fs::exists(fs::path(raw1) / "clipsort.log") || exporter.GetProgress().succeeded) {
+      std::cerr << "Conflicting automatic export damaged existing files\n";
+      return 7;
+    }
+    fs::remove(partial);
+    fs::remove(first);
+    fs::remove(second);
+    const auto repairs = mrninjam::core::ScanInterruptedTakes(recordings_root.string());
+    for (const auto& repair : repairs) {
+      for (const auto& raw : repair.raw_directories) {
+        if (!exporter.Start(raw, repair.options)) return 7;
+        exporter.Wait();
+      }
+    }
+    if (read(first) != bytes || read(second) != second_bytes || second_bytes.empty()) {
+      std::cerr << "Recovery did not reproduce both segments\n";
+      return 7;
+    }
+  }
+  return 0;
+}
+
+int main(int argc, char** argv) {
   if (!CheckLoopTransport()) {
     std::cerr << "Session loop transport mismatch\n";
     return 5;
@@ -595,6 +739,15 @@ int main() {
     return 3;
   }
   report_phase("initial-connect");
+  if (argc == 2) {
+    const auto result = CheckRecordingLoopback(std::string(argv[1]) == "voice",
+                                                server, bridge, settings, recordings_root);
+    bridge.SetRecordingRequested(false);
+    bridge.Deactivate();
+    secondary_bridge.Deactivate();
+    if (!result) std::filesystem::remove_all(recordings_root);
+    return result;
+  }
 
   secondary_bridge.MainThreadTick();
   if (secondary_bridge.HasSessionProposalSyncedForConnection()) {
@@ -643,6 +796,12 @@ int main() {
       report_phase("worker-saturation-start");
     }
     if (block == 2100) {
+      // Before the variable-size phase there are only two 128-frame Voice
+      // channels. Keep the original low-latency ceiling for those callbacks.
+      if (bridge.GetRealtimePipelineDiagnostics().voice_peak_queued_packets > 4U) {
+        std::cerr << "Excess Voice backlog at 128 frames\n";
+        return 11;
+      }
       bridge.SetRealtimeWorkerPausedForTesting(false);
       report_phase("worker-saturation-end");
     }
@@ -740,9 +899,8 @@ int main() {
         return secondary_bridge.IsMultitrackCaptureActive();
       }, tick_both)) return 5;
   secondary_bridge.SetRecordingRequested(false);
-  if (!WaitFor(std::chrono::seconds(2), [&] {
-        return !secondary_bridge.IsMultitrackCaptureActive();
-      }, tick_both)) return 5;
+  // Stop must retire the archive without waiting for the next UI tick.
+  if (secondary_bridge.IsMultitrackCaptureActive()) return 5;
   secondary_bridge.SetMultitrackCaptureEnabled(false);
   double replay_peak = 0.0;
   for (int block = 0; block < 160; ++block) {
@@ -988,9 +1146,8 @@ int main() {
   }
   report_phase("trailing-overflow-drained");
 
-  // Leave current-generation PCM and control markers queued while the codec
-  // worker is stopped. Reconnect must discard them rather than feed them to
-  // the new connection's encoders.
+  // Output deselection must drain admitted packets even with a stalled worker.
+  const auto before_stop = bridge.GetRealtimePipelineDiagnostics().local_processed_frames;
   bridge.SetRealtimeWorkerPausedForTesting(true);
   for (int block = 0; block < 8; ++block) {
     const bool processed = bridge.ProcessAudio(input_ptrs.data(), input_ptrs.size(),
@@ -1004,7 +1161,22 @@ int main() {
     bridge.MainThreadTick();
   }
 
+  bridge.SetMultitrackCaptureEnabled(false);
+  bridge.SetWavStemExportEnabled(false);
+  if (bridge.IsMultitrackCaptureActive() ||
+      bridge.GetRealtimePipelineDiagnostics().local_processed_frames < before_stop + 8 * 128) {
+    std::cerr << "stalled capture failed to drain " << bridge.GetRealtimePipelineDiagnostics().local_processed_frames << "\n";
+    return 5;
+  }
+  // Leave unrecorded packets queued. The next connection must discard them.
+  for (int block = 0; block < 8; ++block) {
+    if (!bridge.ProcessAudio(input_ptrs.data(), input_ptrs.size(), output_left.data(),
+          output_right.data(), 128U, 1.0F, false, {true, true, position})) return 5;
+    position += 128.0 / 48000.0;
+  }
   bridge.SetConnectRequested(false);
+  bridge.SetMultitrackCaptureEnabled(true);
+  bridge.SetWavStemExportEnabled(true);
   const bool disconnected = WaitFor(std::chrono::seconds(3), [&] {
     return !bridge.IsConnected();
   }, [&] {
@@ -1121,7 +1293,8 @@ int main() {
   std::filesystem::path local_stem;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(recordings_root)) {
     if (entry.path().extension() != ".wav" ||
-        entry.path().parent_path() == playback_directory) continue;
+        entry.path().parent_path() == playback_directory ||
+        entry.path().parent_path() != original_stems) continue;
     const auto name = entry.path().filename().string();
     if (name.find("_remote-") != std::string::npos) remote_stem = entry.path();
     if (name.find("-local-") != std::string::npos) local_stem = entry.path();
@@ -1324,7 +1497,7 @@ int main() {
     return 10;
   }
   if (realtime.stale_local_frames == 0U || realtime.stale_local_markers == 0U ||
-      realtime.voice_peak_queued_packets > 4U) {
+      realtime.voice_peak_queued_packets > 10U) {
     std::cerr << "generation/pacing failure stale_frames="
               << realtime.stale_local_frames
               << " stale_markers=" << realtime.stale_local_markers

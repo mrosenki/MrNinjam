@@ -21,15 +21,47 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  
      WDL_String name;
  
-@@ -358,6 +364,7 @@
+@@ -343,8 +349,10 @@
+   RemoteDownload();
+   ~RemoteDownload();
+ 
++  void CloseArchive(bool complete);
++  bool Archiving() const { return m_fp != nullptr; }
+   void Close();
+-  void Open(NJClient *parent, unsigned int fourcc, bool forceToDisk);
++  void Open(NJClient *parent, unsigned int fourcc, bool forceToDisk, bool incoming=false);
+   void Write(const void *buf, int len);
+   void startPlaying(int force=0); // call this with 1 to make sure it gets played ASAP, or let RemoteDownload call it automatically
+ 
+@@ -357,7 +365,8 @@
+ 
  private:
    unsigned int m_fourcc;
-   NJClient *m_parent;
+-  NJClient *m_parent;
++  NJClient *m_parent=nullptr;
 +  FILE *m_session_fp = nullptr;
    FILE *m_fp;
    DecodeMediaBuffer *m_decbuf;
  };
-@@ -388,4 +395,10 @@
+@@ -373,21 +382,28 @@
+       Clear();
+     }
+ 
+-    void AddBlock(int attr, double blockstart, float *samples, int len, float *samples2=NULL);
+-    int GetBlock(WDL_HeapBuf **b, int *attr=NULL, double *startpos=NULL); // return 0 if got one, 1 if none avail
++    void AddBlock(int attr, double blockstart, float *samples, int len, float *samples2=NULL, std::uint64_t take=0);
++    int GetBlock(WDL_HeapBuf **b, int *attr=NULL, double *startpos=NULL, std::uint64_t *take=NULL); // return 0 if got one, 1 if none avail
+     void DisposeBlock(WDL_HeapBuf *b);
+ 
+     typedef struct
+     {
+       int attr;
+       double startpos;
++      std::uint64_t take;
+     } AttrStruct;
+ 
+     void Clear()
+     {
        m_emptybufs.Empty(true);
        m_emptybufs_attr.Empty(true);
 -      m_samplequeue.Empty(true);
@@ -41,7 +73,9 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
 +      }
 +      m_samplequeue.Empty(false);
      }
-@@ -405,6 +412,7 @@
+ 
+ //  private:
+@@ -405,6 +421,7 @@
    ~Local_Channel();
  
    int channel_idx;
@@ -49,7 +83,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  
    int src_channel; // 0 or 1 etc.. &1024 = stereo!
    int bitrate;
-@@ -436,6 +444,7 @@
+@@ -436,6 +453,7 @@
  
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
    I_NJEncoder  *m_enc;
@@ -57,7 +91,28 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
    int m_enc_bitrate_used;
    int m_enc_nch_used;
    Net_Message *m_enc_header_needsend;
-@@ -614,6 +623,12 @@
+@@ -447,6 +465,20 @@
+   double m_curwritefile_writelen;
+   double m_curwritefile_curbuflen;
+   WaveWriter *m_wavewritefile;
++
++  void FinishArchiveClip(bool complete, bool &incomplete)
++  {
++#ifndef NJCLIENT_NO_XMIT_SUPPORT
++    // Preserve any complete pages still below the upload threshold. Never
++    // advance or flush the network codec to manufacture a recording boundary.
++    if (!complete && m_curwritefile.Archiving() && m_enc && m_enc->Available()>0)
++      m_curwritefile.Write(m_enc->Get(),m_enc->Available());
++#endif
++    m_curwritefile.CloseArchive(complete);
++    if (m_wavewritefile && !m_wavewritefile->Finish()) incomplete=true;
++    delete m_wavewritefile;
++    m_wavewritefile=nullptr;
++  }
+ 
+   //DecodeState too, eventually
+ };
+@@ -614,6 +646,12 @@
    ChatMessage_User=0;
    ChannelMixer=0;
    ChannelMixer_User=0;
@@ -70,21 +125,35 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  
    waveWrite=0;
  #ifndef NJCLIENT_NO_XMIT_SUPPORT
-@@ -692,6 +707,13 @@
+@@ -682,7 +720,7 @@
+     va_start(ap,fmt);
+ 
+     m_log_cs.Enter();
+-    if (m_logFile) vfprintf(m_logFile,fmt,ap);
++    if (m_logFile && vfprintf(m_logFile,fmt,ap)<0) archiveIncomplete=true;
+     m_log_cs.Leave();
+ 
+     va_end(ap);
+@@ -692,10 +730,17 @@
  
  }
  
 +void NJClient::FlushLogFile()
 +{
 +  m_log_cs.Enter();
-+  if (m_logFile) fflush(m_logFile);
++  if (m_logFile && fflush(m_logFile)) archiveIncomplete=true;
 +  m_log_cs.Leave();
 +}
 +
  void NJClient::SetLogFile(char *name)
  {
    m_log_cs.Enter();
-@@ -746,6 +768,8 @@
+-  if (m_logFile) fclose(m_logFile);
++  if (m_logFile && fclose(m_logFile)) archiveIncomplete=true;
+   m_logFile=0;
+   if (name && *name)
+   {
+@@ -746,6 +791,8 @@
    m_bpi=bpi;
    m_beatinfo_updated=1;
    m_misc_cs.Leave();
@@ -93,7 +162,19 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  }
  
  
-@@ -951,7 +975,26 @@
+@@ -873,9 +920,9 @@
+   for (x = 0; x < m_locchannels.GetSize(); x ++) 
+   {
+     Local_Channel *c=m_locchannels.Get(x);
+-    delete c->m_wavewritefile;
+-    c->m_wavewritefile=0;
++    c->FinishArchiveClip(false,archiveIncomplete);
+     c->m_curwritefile.Close();
++    c->m_need_header=true;
+ 
+ #ifndef NJCLIENT_NO_XMIT_SUPPORT
+     delete c->m_enc;
+@@ -951,7 +998,26 @@
    return 0;
  }
  
@@ -121,7 +202,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  {
    WDL_HeapBuf *p=0;
    while (!m_wavebq->GetBlock(&p))
-@@ -1144,7 +1187,18 @@
+@@ -1144,7 +1210,18 @@
                        theuser->channels[cid].next_ds[1]=0;
  //                      OutputDebugString("channel flags changed, flushing sources\n");
                      }
@@ -140,7 +221,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  
                      if (!(theuser->channels[cid].flags&4))
                      {
-@@ -1217,6 +1271,9 @@
+@@ -1217,6 +1294,9 @@
                for (x = 0; x < m_remoteusers.GetSize() && strcmp((theuser=m_remoteusers.Get(x))->name.Get(),dib.username); x ++);
                if (x < m_remoteusers.GetSize() && dib.chidx >= 0 && dib.chidx < MAX_USER_CHANNELS)
                {              
@@ -150,12 +231,54 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
                  //printf("Getting interval for %s, channel %d\n",dib.username,dib.chidx);
                  if (!memcmp(dib.guid,zero_guid,sizeof(zero_guid)))
                  {
-@@ -1338,3 +1395,4 @@
+@@ -1237,7 +1317,7 @@
+                   if (config_debug_level>1) printf("RECV BLOCK %s\n",guidtostr_tmp(dib.guid));
+                   RemoteDownload *ds=new RemoteDownload;
+                   memcpy(ds->guid,dib.guid,sizeof(ds->guid));
+-                  ds->Open(this,dib.fourcc,!!(theuser->channels[dib.chidx].flags&4));
++                  ds->Open(this,dib.fourcc,!!(theuser->channels[dib.chidx].flags&4),true);
+ 
+                   ds->playtime=(theuser->channels[dib.chidx].flags&2)?LIVE_PREBUFFER:config_play_prebuffer;
+                   ds->chidx=dib.chidx;
+@@ -1285,6 +1365,7 @@
+                     }
+                     if (diw.flags & 1)
+                     {
++                      ds->CloseArchive(true);
+                       delete ds;
+                       m_downloads.Delete(x);
+                     }
+@@ -1337,12 +1418,14 @@
+ 
                          // add to this channel's session list
                          theuser->channels[chanidx].AddSessionInfo(guid,st,len);
 +                        ++SessionRevision;
                          theuser->last_session_pos=st+len;
-@@ -1420,7 +1477,13 @@
+                         theuser->last_session_pos_updtime=time(NULL);
+ 
+                         char guidstr[64];
+                         guidtostr(guid,guidstr);
+-                        writeLog("sessionlog %s \"%s\" %d \"%s\" %.10f %.10f\n",guidstr,theuser->name.Get(),chanidx,theuser->channels[chanidx].name.Get(),st,len);
++                        if (pendingRemoteLogs.erase(guidstr))
++                          writeLog("sessionlog %s \"%s\" %d \"%s\" %.10f %.10f\n",guidstr,theuser->name.Get(),chanidx,theuser->channels[chanidx].name.Get(),st,len);
+                       }
+                     }
+                   }
+@@ -1393,6 +1476,13 @@
+     }
+   }
+ 
++  return RunEncoder(pipeline) && wantsleep;
++}
++
++// Stop may drain already admitted local blocks without polling the network.
++int NJClient::RunEncoder(std::unique_lock<std::mutex>* pipeline)
++{
++  int wantsleep=1;
+ #ifndef NJCLIENT_NO_XMIT_SUPPORT
+   int u;
+   for (u = 0; u < m_locchannels.GetSize(); u ++)
+@@ -1420,7 +1510,14 @@
  #endif
      
      double blockstarttime=0.0;
@@ -166,11 +289,18 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
 +    lc->m_bq.m_cs.Enter();
 +    int pending = lc->m_bq.m_samplequeue.GetSize() / 2;
 +    lc->m_bq.m_cs.Leave();
-+    while (pending-- > 0 && !lc->m_bq.GetBlock(&p,&block_nch,&blockstarttime))
++    std::uint64_t take=0;
++    while (pending-- > 0 && !lc->m_bq.GetBlock(&p,&block_nch,&blockstarttime,&take))
      {
        wantsleep=0;
        if (lc->channel_idx >= m_max_localch)
-@@ -1451,7 +1514,14 @@
+@@ -1448,10 +1545,20 @@
+       }
+       else if (p)
+       {
++        // Never append a later take or post-stop block to this stream.
++        if (take != archiveTake && (lc->m_curwritefile.Archiving() || lc->m_wavewritefile))
++          lc->FinishArchiveClip(false,archiveIncomplete);
          // encode data
          if (!lc->m_enc)
          {
@@ -186,7 +316,33 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
          }
  
          if (lc->m_need_header)
-@@ -1510,6 +1580,7 @@
+@@ -1461,12 +1568,11 @@
+             WDL_RNG_bytes(lc->m_curwritefile.guid,sizeof(lc->m_curwritefile.guid));
+             char guidstr[64];
+             guidtostr(lc->m_curwritefile.guid,guidstr);
+-            if (!(lc->flags&4)) writeLog("local %s %d%s\n",guidstr,lc->channel_idx,(lc->flags&2)?"v":"");
+-            if (config_savelocalaudio>0) 
++            if (config_savelocalaudio>0 && take && take==archiveTake)
+             {
+               lc->m_curwritefile.Open(this,NJ_ENCODER_FMT_TYPE,false);
+-              if (lc->m_wavewritefile) delete lc->m_wavewritefile;
+-              lc->m_wavewritefile=0;
++              if (lc->m_curwritefile.Archiving() && !(lc->flags&4))
++                writeLog("local %s %d%s\n",guidstr,lc->channel_idx,(lc->flags&2)?"v":"");
+               if (config_savelocalaudio>1)
+               {
+                 WDL_String fn;
+@@ -1481,7 +1587,8 @@
+                 fn.Append(guidstr);
+                 fn.Append(".wav");
+ 
+-                lc->m_wavewritefile=new WaveWriter(fn.Get(),24,block_nch,m_srate);
++                lc->m_wavewritefile=new WaveWriter(fn.Get(),24,block_nch,m_srate,0);
++                if (!lc->m_wavewritefile->Status()) archiveIncomplete=true;
+               }
+             }
+ 
+@@ -1510,6 +1617,7 @@
                lc->m_wavewritefile->WriteFloatsNI(ps,0,sz,2);
              }
  
@@ -194,7 +350,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
              lc->m_enc->Encode((float*)p->Get(),sz,1,block_nch>1 ? sz:0);
              lc->m_curwritefile_writelen+=sz;
            }
-@@ -1558,7 +1629,10 @@
+@@ -1558,7 +1666,10 @@
          if (lc->m_enc)
          {
            // finish any encoding
@@ -206,13 +362,23 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  
            // send any final message, with the last one with a flag 
            // saying "we're done"
-@@ -1620,22 +1694,16 @@
+@@ -1614,28 +1725,25 @@
+               char *p=tmp;
+               while (*p) { if (*p == '\"') *p = '\''; p++; }
+ 
+-              writeLog("localsessionlog %s \"%s\" %d \"%s\" %.10f %.10f\n",guidstr,"local",lc->channel_idx,tmp,lc->m_curwritefile_starttime,lc->m_curwritefile_writelen/(double)m_srate);
++              if (lc->m_curwritefile.Archiving())
++                writeLog("localsessionlog %s \"%s\" %d \"%s\" %.10f %.10f\n",guidstr,"local",lc->channel_idx,tmp,lc->m_curwritefile_starttime,lc->m_curwritefile_writelen/(double)m_srate);
+ 
+               ChatMessage_Send("SESSION",guidstr,idxstr,offslenstr);
              }
++            else if (lc->m_curwritefile.Archiving()) archiveIncomplete=true;
            }
  
 -          //delete m_enc;
 -        //  m_enc=0;
 -          if (lc->m_enc_nch_used != ((lc->src_channel&1024)?2:1))
++          lc->FinishArchiveClip(true,archiveIncomplete);
 +          const int channels = (lc->src_channel & 1024) ? 2 : 1;
 +          const bool keep = lc->m_enc_rate_used == m_srate && lc->m_enc_nch_used == channels &&
 +              lc->m_enc_bitrate_used == encoderBitrate(lc->bitrate, channels);
@@ -235,7 +401,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
          }
          lc->m_need_header=true;
          lc->m_curwritefile_writelen=0.0;
-@@ -1910,7 +1978,7 @@
+@@ -1910,7 +2018,7 @@
            if (m_issoloactive) muteflag = !(user->solomask & (1<<ch));
            else muteflag=(user->mutedmask & (1<<ch)) || user->muted;
  
@@ -244,7 +410,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
              user->volume*user->channels[ch].volume,lpan,
                outbuf,user->channels[ch].out_chan_index + m_remote_chanoffs,len,srate,outnch,offset,decay,isPlaying,isSeek,cursessionpos);
          }
-@@ -2120,7 +2188,7 @@
+@@ -2120,7 +2228,7 @@
  
  
  
@@ -253,7 +419,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
                              bool muted, float vol, float pan, float **outbuf, int out_channel, 
                              int len, int srate, int outnch, int offs, double vudecay,
                              bool isPlaying, bool isSeek, double playPos)
-@@ -2304,7 +2372,7 @@
+@@ -2304,7 +2412,7 @@
      float *sptr=chan->decode_codec->Get();
  
      // process VU meter, yay for powerful CPUs
@@ -262,7 +428,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
      {
        float *p=sptr;
        int l=(needed)*srcnch;
-@@ -2353,20 +2421,44 @@
+@@ -2353,20 +2461,44 @@
  
        float lvol=vol;
        float *tmpbuf[2]={outbuf[idx]+offs,use_nch > 1 ? (outbuf[idx+1]+offs) : 0};
@@ -321,7 +487,7 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
      }
  
      // advance the queue
-@@ -2399,7 +2491,7 @@
+@@ -2399,7 +2531,7 @@
          writeUserChanLog("v",user,userchan,chanidx);
      }
      if (sessionmode || (chan && chan->decode_codec && (chan->decode_fp||chan->decode_buf))) 
@@ -330,7 +496,32 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
          isPlaying,false,playPos + len_out/(double)srate);
    }
  }
-@@ -2851,12 +2943,34 @@
+@@ -2410,6 +2542,7 @@
+   if (!chan || !chan->ds) return;
+ 
+   guidtostr(chan->ds->guid,guidstr);
++  if (!pendingRemoteLogs.erase(guidstr)) return;
+   char tmp[1024],tmp2[1024],*p;
+   lstrcpyn_safe(p=tmp,user->name.Get(),sizeof(tmp));
+   while (*p) { if (*p == '\"') *p = '\''; p++; }
+@@ -2687,6 +2820,7 @@
+   if (x < m_locchannels.GetSize())
+   {
+     bool spoo=m_locchannels.Get(x)->solo;
++    m_locchannels.Get(x)->FinishArchiveClip(false,archiveIncomplete);
+     delete m_locchannels.Get(x);
+     m_locchannels.Delete(x);
+ 
+@@ -2754,6 +2888,8 @@
+   if (setbitrate) c->bitrate=bitrate;
+   if (setbcast) c->broadcasting=broadcast;
+   if (setoutch) c->out_chan_index=outch;
++  if (setflags && ((c->flags ^ flags)&6))
++    c->FinishArchiveClip(false,archiveIncomplete);
+   if (setflags) c->flags=flags;
+   m_locchan_cs.Leave();
+ }
+@@ -2851,12 +2987,34 @@
        if (!ch && idx > mv) break;
  
        if (ch)
@@ -366,44 +557,110 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
  }
  
  void NJClient::SetWorkDir(char *path)
-@@ -2951,3 +3065,3 @@
+@@ -2949,7 +3107,7 @@
+ void RemoteUser_Channel::AddSessionInfo(const unsigned char *guid, double st, double len)
+ {
    if (st<0.0 || len < 0.2) return;
 -  const double min_length=0.05;
 +  const double min_length=1.e-7; // Keep short tails, discard rounding noise.
    const int max_entries=65536;
-@@ -2974,3 +3088,3 @@
+ 
+   // todo: binary search?
+@@ -2972,7 +3130,7 @@
+     {
+       if (st+len <= prev->start_time + prev->length-min_length)
        {
 -        ChannelSessionInfo *ns=new ChannelSessionInfo(guid,st+len,prev->start_time+prev->length - (st+len));
 +        ChannelSessionInfo *ns=new ChannelSessionInfo(prev->guid,st+len,prev->start_time+prev->length - (st+len));
          ns->offset = prev->offset + (ns->start_time-prev->start_time);
-@@ -3030,6 +3144,8 @@
+         sessioninfo.Insert(x,ns);
  
+@@ -3028,10 +3186,33 @@
+   Close();
+ }
+ 
++// Detach only the permanent writer. Close() also publishes decoder state
++// and closes the independent Session cache, so it cannot implement Stop.
++void RemoteDownload::CloseArchive(bool complete)
++{
++  if (!m_fp) return;
++  if (fclose(m_fp) || !complete) m_parent->archiveIncomplete=true;
++  m_fp=nullptr;
++}
++
++void NJClient::CloseArchiveWriters()
++{
++  for (int i=0; i<m_locchannels.GetSize(); ++i)
++  {
++    Local_Channel *lc=m_locchannels.Get(i);
++    lc->FinishArchiveClip(false,archiveIncomplete);
++  }
++  for (int i=0; i<m_downloads.GetSize(); ++i)
++    m_downloads.Get(i)->CloseArchive(false);
++  if (!pendingRemoteLogs.empty()) archiveIncomplete=true;
++  pendingRemoteLogs.clear();
++}
++
  void RemoteDownload::Close()
  {
+-  if (m_fp) fclose(m_fp);
+-  m_fp=0;
 +  if (m_session_fp) fclose(m_session_fp);
 +  m_session_fp=nullptr;
-   if (m_fp) fclose(m_fp);
-   m_fp=0;
++  CloseArchive(false);
    startPlaying(1);
-@@ -3047,7 +3163,13 @@
+   if (m_decbuf)
+   {
+@@ -3041,13 +3222,21 @@
+ 
+ }
+ 
+-void RemoteDownload::Open(NJClient *parent, unsigned int fourcc, bool forceToDisk)
++void RemoteDownload::Open(NJClient *parent, unsigned int fourcc, bool forceToDisk, bool incoming)
+ {    
+   m_parent=parent;
    Close();
    m_fp=0;
-   m_decbuf=new DecodeMediaBuffer;
+-  m_decbuf=new DecodeMediaBuffer;
 -  if (!m_decbuf || !parent || parent->config_savelocalaudio>0 || forceToDisk) 
++  m_fourcc=fourcc;
++  m_decbuf=incoming ? new DecodeMediaBuffer : nullptr;
 +  // Session playback and archival recording have independent lifetimes.
 +  if (forceToDisk && parent && parent->OpenSessionClip)
 +  {
 +    m_session_fp=parent->OpenSessionClip(parent->SessionClipUser,guid);
 +    if (!m_session_fp) parent->SessionWriteFailed=true;
 +  }
-+  if (parent && (parent->config_savelocalaudio>0 || (forceToDisk && !parent->OpenSessionClip)))
++  if (parent && parent->config_savelocalaudio>0 &&
++      (!incoming || parent->archiveAdmission.load(std::memory_order_acquire)))
    {
      WDL_String s;
      parent->makeFilenameFromGuid(&s,guid);
-@@ -3112,6 +3234,16 @@
+@@ -3059,8 +3248,14 @@
+     s.Append(".");
+     s.Append(buf);
+ 
+-    m_fourcc=fourcc;
+     m_fp=fopenUTF8(s.Get(),"wb");
++    if (!m_fp) parent->archiveIncomplete=true;
++    else if (incoming)
++    {
++      char id[64];
++      guidtostr(guid,id);
++      parent->pendingRemoteLogs.insert(id);
++    }
+   }
+ }
+ 
+@@ -3112,11 +3307,21 @@
  
  void RemoteDownload::Write(const void *buf, int len)
  {
+-  if (m_fp)
+-  {
+-    fwrite(buf,1,len,m_fp);
+-    fflush(m_fp);
+-  }
 +  if (m_session_fp && len>0)
 +  {
 +    if (fwrite(buf,1,len,m_session_fp)!=(size_t)len || fflush(m_session_fp))
@@ -414,13 +671,52 @@ diff --git a/ninjam/njclient.cpp b/ninjam/njclient.cpp
 +    }
 +    else m_parent->SessionBytes+=len;
 +  }
-   if (m_fp)
++  // Only incoming transfers have a decoder buffer. Local blocks carry their own take.
++  if (m_fp && m_decbuf && !m_parent->archiveAdmission.load(std::memory_order_acquire))
++    CloseArchive(false);
++  if (m_fp && len>0 && (fwrite(buf,1,len,m_fp)!=(size_t)len || fflush(m_fp)))
++    CloseArchive(false);
+   if (m_decbuf)
    {
-     fwrite(buf,1,len,m_fp);
+     m_decbuf->Write(buf,len);
+@@ -3145,7 +3350,7 @@
+ }
+ 
+ 
+-int BufferQueue::GetBlock(WDL_HeapBuf **b, int *attr, double *startpos) // return 0 if got one, 1 if none avail
++int BufferQueue::GetBlock(WDL_HeapBuf **b, int *attr, double *startpos, std::uint64_t *take) // return 0 if got one, 1 if none avail
+ {
+   m_cs.Enter();
+   if (m_samplequeue.GetSize()>1)
+@@ -3155,6 +3360,7 @@
+     if (oa && oa->GetSize() == sizeof(AttrStruct))
+     {
+       AttrStruct *as=(AttrStruct *)oa->Get();
++      if (take) *take=as->take;
+       if (attr)  *attr= as->attr;
+       if (startpos) *startpos = as->startpos;
+     }
+@@ -3182,7 +3388,7 @@
+ }
+ 
+ 
+-void BufferQueue::AddBlock(int attr, double startpos, float *samples, int len, float *samples2)
++void BufferQueue::AddBlock(int attr, double startpos, float *samples, int len, float *samples2, std::uint64_t take)
+ {
+   WDL_HeapBuf *mybuf=0;
+   if (len>0)
+@@ -3232,6 +3438,7 @@
+ 
+   as->attr=attr;
+   as->startpos=startpos;
++  as->take=take;
+ 
+   m_samplequeue.Add(mybuf);
+   m_samplequeue.Add(attrbuf);
 diff --git a/ninjam/njclient.h b/ninjam/njclient.h
 --- a/ninjam/njclient.h
 +++ b/ninjam/njclient.h
-@@ -16,6 +16,14 @@
+@@ -16,6 +16,17 @@
      along with NINJAM; if not, write to the Free Software
      Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
@@ -431,11 +727,14 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
 +
 +#define MRNINJAM_NJCLIENT_REMOTE_CHANNEL_AUDIO_PATCH 1
 +#include <atomic>
++#include <cstdint>
++#include <string>
++#include <unordered_set>
 +#include <mutex>
  
  /*
  
-@@ -101,7 +109,8 @@
+@@ -101,7 +112,8 @@
    void Disconnect();
  
    // call Run() from your main (UI) thread
@@ -445,7 +744,7 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
  
    char *GetErrorStr() { return m_errstr.Get(); }
  
-@@ -157,6 +166,8 @@
+@@ -157,6 +169,8 @@
    float GetLocalChannelPeak(int ch, int whichch=-1);
    void SetLocalChannelProcessor(int ch, void (*cbf)(float *, int ns, void *), void *inst);
    void GetLocalChannelProcessor(int ch, void **func, void **inst);
@@ -454,7 +753,7 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
    void SetLocalChannelInfo(int ch, const char *name, bool setsrcch, int srcch, bool setbitrate, int bitrate, bool setbcast, bool broadcast, bool setoutch=false, int outch=0, bool setflags=false, int flags=0);
    char *GetLocalChannelInfo(int ch, int *srcch, int *bitrate, bool *broadcast, int *outch=0, int *flags=0);
    void SetLocalChannelMonitoring(int ch, bool setvol, float vol, bool setpan, float pan, bool setmute, bool mute, bool setsolo, bool solo);
-@@ -169,6 +180,7 @@
+@@ -169,6 +183,7 @@
  
    int IsASoloActive() { return m_issoloactive; }
  
@@ -462,11 +761,10 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
    void SetLogFile(char *name=NULL);
  
    void SetOggOutFile(FILE *fp, int srate, int nch, int bitrate=128);
-@@ -199,6 +211,27 @@
-   // return 0 if you want the default behavior
+@@ -200,6 +215,27 @@
    int (*ChannelMixer)(void *userData, float **inbuf, int in_offset, int innch, int chidx, float *outbuf, int len);
    void *ChannelMixer_User;
-+
+ 
 +  // Optional project integration hook. When installed, decoded remote audio is
 +  // delivered before the legacy remote volume/pan/output stage so a host can
 +  // build independent record and monitor lanes without decoding twice.
@@ -487,10 +785,26 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
 +  // intentionally distinct from authentication/connection status.
 +  void (*ServerTimingCallback)(void *userData, int bpm, int bpi);
 +  void *ServerTiming_User;
- 
++
    WDL_Mutex m_remotechannel_rd_mutex;
  
-@@ -260,7 +293,7 @@
+   bool is_likely_lobby() const {
+@@ -211,6 +247,14 @@
+ protected:
+   double output_peaklevel[2];
+ 
++  // Zero denotes audio admitted outside a take. The control thread owns
++  // transitions, including the encoder drain after admission closes.
++  std::atomic<std::uint64_t> archiveAdmission{0};
++  std::uint64_t archiveTake = 0;
++  bool archiveIncomplete = false;
++  std::unordered_set<std::string> pendingRemoteLogs;
++  int RunEncoder(std::unique_lock<std::mutex>* pipeline);
++  void CloseArchiveWriters();
+   void _reinit();
+ 
+   void makeFilenameFromGuid(WDL_String *s, unsigned char *guid);
+@@ -260,7 +304,7 @@
  
    WDL_PtrList<Local_Channel> m_locchannels;
  
@@ -499,7 +813,7 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
                      bool muted, float vol, float pan, float **outbuf, int out_channel, 
                      int len, int srate, int outnch, int offs, double vudecay, bool isPlaying, bool isSeek, double playPos);
  
-@@ -270,6 +303,7 @@
+@@ -270,6 +314,7 @@
    WDL_PtrList<RemoteDownload> m_downloads;
  
    WDL_HeapBuf tmpblock;
@@ -507,6 +821,44 @@ diff --git a/ninjam/njclient.h b/ninjam/njclient.h
  };
  
  
+diff --git a/WDL/wavwrite.h b/WDL/wavwrite.h
+--- a/WDL/wavwrite.h
++++ b/WDL/wavwrite.h
+@@ -92,12 +92,16 @@
+       return !!m_fp;
+     }
+ 
+-    ~WaveWriter()
++    // Modified by mrosenki for MrNinjam: report header and close failures.
++    ~WaveWriter() { Finish(); }
++
++    bool Finish()
+     {
+       if (m_fp)
+       {
+-        int bytelen=ftell(m_fp)-44;
+-        fseek(m_fp,0,SEEK_SET);
++        const long end=ftell(m_fp);
++        const bool valid=end>=44 && !ferror(m_fp) && !fseek(m_fp,0,SEEK_SET);
++        int bytelen=valid ? (int)(end-44) : 0;
+ 
+         // write header
+         fwrite("RIFF",1,4,m_fp);
+@@ -144,9 +148,12 @@
+           fwrite(&c,1,1,m_fp);
+         }                
+ 
+-        fclose(m_fp);
++        const bool ok=valid && !ferror(m_fp);
++        const int result=fclose(m_fp);
+         m_fp=0;
+-      }
++        return ok && !result;
++      }
++      return false;
+     }
+ 
+     const char *GetFileName() { return m_fn.Get(); }
 diff --git a/WDL/rng.cpp b/WDL/rng.cpp
 index e02dc2e..a87ffb8 100644
 --- a/WDL/rng.cpp

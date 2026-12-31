@@ -25,13 +25,29 @@ DAW and rescan. Linux builds may require the system Ogg and Vorbis runtime
 libraries. This test package has no installer and has not been production
 signed or notarized. Host or OS security checks may reject the plug-in.
 
+## 0.4.18 recording checklist
+
+Use disposable projects and synthetic signals. Check the version in both
+hosts. Record the OS, DAW, plugin format, sample rate and block size.
+
+- [ ] Send distinct tones before, during and after Record in Normal, Voice
+  Chat and Session. Stop mid-clip and at boundaries. Keep transmitting for
+  40 clips. Check closed RAW files for changes and listen for later tones.
+- [ ] Try RAW alone, stems alone, both and Session mix. Verify retained RAW
+  survives reopening. Check incomplete warnings and preserve any partials.
+- [ ] Seek, loop, punch in and stop the DAW transport. Confirm one take,
+  aligned WAVs, uninterrupted peer audio and Session replay after Record stops.
+- [ ] Repeat with two instances sharing a folder. Stop one, reconnect and
+  unload it. Verify the other still records and plays cached clips.
+  See the [detailed acceptance plan](RECORDING_0.4.18.md).
+
 ## 0.4.17 routing checklist
 
 Test on Windows, Linux or macOS in each format your DAW supports. Use a
 fresh instance first. Work on a copy of older projects because the switch
 from a single multichannel bus to stereo pairs may require repatching.
 
-- [ ] Confirm the header shows 0.4.17. Open **DAW I/O** and compare the
+- [ ] Confirm the header shows 0.4.18. Open **DAW I/O** and compare the
   eight input and output pairs with the buses enabled in the DAW. The DAW
   controls activation. An active bus can still be unpatched. If any pair
   is unreported, the header shows 16 for that direction.

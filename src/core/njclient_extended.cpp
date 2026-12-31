@@ -89,6 +89,7 @@ class SpscRing {
 };
 
 struct LocalPacket {
+  std::uint64_t take = 0;
   std::uint64_t timeline = 0U;
   std::uint64_t connection_generation = 0U;
   std::uint64_t interval_generation = 0U;
@@ -104,6 +105,7 @@ struct LocalPacket {
 };
 
 struct LocalMarker {
+  std::uint64_t take = 0;
   std::uint64_t timeline = 0U;
   std::uint64_t connection_generation = 0U;
   std::uint64_t interval_generation = 0U;
@@ -232,6 +234,9 @@ struct MrNinjamNJClient::RealtimeState {
   // Control calls take both locks in this order. Decoder workers take only
   // pipeline_mutex, which Run releases around private encoder operations.
   std::mutex control_mutex;
+  // A stopping control thread can take over the single local ring consumer.
+  // Lock order: control, handoff, pipeline. Audio never takes these locks.
+  std::mutex handoff_mutex;
   std::mutex pipeline_mutex;
   std::mutex path_mutex;
   mrninjam::core::SessionCache cache;
@@ -257,6 +262,7 @@ struct MrNinjamNJClient::RealtimeState {
   std::atomic_bool audio_enabled{false};
   std::atomic<int> normal_count{0};
   std::atomic<int> voice_count{0};
+  std::atomic<int> voice_block_frames{kPacketFrames};
   std::atomic<int> session_count{0};
   std::atomic<std::uint64_t> topology_generation{1U};
   std::atomic<std::uint64_t> connection_generation{1U};
@@ -318,6 +324,8 @@ struct MrNinjamNJClient::RealtimeState {
   // cannot unlink cached clips while one of these readers still owns a FILE.
   std::vector<SessionDecoder> preview_decoders;
 
+  std::atomic<bool> publishing_archive{false};
+  std::atomic<std::uint64_t> lost_archive{0};
   std::atomic<std::uint64_t> local_overflow{0U};
   std::atomic<std::uint64_t> published_local_timeline_end{0U};
   std::atomic<std::uint64_t> published_local_connection_generation{0U};
@@ -402,6 +410,7 @@ bool MrNinjamNJClient::PrepareAudio(std::size_t maximum_frame_count) {
   state.voice_first_schedule.store(std::numeric_limits<std::uint64_t>::max(),
       std::memory_order_relaxed);
   state.maximum_frames = maximum_frame_count;
+  state.voice_block_frames.store(kPacketFrames, std::memory_order_relaxed);
   const int mono_bytes = static_cast<int>(maximum_frame_count * sizeof(float));
   const int stereo_bytes = mono_bytes * 2;
   tmpblock.Resize(mono_bytes, false);
@@ -480,10 +489,50 @@ void MrNinjamNJClient::Disconnect() {
   PublishControlSnapshot();
 }
 
-void MrNinjamNJClient::SetWorkDir(char* path) {
+bool MrNinjamNJClient::BeginArchive(std::string directory, std::string log, int mode) {
   std::lock_guard<std::mutex> control(realtime_->control_mutex);
   std::lock_guard<std::mutex> pipeline(realtime_->pipeline_mutex);
-  NJClient::SetWorkDir(path);
+  if (config_savelocalaudio || directory.empty() || log.empty() || mode <= 0) return false;
+  archiveIncomplete = false;
+  NJClient::SetWorkDir(directory.data());
+  SetLogFile(log.data());
+  if (!m_logFile) {
+    NJClient::SetWorkDir(nullptr);
+    return false;
+  }
+  config_savelocalaudio = mode;
+  archiveAdmission.store(++archiveTake, std::memory_order_release);
+  return true;
+}
+
+bool MrNinjamNJClient::FinishArchive() {
+  StopArchiveAdmission();
+  auto& state = *realtime_;
+  std::lock_guard<std::mutex> control(state.control_mutex);
+  std::lock_guard<std::mutex> consumer(state.handoff_mutex);
+  std::unique_lock<std::mutex> pipeline(state.pipeline_mutex);
+  if (!config_savelocalaudio) return !archiveIncomplete;
+  // The single producer can be between admission and ring publication.
+  // Sequential ordering pairs this check with the producer's recheck.
+  while (state.publishing_archive.load()) std::this_thread::yield();
+  if (state.lost_archive.load() == archiveTake) archiveIncomplete = true;
+  // Drain a bounded snapshot even when the host has stopped callbacks.
+  // Do not poll the socket or manufacture a network clip boundary at Stop.
+  if (m_netcon) {
+    RunEncoder(&pipeline);
+    const auto queued = state.local.Count();
+    for (std::size_t i = 0; i < queued; i += 32) {
+      pipeline.unlock();
+      ProcessLocalHandoff();
+      pipeline.lock();
+      RunEncoder(&pipeline);
+    }
+  }
+  config_savelocalaudio = 0;
+  CloseArchiveWriters();
+  SetLogFile(nullptr);
+  NJClient::SetWorkDir(nullptr);
+  return !archiveIncomplete;
 }
 
 void MrNinjamNJClient::DeleteLocalChannel(int channel) {
@@ -624,7 +673,7 @@ std::uint64_t MrNinjamNJClient::GetServerTimingGeneration() const {
 void MrNinjamNJClient::AudioProc(
     float** input, int input_channels, float** output, int output_channels,
     int frames, int sample_rate, bool just_monitor, bool playing, bool seeked,
-    double session_position) {
+    double session_position, int host_frames) {
   if (frames <= 0 || output == nullptr || output_channels <= 0 || !realtime_)
     return;
   auto& state = *realtime_;
@@ -634,6 +683,8 @@ void MrNinjamNJClient::AudioProc(
     if (output[channel] != nullptr) std::fill_n(output[channel], frames, 0.0F);
   if (!state.prepared.load(std::memory_order_acquire) ||
       static_cast<std::size_t>(frames) > state.maximum_frames) return;
+  // Both spans of a loop wrap consume the same host block's Voice budget.
+  state.voice_block_frames.store(std::max(frames, host_frames), std::memory_order_relaxed);
   std::fill_n(state.metronome_scratch.data(), frames, 0.0F);
   sample_rate = std::max(1, sample_rate);
   state.sample_rate.store(sample_rate, std::memory_order_release);
@@ -777,8 +828,17 @@ void MrNinjamNJClient::AudioProc(
     const int segment_end = segment_start + segment_frames;
 
     if (input != nullptr) {
+      auto take = archiveAdmission.load();
+      if (take) {
+        state.publishing_archive.store(true);
+        if (archiveAdmission.load() != take) {
+          state.publishing_archive.store(false);
+          take = 0;
+        }
+      }
       if (interval_started || (transport_changed && block_offset == 0)) {
         LocalMarker marker;
+        marker.take = take;
         marker.timeline = state.audio_timeline + static_cast<std::uint64_t>(block_offset);
         marker.connection_generation = connection_generation;
         marker.interval_generation = state.interval_generation;
@@ -789,11 +849,14 @@ void MrNinjamNJClient::AudioProc(
         marker.seeked = seeked && block_offset == 0;
         marker.session_position = valid_position
             ? session_position + static_cast<double>(block_offset) / sample_rate : -1.0;
-        if (!state.local_markers.Push(marker))
+        if (!state.local_markers.Push(marker)) {
+          if (take) state.lost_archive.store(take);
           state.local_marker_overflow.fetch_add(1U, std::memory_order_relaxed);
+        }
       }
       for (int offset = 0; offset < segment_frames; offset += kPacketFrames) {
         LocalPacket packet;
+        packet.take = take;
         packet.timeline = state.audio_timeline + static_cast<std::uint64_t>(block_offset + offset);
         packet.connection_generation = connection_generation;
         packet.interval_generation = state.interval_generation;
@@ -810,13 +873,15 @@ void MrNinjamNJClient::AudioProc(
           if (input[channel] != nullptr)
             std::copy_n(input[channel] + block_offset + offset, packet.frames,
                 packet.samples[static_cast<std::size_t>(channel)].data());
-        if (!state.local.Push(packet))
+        if (!state.local.Push(packet)) {
+          if (take) state.lost_archive.store(take);
           state.local_overflow.fetch_add(static_cast<std::uint64_t>(packet.frames),
               std::memory_order_relaxed);
-        else
+        } else
           state.local_submitted.fetch_add(static_cast<std::uint64_t>(packet.frames),
               std::memory_order_relaxed);
       }
+      if (take) state.publishing_archive.store(false);
     }
 
     bool delivered = false;
@@ -1285,7 +1350,7 @@ void MrNinjamNJClient::ProcessLocalHandoff() {
         } else channel->m_curwritefile_curbuflen = 0.0;
         if (channel->bcast_active) {
           channel->m_bq.AddBlock(channels, 0.0, const_cast<float*>(left), count,
-              channels > 1 ? const_cast<float*>(right) : nullptr);
+              channels > 1 ? const_cast<float*>(right) : nullptr, control.take);
           channel->m_curwritefile_curbuflen += count;
         }
       }
@@ -1340,6 +1405,7 @@ void MrNinjamNJClient::ProcessLocalHandoff() {
     }
 
     LocalMarker packet_control;
+    packet_control.take = packet.take;
     packet_control.timeline = packet.timeline;
     packet_control.connection_generation = packet.connection_generation;
     packet_control.interval_generation = packet.interval_generation;
@@ -1455,43 +1521,56 @@ void MrNinjamNJClient::RenderLiveRemote() {
 
   const auto active_voice_channels = static_cast<std::size_t>(
       std::max(1, state.voice_count.load(std::memory_order_acquire)));
-  const bool voice_batch_has_room =
-      state.voice.Count() + active_voice_channels <= active_voice_channels * 2U;
-  for (int user_index = 0;
-       voice_batch_has_room && user_index < m_remoteusers.GetSize(); ++user_index) {
-    RemoteUser* user = m_remoteusers.Get(user_index);
-    if (user == nullptr) continue;
-    for (int channel_index = 0; channel_index < MAX_USER_CHANNELS; ++channel_index) {
-      const int mask = 1 << channel_index;
-      auto& channel = user->channels[channel_index];
-      if ((user->chanpresentmask & user->submask & mask) == 0 || (channel.flags & 2) == 0)
-        continue;
-      state.scratch_left.fill(0.0F);
-      state.scratch_right.fill(0.0F);
-      float* destination[2] = {state.scratch_left.data(), state.scratch_right.data()};
-      mixInChannel(user, user_index, channel_index, false, 1.0F, 0.0F,
-          destination, 0, kPacketFrames, sample_rate, 2, 0, 1.0, true, false, -1.0);
-      if (!HasSignal(state.scratch_left.data(), state.scratch_right.data(), kPacketFrames))
-        continue;
-      RemotePacket packet;
-      packet.topology_generation = topology;
-      packet.user = user_index;
-      packet.channel = channel_index;
-      packet.frames = kPacketFrames;
-      packet.channels = channel.ds && channel.ds->decode_codec &&
-          channel.ds->decode_codec->GetNumChannels() > 1 ? 2 : 1;
-      packet.output = channel.out_chan_index + m_remote_chanoffs;
-      packet.volume = user->volume * channel.volume;
-      packet.pan = std::clamp(user->pan + channel.pan, -1.0F, 1.0F);
-      packet.muted = user->muted || (user->mutedmask & mask) != 0;
-      packet.mode = PacketMode::kVoice;
-      packet.timeline = static_cast<std::int64_t>(
-          state.callback_sequence.load(std::memory_order_acquire));
-      std::copy_n(state.scratch_left.data(), kPacketFrames, packet.left.data());
-      std::copy_n(state.scratch_right.data(), kPacketFrames, packet.right.data());
-      if (!state.voice.Push(packet))
-        state.voice_overflow.fetch_add(1U, std::memory_order_relaxed);
+  // Supply one callback plus a packet of scheduling margin per channel.
+  // Play immediately even when the producer has not reached this ceiling.
+  const auto block_frames = static_cast<std::size_t>(
+      state.voice_block_frames.load(std::memory_order_relaxed));
+  const auto packets = (block_frames + kPacketFrames - 1U) / kPacketFrames;
+  const auto limit = std::max(active_voice_channels,
+      std::min(kVoiceBacklogLimit, active_voice_channels * (packets + 1U)));
+  // Refill up to one 512-frame block per worker pass. Bound the work even
+  // when the audio callback drains the queue concurrently.
+  const auto batches = std::min<std::size_t>(packets, 4U);
+  for (std::size_t batch = 0; batch < batches; ++batch) {
+    if (state.voice.Count() + active_voice_channels > limit) break;
+    bool produced = false;
+    for (int user_index = 0; user_index < m_remoteusers.GetSize(); ++user_index) {
+      RemoteUser* user = m_remoteusers.Get(user_index);
+      if (user == nullptr) continue;
+      for (int channel_index = 0; channel_index < MAX_USER_CHANNELS; ++channel_index) {
+        const int mask = 1 << channel_index;
+        auto& channel = user->channels[channel_index];
+        if ((user->chanpresentmask & user->submask & mask) == 0 || (channel.flags & 2) == 0)
+          continue;
+        state.scratch_left.fill(0.0F);
+        state.scratch_right.fill(0.0F);
+        float* destination[2] = {state.scratch_left.data(), state.scratch_right.data()};
+        mixInChannel(user, user_index, channel_index, false, 1.0F, 0.0F,
+            destination, 0, kPacketFrames, sample_rate, 2, 0, 1.0, true, false, -1.0);
+        if (!HasSignal(state.scratch_left.data(), state.scratch_right.data(), kPacketFrames))
+          continue;
+        produced = true;
+        RemotePacket packet;
+        packet.topology_generation = topology;
+        packet.user = user_index;
+        packet.channel = channel_index;
+        packet.frames = kPacketFrames;
+        packet.channels = channel.ds && channel.ds->decode_codec &&
+            channel.ds->decode_codec->GetNumChannels() > 1 ? 2 : 1;
+        packet.output = channel.out_chan_index + m_remote_chanoffs;
+        packet.volume = user->volume * channel.volume;
+        packet.pan = std::clamp(user->pan + channel.pan, -1.0F, 1.0F);
+        packet.muted = user->muted || (user->mutedmask & mask) != 0;
+        packet.mode = PacketMode::kVoice;
+        packet.timeline = static_cast<std::int64_t>(
+            state.callback_sequence.load(std::memory_order_acquire));
+        std::copy_n(state.scratch_left.data(), kPacketFrames, packet.left.data());
+        std::copy_n(state.scratch_right.data(), kPacketFrames, packet.right.data());
+        if (!state.voice.Push(packet))
+          state.voice_overflow.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
+    if (!produced) break;
   }
   m_users_cs.Leave();
   auto peak = state.voice_peak_depth.load(std::memory_order_relaxed);
@@ -1507,7 +1586,10 @@ void MrNinjamNJClient::CodecWorkerLoop() {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       continue;
     }
-    ProcessLocalHandoff();
+    {
+      std::lock_guard<std::mutex> consumer(state.handoff_mutex);
+      ProcessLocalHandoff();
+    }
     RenderLiveRemote();
     if (state.session_count.load(std::memory_order_acquire) > 0 &&
         !state.session_started.exchange(true, std::memory_order_acq_rel)) {

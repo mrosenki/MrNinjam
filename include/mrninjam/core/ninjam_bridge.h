@@ -692,8 +692,13 @@ class NinjamBridge {
   std::string saved_raw_directory_;
   bool take_started_mix_ = false;
   int take_local_stem_count_ = 0;
+  int take_archive_segment_ = 0;
   bool take_started_stem_export_ = false;
   bool multitrack_capture_active_ = false;
+  bool take_keep_raw_ = false;
+  bool take_export_stems_ = false;
+  bool archive_incomplete_ = false;
+  bool archive_start_failed_ = false;
   std::string multitrack_capture_directory_;
   std::string multitrack_capture_status_text_ = "Idle";
   std::string session_topic_;

@@ -369,6 +369,14 @@ if(MRNINJAM_ENABLE_TESTS)
   endif()
   add_test(NAME mrninjam_session_punch_test COMMAND mrninjam_session_punch_test)
 
+  add_executable(mrninjam_archive_lifecycle_test tests/archive_lifecycle_test.cpp)
+  target_link_libraries(mrninjam_archive_lifecycle_test PRIVATE mrninjam_ninjam_runtime)
+  target_include_directories(mrninjam_archive_lifecycle_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  if(MSVC)
+    target_compile_options(mrninjam_archive_lifecycle_test PRIVATE /Zc:strictStrings-)
+  endif()
+  add_test(NAME mrninjam_archive_lifecycle_test COMMAND mrninjam_archive_lifecycle_test)
+
   add_executable(mrninjam_connected_realtime_pipeline_test
     tests/connected_realtime_pipeline_test.cpp
   )
@@ -380,7 +388,10 @@ if(MRNINJAM_ENABLE_TESTS)
   add_test(NAME mrninjam_connected_realtime_pipeline_test
     COMMAND mrninjam_connected_realtime_pipeline_test
   )
-  set_tests_properties(mrninjam_connected_realtime_pipeline_test PROPERTIES
+  add_test(NAME mrninjam_voice_512_test COMMAND mrninjam_connected_realtime_pipeline_test voice)
+  add_test(NAME mrninjam_reconnect_stems_test COMMAND mrninjam_connected_realtime_pipeline_test reconnect)
+  set_tests_properties(mrninjam_connected_realtime_pipeline_test
+    mrninjam_voice_512_test mrninjam_reconnect_stems_test PROPERTIES
     TIMEOUT 30
   )
   add_test(NAME mrninjam_connected_realtime_callback_source_check

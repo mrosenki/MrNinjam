@@ -85,10 +85,26 @@ official binary release.
 
 ## Current preview and proposed milestones
 
-The current preview is 0.4.17. The next step is to check bus activation,
-mono and stereo routing, and project recall on Windows, Linux and macOS
-using the [routing checklist](TEST_BUILD.md#0417-routing-checklist).
-Track results by host and plugin format.
+**0.4.18 is under local review.** Stabilise the existing public feature set before
+expanding it. Follow the [recording and storage contract](RECORDING_RELIABILITY.md#storage-and-consent)
+and the [0.4.18 test plan](RECORDING_0.4.18.md). Host validation is pending. Later targets remain planned.
+
+| Proposed build | Required outcome |
+| --- | --- |
+| 0.4.18 | Stop closes admission to permanent capture. Drain eligible writes and release all take-owned writers before export or cleanup. |
+| 0.4.19 | Cover Record during transmission, late descriptors and partial clips. Prevent missing sources and out-of-window capture. Verify RAW placement in REAPER. |
+| 0.4.20 | Isolate concurrent instances, duplicated projects, exports and recovery. Prevent duplicate generated IDs and destructive incoming ID collisions. |
+| 0.4.21 | Correct existing WAV exports for overlaps, punch-ins and mode changes. Separate chronological capture from project-time reconstruction. |
+| 0.4.22 | Validate media, recovery and safe cleanup end to end. Retest native RAW import, including mixed modes and partial boundaries. |
+
+Insert extra patch builds as needed. No known loss, capture beyond consent,
+unsafe recovery or destructive cleanup may ship in the public baseline.
+Require synthetic regressions and hands-on cross-platform recording, long
+sessions, reconnects, [routing and recall](TEST_BUILD.md#0417-routing-checklist)
+including Reason 5/6 and 15/16, REAPER and Bitwig. Track host, OS, format
+and version. Complete privacy, security, licensing, packaging, documentation
+and [binary release checks](public_release_roadmap.md) for a reliable public
+0.4.x preview before feature expansion. Keep 1.0.0 as the production release.
 
 These targets describe priorities and may change with tester feedback.
 
@@ -96,17 +112,29 @@ These targets describe priorities and may change with tester feedback.
 | --- | --- |
 | **0.4.x** | Public preview, remote testing, stability and bug fixes |
 | **0.5.0** | Secure credential storage, connection usability and server management |
-| **0.6.0** | Session Mode testing, improvements and dedicated tutorials |
+| **0.6.0** | Recording Overview, Session Mode improvements and dedicated tutorials |
 | **0.7.0** | Realtime audio benchmarking, diagnostics and optimisation |
 | **0.8.0** | Companion server hosting application |
 | **0.9.0** | Release preparation, compatibility and performance testing |
 | **1.0.0** | Stable public release |
 | **1.x / experimental** | Direct peer-to-peer audio only if testing justifies it |
 
-Session Mode is already available for preview testing. The 0.6.0 milestone
-extends that work to mixed channel modes, seeking, loops and guided examples.
-Use 0.7.0 measurements of latency, reliability and audio quality to decide
-whether a direct connection would solve a demonstrated problem.
+### After the public reliability gate
+
+1. **0.5.0** keeps the connection and credential milestone. In parallel,
+   test DAW integration with synthetic media before committing to export UI.
+   Benchmark waveform summaries under concurrent recording and playback.
+2. **0.6 foundations** separate stable track and arrangement identity from
+   the live roster. Reuse the verified overlap resolver, existing playback
+   workers, routing and recording paths. Pin immutable source snapshots for
+   preview and export. Establish safe ownership across disconnect and restore.
+3. **0.6.x features** deliver the [Recording Overview](RECORDING_OVERVIEW.md)
+   incrementally, including storage transparency, selection, lightweight
+   waveforms, BWF and consolidated export, offline Session playback, optional
+   arrangement retention and guided examples. Validate each independently.
+4. **Later decisions** use 0.7.0 measurements of latency, reliability and
+   audio quality to decide whether direct connections solve a demonstrated
+   problem. Keep the server and production milestones above.
 
 ### Earlier integration milestones
 
@@ -360,10 +388,10 @@ difference between receiving clips and capturing a timeline performance.
   caches. Avoid following symlinks or junctions during cleanup.
 - [x] Use received encoded clips and the in-memory timeline index for playback.
   No playback-only clipsort.log is needed. Keep the recording destination
-  independent. When recording requires clips, preserve encoded data without
-  re-encoding and write sessionlog and localsessionlog alongside ordinary
-  records in the recording's clipsort.log. Do not archive the entire earlier
-  cache when recording starts. Define and test partial clip boundaries.
+  independent. Keep complete eligible encoded clips unchanged
+  and use standard sessionlog and localsessionlog records.
+- [ ] Verify partial boundaries and ensure Record never archives earlier
+  cached media implicitly. See the storage and consent contract above.
 - [x] Release playback files on disconnect after readers and writers stop.
   Retry safe cleanup after crashes. Warn on low space, unavailable drives,
   denied access or failed writes. Offer a location change without silently
@@ -376,9 +404,9 @@ difference between receiving clips and capturing a timeline performance.
 - [ ] Evaluate compact Remote Receive feedback for waiting, receiving, ready,
   playing and storage failure, with available timeline range and footer help.
   Avoid adding height to the strip.
-- [ ] Explore exporting already received performances before disconnect.
-  Consider an optional, dismissible warning only when unsaved performances
-  would be lost. Neither proposal is required for the playback fix.
+- [ ] In 0.6.x, retain available Session tracks across disconnect under the
+  overview lifecycle. Explicitly save or export selected cached material.
+  Current disconnect cleanup remains the baseline until that work ships.
 
 #### Validation and tutorial
 

@@ -1,0 +1,67 @@
+{
+  "reference": "REAPER 7.86 macOS, concatenate off. Observed item geometry from mixed fixture. Source IDs remapped and audio replaced with synthetic tones after import. No native re-import of replacement media.",
+  "rate": 48000,
+  "units": "frames, end exclusive, project origin zero",
+  "session": {
+    "local_00": [
+      {
+        "start": 480000,
+        "end": 576000,
+        "source_offset": 0,
+        "guid": "33333333333333333333333333333333"
+      }
+    ],
+    "Guest_00": [
+      {
+        "start": 480000,
+        "end": 504000,
+        "source_offset": 0,
+        "guid": "44444444444444444444444444444444"
+      },
+      {
+        "start": 504000,
+        "end": 552000,
+        "source_offset": 0,
+        "guid": "66666666666666666666666666666666"
+      },
+      {
+        "start": 552000,
+        "end": 576000,
+        "source_offset": 72000,
+        "guid": "44444444444444444444444444444444"
+      }
+    ]
+  },
+  "normal": {
+    "local_00": [
+      {
+        "start": 0,
+        "end": 96000,
+        "source_offset": 0,
+        "guid": "11111111111111111111111111111111"
+      },
+      {
+        "start": 192000,
+        "end": 288000,
+        "source_offset": 0,
+        "guid": "55555555555555555555555555555555"
+      }
+    ],
+    "local_01": [
+      {
+        "start": 288000,
+        "end": 384000,
+        "source_offset": 0,
+        "guid": "88888888888888888888888888888888"
+      }
+    ],
+    "Guest_00": [
+      {
+        "start": 288000,
+        "end": 384000,
+        "source_offset": 0,
+        "guid": "77777777777777777777777777777777"
+      }
+    ]
+  }
+}

@@ -6,11 +6,13 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The 0.4.17 development build includes the native rack, Live Send and
+The 0.4.18 development build includes the native rack, Live Send and
 [Session Mode playback independent of recording](docs/RECORDING_RELIABILITY.md#session-mode-playback).
 GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
 and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
-for installation and the [0.4.17 routing checklist](docs/TEST_BUILD.md#0417-routing-checklist) for feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
+for installation and the [recording checklist](docs/TEST_BUILD.md#0418-recording-checklist)
+for feedback. Stop can flag an unfinished RAW clip as incomplete. Keep the
+recording folder for recovery, even when WAV export succeeds. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
 currently offers the 0.2.19 tester prerelease. Its archives predate the native
 rack and the features described here.
 

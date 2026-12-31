@@ -1,0 +1,218 @@
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <map>
+#include <stdexcept>
+#include <string>
+#if defined(_WIN32)
+#include "mrninjam/platform/windows_upstream_compat.h"
+#endif
+// As in session_punch_test, exercise the pinned implementation's private
+// codec types directly. No socket, host, installed plugin or user audio.
+#include <ninjam/njclient.cpp>
+
+namespace {
+namespace fs = std::filesystem;
+using Files = std::map<fs::path, std::pair<std::string, fs::file_time_type>>;
+
+void Check(bool ok, const char* what) {
+  if (!ok) throw std::runtime_error(what);
+}
+
+Files Snapshot(const fs::path& root) {
+  Files files;
+  for (const auto& entry : fs::recursive_directory_iterator(root)) {
+    if (!entry.is_regular_file()) continue;
+    std::ifstream input(entry.path(), std::ios::binary);
+    Check(input.good(), "unreadable capture");
+    files[entry.path()] = {std::string(std::istreambuf_iterator<char>(input), {}),
+                           entry.last_write_time()};
+  }
+  return files;
+}
+
+struct Probe : NJClient {
+  explicit Probe(int flags) : mode(flags) {
+    m_netcon = new Net_Connection;
+    m_srate = 48000;
+    SetLocalChannelInfo(0, "Test", true, 0, true, 128, true, true, true, 0, true, flags);
+  }
+
+  void Begin(const fs::path& root) {
+    Check(fs::create_directory(root), "take exists");
+    auto path = root.string();
+    auto log = (root / "clipsort.log").string();
+    SetWorkDir(path.data());
+    SetLogFile(log.data());
+    Check(m_logFile != nullptr, "log open");
+    archiveIncomplete = false;
+    config_savelocalaudio = 2;
+    archiveAdmission.store(++archiveTake);
+  }
+
+  bool Stop() {
+    archiveAdmission.store(0);
+    if (m_netcon) RunEncoder(nullptr);
+    config_savelocalaudio = 0;
+    CloseArchiveWriters();
+    SetLogFile(nullptr);
+    SetWorkDir(nullptr);
+    return !archiveIncomplete;
+  }
+
+  void Queue(double position, bool begin, bool end) {
+    auto& queue = m_locchannels.Get(0)->m_bq;
+    if (begin && mode == 4) queue.AddBlock(0, position, nullptr, -1);
+    float samples[12000];
+    const double hz = archiveAdmission.load() ? 440.0 : 880.0;
+    for (int i = 0; i < 12000; ++i)
+      samples[i] = static_cast<float>(0.3 * std::sin(i * hz * 6.28318530718 / 48000));
+    queue.AddBlock(1, 0, samples, 12000, nullptr, archiveAdmission.load());
+    if (end) queue.AddBlock(0, 0, nullptr, 0);
+  }
+
+  void Local(const fs::path& root) {
+    const auto take = root / "first";
+    Begin(take);
+    Queue(0, true, true);
+    Check(Stop() && Stop(), "queued complete clip or repeated Stop failed");
+    const auto saved = Snapshot(take);
+    Check(saved.size() == 3, "expected log, optional WAV and OGG");
+    for (const auto& [path, data] : saved) {
+      if (path.extension() == ".wav") Check(data.first.size() == 44+3*12000, "WAV length");
+      else if (path.extension() != ".log") {
+        const std::string bos("\x01vorbis", 7);
+        Check(data.first.find(bos) != std::string::npos &&
+              data.first.find(bos) == data.first.rfind(bos), "chained OGG");
+        std::unique_ptr<I_NJDecoder> decoder(CreateNJDecoder());
+        const int size = static_cast<int>(data.first.size());
+        std::memcpy(decoder->DecodeGetSrcBuffer(size), data.first.data(), size);
+        decoder->DecodeWrote(size);
+        Check(decoder->Available() >= 11900 && decoder->Available() <= 12100, "decoded length");
+        double inside = 0, outside = 0;
+        for (int i = 0; i < decoder->Available(); ++i) {
+          const double phase = i * 440.0 * 6.28318530718 / 48000;
+          inside += decoder->Get()[i] * std::sin(phase);
+          outside += decoder->Get()[i] * std::sin(phase * 2);
+        }
+        Check(inside > 1200 && std::abs(outside) < 15, "wrong recorded marker");
+        Check(saved.at(take / "clipsort.log").first.find(path.stem().string()) !=
+              std::string::npos, "missing GUID");
+      }
+    }
+    for (int i = 1; i <= 40; ++i) {
+      Queue(i, true, true);
+      RunEncoder(nullptr);
+    }
+    Check(saved == Snapshot(take), "post-stop transmission changed saved media");
+    Queue(42, true, true);  // Unrecorded block stalled across the next Start.
+    const auto partial = root / "partial";
+    Begin(partial);
+    Queue(43, true, false);
+    RunEncoder(nullptr);
+    Check(!Stop(), "unfinished encoder reported success");
+    const auto frozen = Snapshot(partial);
+    Check(frozen.size() == 3, "old queued audio entered new take");
+    Begin(root / "next");
+    Queue(43, false, true);
+    Queue(44, true, true);
+    Check(Stop(), "new take failed");
+    Check(Snapshot(root / "next").size() == 3, "clip tail leaked across restart");
+    Check(frozen == Snapshot(partial) && saved == Snapshot(take), "old take mutated");
+  }
+
+  void Retire(const fs::path& root, int transition) {
+    Begin(root);
+    Queue(0, true, false);
+    RunEncoder(nullptr);
+    if (transition == 0) DeleteLocalChannel(0);
+    if (transition == 1)
+      SetLocalChannelInfo(0, "Test", true, 0, true, 128, true, true, true, 0, true, mode ^ 2);
+    if (transition == 2) Disconnect();
+    FlushLogFile();
+    const auto files = Snapshot(root);
+    Check(!Stop() && files.size() == 3, "retired partial clip reported success");
+    Check(Snapshot(root) == files, "retired writer still active");
+  }
+
+  void Failure(const fs::path& root) {
+    Begin(root);
+    config_savelocalaudio = 1;
+    for (const auto& entry : fs::directory_iterator(root))
+      if (entry.is_directory()) fs::remove(entry.path());
+    Queue(0, true, true);
+    Check(!Stop(), "failed RAW open reported success");
+    Check(Snapshot(root).size() == 1, "unexpected media after failed open");
+  }
+
+  void Incoming(const fs::path& root) {
+    auto cache = (root / "playback.ogg").string();
+    SessionClipUser = cache.data();
+    OpenSessionClip = [](void* path, const unsigned char*) {
+      return std::fopen(static_cast<char*>(path), "wb");
+    };
+    Begin(root / "received");
+    auto* download = new RemoteDownload;
+    m_downloads.Add(download);
+    download->guid[0] = 9;
+    download->Open(this, NJ_ENCODER_FMT_TYPE, mode == 4, true);
+    download->Write("before", 6);
+    archiveAdmission.store(0);
+    download->Write("after", 5);  // Network pump before finalisation.
+    Check(!Stop(), "incomplete transfer reported success");
+    const auto frozen = Snapshot(root / "received");
+    Check(frozen.size() == 2, "remote archive missing");
+    for (const auto& [path, data] : frozen)
+      if (path.extension() != ".log") Check(data.first == "before", "late remote data");
+    Begin(root / "restarted");
+    download->Write("later", 5);
+    download->Close();
+    Check(Stop(), "restarted capture failed");
+    Check(frozen == Snapshot(root / "received"), "old download changed closed archive");
+    Check(Snapshot(root / "restarted").size() == 1, "late download migrated");
+    if (mode == 4)
+      Check(Snapshot(root).at(cache).first == "beforeafterlater", "cache interrupted");
+    else
+      Check(!fs::exists(cache), "unexpected Session cache");
+    Check(pendingRemoteLogs.empty(), "descriptor owner survived Stop");
+    for (int i = 1; i <= 40; ++i) {
+      RemoteDownload next;
+      next.guid[0] = static_cast<unsigned char>(i);
+      next.Open(this, NJ_ENCODER_FMT_TYPE, mode == 4, true);
+      Check(!next.Archiving(), "unarmed download acquired permanent handle");
+      next.Write("off", 3);
+    }
+    Check(frozen == Snapshot(root / "received"), "later downloads changed old take");
+    SessionClipUser = nullptr;
+    OpenSessionClip = nullptr;
+  }
+  int mode;
+};
+}  // namespace
+
+int main() {
+  try {
+    const auto root = fs::temp_directory_path() / ("mrninjam-archive-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Check(fs::create_directory(root), "test root exists");
+    for (int mode : {0, 2, 4}) {
+      const auto dir = root / std::to_string(mode);
+      fs::create_directory(dir);
+      Probe(mode).Local(dir);
+      Probe(mode).Incoming(dir);
+      for (int transition = 0; transition < 3; ++transition)
+        Probe(mode).Retire(dir / ("retire" + std::to_string(transition)), transition);
+      Probe(mode).Failure(dir / "failed");
+    }
+
+    fs::remove_all(root);
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

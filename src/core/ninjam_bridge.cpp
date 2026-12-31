@@ -485,23 +485,18 @@ void NinjamBridge::ServiceRealtimeLifecycleRequests() {
 void NinjamBridge::FinishMultitrackCapture() {
 #if MRNINJAM_HAS_NJCLIENT_RUNTIME
   if (!multitrack_capture_active_) return;
+  if (client_) client_->StopArchiveAdmission();
   const std::string completed_multitrack_directory = multitrack_capture_directory_;
-  const bool preserve_multitrack_directory =
-      multitrack_capture_enabled_.load(std::memory_order_acquire);
-  const bool wav_stem_export_enabled =
-      wav_stem_export_enabled_.load(std::memory_order_acquire);
   {
     std::lock_guard<std::mutex> lock(client_mutex_);
-    if (client_ != nullptr) {
-      client_->config_savelocalaudio = 0;
-      client_->SetLogFile(nullptr);
-      client_->SetWorkDir(nullptr);
-    }
+    if (!client_ || !client_->FinishArchive()) archive_incomplete_ = true;
   }
+  const bool preserve_multitrack_directory = take_keep_raw_ || archive_incomplete_;
+  const bool wav_stem_export_enabled = take_export_stems_;
   multitrack_capture_active_ = false;
   multitrack_capture_directory_.clear();
   std::error_code raw_error;
-  if (preserve_multitrack_directory && !completed_multitrack_directory.empty() &&
+  if (take_keep_raw_ && !archive_incomplete_ && !completed_multitrack_directory.empty() &&
       std::filesystem::is_regular_file(
           std::filesystem::path(completed_multitrack_directory) / "clipsort.log", raw_error))
     saved_raw_directory_ = completed_multitrack_directory;
@@ -510,7 +505,7 @@ void NinjamBridge::FinishMultitrackCapture() {
   if (wav_stem_export_enabled && !completed_multitrack_directory.empty()) {
     RemixStemExportOptions options;
     options.output_directory = local_stem_capture_directory_;
-    options.filename_scope = "remote";
+    options.filename_scope = RemoteStemScope(take_archive_segment_);
     options.filename_timestamp =
         CaptureTimestampFromStemDirectory(local_stem_capture_directory_);
     options.include_local_tracks = false;
@@ -539,6 +534,9 @@ void NinjamBridge::FinishMultitrackCapture() {
 }
 
 void NinjamBridge::FinishLifecycleWorkers() {
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  if (client_) client_->StopArchiveAdmission();
+#endif
   CloseCaptureGate();
   session_capture_recorder_.Stop();
   StopLocalStemCaptureRecorders();
@@ -950,9 +948,6 @@ void NinjamBridge::Deactivate() {
   if (!keep_runtime_connection) {
     std::lock_guard<std::mutex> lock(client_mutex_);
     if (client_ != nullptr) {
-      client_->config_savelocalaudio = 0;
-      client_->SetLogFile(nullptr);
-      client_->SetWorkDir(nullptr);
       client_->Disconnect();
     }
   }
@@ -1086,7 +1081,7 @@ void NinjamBridge::MainThreadTick() {
       wav_stem_export_enabled_.load(std::memory_order_acquire);
   const bool recording_requested = recording_requested_.load(std::memory_order_acquire);
   const bool should_prepare_multitrack =
-      recording_requested && (multitrack_capture_enabled || wav_stem_export_enabled) &&
+      recording_requested && connect_requested && (multitrack_capture_enabled || wav_stem_export_enabled) &&
       status == NJClient::NJC_STATUS_OK &&
       !connection_host_.empty();
   if (should_prepare_multitrack && multitrack_capture_directory_.empty()) {
@@ -1096,6 +1091,7 @@ void NinjamBridge::MainThreadTick() {
     multitrack_capture_directory_ =
         CreateMultitrackSessionDirectory(recordings_root, connection_host_, connection_user_);
     if (multitrack_capture_directory_.empty()) {
+      archive_incomplete_ = true;
       multitrack_capture_status_text_ = "Multitrack unavailable";
       DebugLogf("bridge",
                 "Multitrack capture directory create failed root=%s",
@@ -1108,26 +1104,29 @@ void NinjamBridge::MainThreadTick() {
     }
   }
   if (should_prepare_multitrack && !multitrack_capture_directory_.empty() &&
-      !multitrack_capture_active_) {
+      !multitrack_capture_active_ && !archive_start_failed_) {
     const std::filesystem::path log_path =
         std::filesystem::path(multitrack_capture_directory_) / "clipsort.log";
     std::lock_guard<std::mutex> lock(client_mutex_);
     if (client_ != nullptr) {
       auto work_dir = multitrack_capture_directory_;
       auto log_path_text = log_path.string();
-      client_->SetWorkDir(work_dir.data());
-      client_->config_savelocalaudio =
-          multitrack_capture_enabled
-              ? (multitrack_wav_clips_enabled_.load(std::memory_order_acquire)
-                     ? 2
-                     : 1)
-              : (wav_stem_export_enabled ? 1 : 0);
-      client_->SetLogFile(log_path_text.data());
-      multitrack_capture_active_ = true;
-      DebugLogf("bridge",
+      take_keep_raw_ = multitrack_capture_enabled;
+      take_export_stems_ = wav_stem_export_enabled;
+      const int mode = take_keep_raw_ && multitrack_wav_clips_enabled_.load() ? 2 : 1;
+      if (!client_->BeginArchive(work_dir, log_path_text, mode)) {
+        archive_start_failed_ = true;
+        archive_incomplete_ = true;
+        multitrack_capture_status_text_ = "Recording log unavailable";
+      } else {
+        // Disconnect closes the archive, but the local WAV take stays open.
+        ++take_archive_segment_;
+        multitrack_capture_active_ = true;
+        DebugLogf("bridge",
                 "Multitrack capture armed path=%s log=%s",
                 work_dir.c_str(),
                 log_path_text.c_str());
+      }
     }
   } else if ((!should_prepare_multitrack || multitrack_capture_directory_.empty()) &&
              multitrack_capture_active_) {
@@ -1571,7 +1570,7 @@ void NinjamBridge::MainThreadTick() {
                          session_capture_recorder_.GetActiveFilePath(),
                          static_cast<int>(sample_rate_),
                          session_capture_bits_per_sample_.load(std::memory_order_acquire),
-                         take_local_stem_count_);
+                         take_local_stem_count_, take_archive_segment_);
   }
 }
 
@@ -1807,6 +1806,7 @@ double NinjamBridge::GetSampleRate() const {
 
 void NinjamBridge::SetConnectRequested(const bool value) {
   const bool was_requested = connect_requested_.load(std::memory_order_acquire);
+  if (!value && multitrack_capture_active_) FinishMultitrackCapture();
   if (value && !was_requested) {
     interval_position_valid_.store(false, std::memory_order_release);
 #if MRNINJAM_HAS_NJCLIENT_RUNTIME
@@ -2701,13 +2701,19 @@ void NinjamBridge::SetRecordingRequested(const bool value) {
     return;
   }
   if (value && !IsRecordingRequested()) {
+    archive_start_failed_ = false;
+    archive_incomplete_ = false;
     take_started_mix_ = false;
     take_local_stem_count_ = 0;
+    take_archive_segment_ = 0;
     local_stem_capture_directory_.clear();
     take_started_stem_export_ = false;
     saved_local_stems_directory_.clear();
     saved_raw_directory_.clear();
   }
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+  if (!value && client_) client_->StopArchiveAdmission();
+#endif
   recording_requested_.store(value, std::memory_order_release);
   session_capture_start_attempted_ = false;
   local_stem_capture_start_attempted_ = false;
@@ -2715,7 +2721,10 @@ void NinjamBridge::SetRecordingRequested(const bool value) {
     CloseCaptureGate();
     session_capture_recorder_.Stop();
     StopLocalStemCaptureRecorders();
-    if (!multitrack_capture_active_ && multitrack_capture_directory_.empty()) {
+    if (multitrack_capture_active_) {
+      FinishMultitrackCapture();
+    } else {
+      multitrack_capture_directory_.clear();
       multitrack_capture_status_text_ =
           (multitrack_capture_enabled_.load(std::memory_order_acquire) ||
            wav_stem_export_enabled_.load(std::memory_order_acquire))
@@ -2736,29 +2745,13 @@ bool NinjamBridge::IsRecordingRequested() const {
 }
 
 void NinjamBridge::SetMultitrackCaptureEnabled(const bool value) {
+  if (value && multitrack_capture_active_) take_keep_raw_ = true;
   multitrack_capture_enabled_.store(value, std::memory_order_release);
-  if (!value) {
-    if (!wav_stem_export_enabled_.load(std::memory_order_acquire)) {
-#if MRNINJAM_HAS_NJCLIENT_RUNTIME
-      std::lock_guard<std::mutex> lock(client_mutex_);
-      if (client_ != nullptr) {
-        client_->config_savelocalaudio = 0;
-        client_->SetLogFile(nullptr);
-        client_->SetWorkDir(nullptr);
-      }
-#endif
-      multitrack_capture_active_ = false;
-      multitrack_capture_directory_.clear();
-    }
-    multitrack_capture_status_text_ =
-        wav_stem_export_enabled_.load(std::memory_order_acquire)
-            ? (recording_requested_.load(std::memory_order_acquire) ? "Armed" : "Ready")
-            : "Idle";
-  } else if (multitrack_capture_status_text_.empty() ||
-             multitrack_capture_status_text_ == "Idle" ||
-             multitrack_capture_status_text_ == "Ready") {
-    multitrack_capture_status_text_ =
-        recording_requested_.load(std::memory_order_acquire) ? "Armed" : "Ready";
+  if (!value && !wav_stem_export_enabled_.load(std::memory_order_acquire)) {
+    if (multitrack_capture_active_) FinishMultitrackCapture();
+    multitrack_capture_status_text_ = "Idle";
+  } else if (!multitrack_capture_active_) {
+    multitrack_capture_status_text_ = IsRecordingRequested() ? "Armed" : "Ready";
   }
   DebugLogf("bridge", "SetMultitrackCaptureEnabled=%d", value ? 1 : 0);
 }
@@ -2773,6 +2766,7 @@ bool NinjamBridge::IsMultitrackCaptureActive() const {
 }
 
 std::string NinjamBridge::GetMultitrackCaptureStatusText() const {
+  if (archive_incomplete_ && !IsRecordingRequested()) return "RAW recording incomplete. Check recording folder.";
   return multitrack_capture_status_text_;
 }
 
@@ -2785,10 +2779,21 @@ std::string NinjamBridge::GetMultitrackCaptureDirectory() const {
 }
 
 void NinjamBridge::SetWavStemExportEnabled(const bool value) {
+  if (value && multitrack_capture_active_) take_export_stems_ = true;
   wav_stem_export_enabled_.store(value, std::memory_order_release);
   local_stem_capture_start_attempted_ = false;
   if (!value) {
-    if (!multitrack_capture_enabled_.load(std::memory_order_acquire)) {
+    const bool keep_raw = multitrack_capture_enabled_.load(std::memory_order_acquire);
+#if MRNINJAM_HAS_NJCLIENT_RUNTIME
+    if (!keep_raw && client_) client_->StopArchiveAdmission();
+#endif
+    if (local_stem_capture_active_.load(std::memory_order_acquire) || !playback_stems_.empty()) {
+      StopLocalStemCaptureRecorders();
+      if (session_capture_recorder_.IsActive())
+        capture_gate_.store(kCaptureMix, std::memory_order_release);
+    }
+    if (!keep_raw) {
+      if (multitrack_capture_active_) FinishMultitrackCapture();
       multitrack_capture_status_text_ = "Idle";
     }
   } else if (multitrack_capture_status_text_.empty() || multitrack_capture_status_text_ == "Idle") {
@@ -2818,15 +2823,7 @@ std::string NinjamBridge::GetWavStemExportDirectory() const {
 
 void NinjamBridge::SetMultitrackWavClipsEnabled(const bool value) {
   multitrack_wav_clips_enabled_.store(value, std::memory_order_release);
-#if MRNINJAM_HAS_NJCLIENT_RUNTIME
-  std::lock_guard<std::mutex> lock(client_mutex_);
-  if (client_ != nullptr && multitrack_capture_active_) {
-    client_->config_savelocalaudio =
-        multitrack_capture_enabled_.load(std::memory_order_acquire)
-            ? (value ? 2 : 1)
-            : (wav_stem_export_enabled_.load(std::memory_order_acquire) ? 1 : 0);
-  }
-#endif
+  // The active take retains the writer configuration selected at start.
   DebugLogf("bridge", "SetMultitrackWavClipsEnabled=%d", value ? 1 : 0);
 }
 
@@ -4148,7 +4145,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
       client_->AudioProc(runtime_in.data(),
                          static_cast<int>(std::min(input_channel_count, runtime_in.size())),
                          runtime_out.data(), active_output_channel_count, count, rate,
-                         false, transport.playing, seek, seconds);
+                         false, transport.playing, seek, seconds, frames);
     };
     if (split > 0) render(split, transport.seeked, transport.position_seconds);
     if (split < frames) {

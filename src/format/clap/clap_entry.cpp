@@ -71,6 +71,7 @@ std::string BuildEditorRecordingStatusText(const bool session_mix_selected,
                                            const std::string& session_status_text,
                                            const std::string& wav_stem_status_text,
                                            const std::string& remix_status_text) {
+  if (remix_status_text.starts_with("RAW recording incomplete")) return "Recording incomplete";
   if (!session_mix_selected && !wav_stems_selected && !remix_capture_selected) {
     return "Select outputs";
   }

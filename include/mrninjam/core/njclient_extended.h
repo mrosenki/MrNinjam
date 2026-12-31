@@ -31,10 +31,13 @@ class MrNinjamNJClient final : public NJClient {
   std::string default_recordings, playback_recordings, playback_profile;
   std::string playback_root;  // Access under the bridge client lock.
   void ResetPlayback();
-  void SetWorkDir(char* path);
+  bool BeginArchive(std::string directory, std::string log, int mode);
+  void StopArchiveAdmission() { archiveAdmission.store(0); }
+  bool FinishArchive();
   void AudioProc(float** inbuf, int innch, float** outbuf, int outnch, int len,
                  int srate, bool justmonitor = false, bool isPlaying = true,
-                 bool isSeek = false, double cursessionpos = -1.0);
+                 bool isSeek = false, double cursessionpos = -1.0,
+                 int host_frames = 0);
   void GetPosition(int* pos, int* length);
   std::array<float, 2> ConsumeMetronomePeaks() const;
   // The replacement audio path owns interval activation, so its atomically
