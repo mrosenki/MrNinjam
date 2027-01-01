@@ -210,7 +210,7 @@ struct Probe : NJClient {
     auto cache = (root / "playback.ogg").string();
     SessionClipUser = cache.data();
     OpenSessionClip = [](void* path, const unsigned char*) {
-      return std::fopen(static_cast<char*>(path), "wb");
+      return ::fopenUTF8(static_cast<char*>(path), "wb");
     };
     Begin(root / "received");
     auto* download = new RemoteDownload;
