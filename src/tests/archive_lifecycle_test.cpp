@@ -285,6 +285,10 @@ struct Probe : NJClient {
     auto place = [&] { ArchiveSessionDescriptor(id, "peer", 1, "track", 4, 0.25); };
     ArchiveSessionDescriptor(id, "wrong", 1, "track", 2, 1);
     ArchiveSessionDescriptor(id, "peer", 2, "track", 2, 1);
+    // A truncated line must neither publish nor consume the real placement.
+    const std::string oversized = "name\n" + std::string(4096, 'x');
+    ArchiveSessionDescriptor(id, "peer", 1, oversized.c_str(), 2, 1);
+    Check(pendingRemoteLogs.at(id).descriptor.empty(), "truncated descriptor queued");
     if (descriptor_first) place();
     const auto original = Snapshot(root.parent_path() / "first");
     for (const auto& [path, data] : original)
