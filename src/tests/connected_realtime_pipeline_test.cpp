@@ -26,6 +26,7 @@
 #include "mrninjam/format/clap/session_transport.h"
 #if defined(_WIN32)
 #include "mrninjam/platform/windows_upstream_compat.h"
+#include <mmsystem.h>
 #endif
 #include "jnetlib/jnetlib.h"
 #include "mpb.h"
@@ -640,7 +641,15 @@ static int CheckRecordingLoopback(bool voice_test, FixtureServer& server,
   return 0;
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
+#if defined(_WIN32)
+  // This synthetic host schedules audio and network work with short sleeps.
+  // A coarse Windows timer can put an entire refill after the next callback.
+  struct TimerResolution {
+    bool active = timeBeginPeriod(1) == TIMERR_NOERROR;
+    ~TimerResolution() { if (active) timeEndPeriod(1); }
+  } timer;
+#endif
   if (!CheckLoopTransport()) {
     std::cerr << "Session loop transport mismatch\n";
     return 5;
@@ -694,6 +703,17 @@ int main(int argc, char** argv) {
   setenv("MRNINJAM_DEBUG_LOG_PATH",
          (recordings_root / "diagnostics.log").string().c_str(), 1);
 #endif
+  // Release both clients and their file handles before deleting the fixture.
+  struct Cleanup {
+    std::filesystem::path root;
+    bool enabled = false;
+    ~Cleanup() {
+      if (!enabled || std::getenv("MRNINJAM_KEEP_CONNECTED_FIXTURE")) return;
+      std::error_code error;
+      std::filesystem::remove_all(root, error);
+      if (error) std::cerr << "Fixture cleanup: " << error.message() << '\n';
+    }
+  } cleanup{recordings_root};
   NinjamBridge bridge;
   NinjamBridge secondary_bridge;
   ConnectionSettings settings;
@@ -758,7 +778,7 @@ int main(int argc, char** argv) {
     bridge.SetRecordingRequested(false);
     bridge.Deactivate();
     secondary_bridge.Deactivate();
-    if (!result) std::filesystem::remove_all(recordings_root);
+    cleanup.enabled = result == 0;
     return result;
   }
 
@@ -1563,4 +1583,7 @@ int main(int argc, char** argv) {
             << " session_underflow=" << realtime.session_underflow_frames
             << " stale_session=" << realtime.stale_session_packets << '\n';
   return 0;
+} catch (const std::exception& error) {
+  std::cerr << "Connected fixture exception: " << error.what() << '\n';
+  return 8;
 }

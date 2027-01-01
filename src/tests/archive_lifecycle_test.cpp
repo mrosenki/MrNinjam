@@ -190,10 +190,17 @@ struct Probe : NJClient {
       SetLocalChannelInfo(0, "Test", true, 0, true, 128, true, true, true, 0, true, mode ^ 2);
     if (transition == 2) Disconnect();
     FlushLogFile();
-    const auto files = Snapshot(root);
+    auto files = Snapshot(root);
     Check(Stop() && files.size() == 3, "retired clip did not finish");
     CheckMarker(root, files, true);
-    Check(Snapshot(root) == files, "retired writer still active");
+    auto closed = Snapshot(root);
+    // On Windows the open log's timestamp can settle only at fclose.
+    // Compare log bytes and keep both timestamp and byte checks for media.
+    const auto log = root / "clipsort.log";
+    Check(files.at(log).first == closed.at(log).first, "retired log changed");
+    files.erase(log);
+    closed.erase(log);
+    Check(closed == files, "retired writer still active");
   }
 
   void Failure(const fs::path& root) {

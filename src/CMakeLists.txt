@@ -383,6 +383,9 @@ if(MRNINJAM_ENABLE_TESTS)
   target_link_libraries(mrninjam_connected_realtime_pipeline_test PRIVATE
     mrninjam_ninjam_bridge
   )
+  if(WIN32)
+    target_link_libraries(mrninjam_connected_realtime_pipeline_test PRIVATE winmm)
+  endif()
   target_compile_features(mrninjam_connected_realtime_pipeline_test PRIVATE cxx_std_20)
   mrninjam_apply_warnings(mrninjam_connected_realtime_pipeline_test)
   add_test(NAME mrninjam_connected_realtime_pipeline_test
