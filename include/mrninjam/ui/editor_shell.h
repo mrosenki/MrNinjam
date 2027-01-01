@@ -48,6 +48,7 @@ struct RemoteMixerRowViewState {
   bool audition_record = false;
   int output_pair_index = 0;
   int channel_mode = 0;
+  bool session_waiting = false;
   double activity_level = 0.0;
   double activity_left = 0.0;
   double activity_right = 0.0;

@@ -41,6 +41,7 @@ struct RemoteUserChannelInfo {
   bool audition_record = false;
   int output_pair_index = 0;
   int channel_mode = 0;
+  bool session_waiting = false;
   int channel_count = 0;
   int live_send_attenuation = 0;
 };
@@ -659,6 +660,7 @@ class NinjamBridge {
   mutable std::atomic<std::uint32_t> remote_monitor_master_peak_left_bits_{0};
   mutable std::atomic<std::uint32_t> remote_monitor_master_peak_right_bits_{0};
   mutable int current_remote_mix_offset_ = 0;
+  mutable std::atomic_bool host_playing_{false};
   mutable std::size_t current_remote_mix_frame_count_ = 0;
   mutable int current_remote_mix_output_channel_count_ = 2;
   std::atomic_bool recording_requested_{false};
@@ -692,8 +694,13 @@ class NinjamBridge {
   std::string saved_raw_directory_;
   bool take_started_mix_ = false;
   int take_local_stem_count_ = 0;
+  int take_archive_segment_ = 0;
   bool take_started_stem_export_ = false;
   bool multitrack_capture_active_ = false;
+  bool take_keep_raw_ = false;
+  bool take_export_stems_ = false;
+  bool archive_incomplete_ = false;
+  bool archive_start_failed_ = false;
   std::string multitrack_capture_directory_;
   std::string multitrack_capture_status_text_ = "Idle";
   std::string session_topic_;

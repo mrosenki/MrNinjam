@@ -732,6 +732,7 @@ public:
         pan_(state.monitor_pan), muted_(state.monitor_muted),
         solo_(state.monitor_solo), audition_send_(state.audition_record),
         output_pair_index_(state.output_pair_index), channel_mode_(state.channel_mode),
+        session_waiting_(state.session_waiting),
         available_(state.controls_enabled),
         uses_live_meter_(state.choice_index >= 0),
         source_channel_count_(state.channel_count), meter_left_(state.activity_left),
@@ -940,6 +941,7 @@ public:
     audition_send_ = state.audition_record;
     output_pair_index_ = state.output_pair_index;
     channel_mode_ = state.channel_mode;
+    session_waiting_ = state.session_waiting;
     source_channel_count_ = state.channel_count;
     meter_left_.Push(state.activity_left);
     meter_right_.Push(state.activity_right);
@@ -1803,8 +1805,9 @@ private:
     if (kind_ == Kind::Local) {
       DrawHeading(canvas, rack_track_name_.empty() ? title_ : rack_track_name_,
                13, kText, 8, 7, 119, 22, visage::Font::kCenter);
-      DrawText(canvas, InputRouteLabel(source_channel_index_, source_channel_count_),
-               10, kTextMuted, 8, 30, 119, 17, visage::Font::kCenter);
+      const auto input = InputRouteLabel(source_channel_index_, source_channel_count_);
+      DrawText(canvas, channel_mode_ == 2 ? "SESSION · " + input : input,
+               channel_mode_ == 2 ? 9 : 10, channel_mode_ == 2 ? kCyan : kTextMuted, 8, 30, 119, 17, visage::Font::kCenter);
     } else if (onGroupDisclosure) {
       if (all_sends_group_) {
         DrawHeading(canvas, title_, 11, kText, 7, 7, 94, 20, visage::Font::kCenter);
@@ -1822,7 +1825,10 @@ private:
     } else {
       DrawHeading(canvas, rack_track_name_.empty() ? title_ : rack_track_name_,
                13, kText, 8, 7, 119, 22, visage::Font::kCenter);
-      DrawText(canvas, "Monitor " + outputRouteLabel(), 10, kTextMuted,
+      const auto label = channel_mode_ == 2
+          ? (session_waiting_ ? "SESSION · Play DAW" : "SESSION · " + outputRouteLabel())
+          : "Monitor " + outputRouteLabel();
+      DrawText(canvas, label, channel_mode_ == 2 ? 9 : 10, channel_mode_ == 2 ? kCyan : kTextMuted,
                8, 30, 119, 17, visage::Font::kCenter);
     }
 
@@ -2316,6 +2322,7 @@ private:
   int output_pair_index_ = 0;
   int active_output_channel_count_ = 4;
   int channel_mode_ = 0;
+  bool session_waiting_ = false;
   int bitrate_ = 128;
   std::vector<std::string> source_choices_;
   std::vector<LocalInputState::SourceChoice> source_menu_choices_;

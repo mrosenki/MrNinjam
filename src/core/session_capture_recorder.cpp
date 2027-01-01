@@ -825,10 +825,14 @@ std::vector<IncompleteSessionCaptureInfo> ScanIncompleteSessionCaptures(
   return results;
 }
 
+std::string RemoteStemScope(int segment) {
+  return segment <= 1 ? "remote" : "remote-seg" + std::to_string(segment);
+}
+
 void SaveStemRecoveryInfo(const std::string& raw_directory,
                           const std::string& stem_directory,
                           const std::string& mix_partial,
-                          int sample_rate, int bits, int local_count) {
+                          int sample_rate, int bits, int local_count, int segment) {
   namespace fs = std::filesystem;
   const fs::path folder(raw_directory);
   const auto destination = folder / "stem-recovery.txt";
@@ -838,7 +842,8 @@ void SaveStemRecoveryInfo(const std::string& raw_directory,
   std::ofstream output(temporary);
   output << fs::path(stem_directory).filename().string() << '\n'
          << fs::path(mix_partial).filename().string() << '\n'
-         << sample_rate << ' ' << bits << ' ' << local_count << '\n';
+         << sample_rate << ' ' << bits << ' ' << local_count << '\n'
+         << segment << '\n';
   output.close();
   if (output) fs::rename(temporary, destination, error);
 }
@@ -871,6 +876,7 @@ std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory) 
     int rate = 0;
     int bits = 0;
     int local_count = 0;
+    int segment = 1;
     std::ifstream manifest(raw / "stem-recovery.txt");
     if (manifest) {
       std::string folder;
@@ -880,6 +886,9 @@ std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory) 
           !folder.starts_with("wav-stems-") || fs::path(folder) != fs::path(folder).filename() ||
           rate <= 0 || rate > 768000 || (bits != 16 && bits != 24 && bits != 32) ||
           local_count < 0 || local_count > 1024) continue;
+      // Legacy manifests end after the local stem count.
+      manifest >> std::ws;
+      if (!manifest.eof() && (!(manifest >> segment) || segment < 1)) continue;
       const auto found = std::find(stem_folders.begin(), stem_folders.end(), root / folder);
       if (found == stem_folders.end()) continue;
       stems = *found;
@@ -928,7 +937,7 @@ std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory) 
     take.reveal_path = stems.string();
     auto& options = take.options;
     options.output_directory = stems.string();
-    options.filename_scope = "remote";
+    options.filename_scope = RemoteStemScope(segment);
     options.filename_timestamp = stems.filename().string().substr(10, timestamp_length);
     options.include_local_tracks = false;
     options.preserve_session_directory = true;
@@ -950,7 +959,11 @@ std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory) 
     }
     if (take.partials.empty() && take.remote_stems.empty()) continue;
     const auto existing = std::find_if(takes.begin(), takes.end(),
-        [&](const auto& other) { return other.key == take.key; });
+        [&](const auto& other) {
+          // Each source must rebuild only its own segment, even when both
+          // segments have the same track names in the same take directory.
+          return other.key == take.key && other.options.filename_scope == options.filename_scope;
+        });
     if (existing == takes.end()) {
       takes.push_back(std::move(take));
       continue;

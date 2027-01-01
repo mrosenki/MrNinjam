@@ -6,11 +6,22 @@ VST3 through clap-wrapper.
 
 The canonical repository is <https://github.com/mrosenki/MrNinjam>.
 
-The 0.4.17 development build includes the native rack, Live Send and
+The 0.4.19 development build includes the native rack, Live Send and
 [Session Mode playback independent of recording](docs/RECORDING_RELIABILITY.md#session-mode-playback).
 GitHub Actions produces CLAP and VST3 test packages for Windows x64, Linux x64,
 and macOS Apple Silicon. See the [test build instructions](docs/TEST_BUILD.md)
-for installation and the [0.4.17 routing checklist](docs/TEST_BUILD.md#0417-routing-checklist) for feedback. The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
+for installation and the [recording checklist](docs/TEST_BUILD.md#0419-recording-checklist)
+for feedback.
+
+**Session playback** follows your local DAW timeline. When a remote strip
+shows **SESSION · Play DAW**, start your transport over a passage the other
+musician has sent. A clip that arrives after the playhead may be heard in
+full on the next pass. Recording is optional.
+
+If MrNinjam reports **Recording incomplete**, keep the recording folder
+for recovery, even if the WAVs sound fine. See [RAW recording boundaries](docs/RECORDING_RELIABILITY.md#0419-recording-boundaries).
+
+The [GitHub Releases page](https://github.com/mrosenki/MrNinjam/releases)
 currently offers the 0.2.19 tester prerelease. Its archives predate the native
 rack and the features described here.
 

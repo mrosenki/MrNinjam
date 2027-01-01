@@ -8,6 +8,12 @@
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <functional>
 #include <fstream>
 #include <limits>
@@ -165,9 +171,9 @@ class StemWaveWriter {
     }
     finalized_ = true;
     if (float_file_ != nullptr) {
-      status_ = WriteFloatWavHeader(
-                    float_file_, sample_rate_, channels_, written_frames_) &&
-                std::fclose(float_file_) == 0 && status_;
+      const bool header_ok =
+          WriteFloatWavHeader(float_file_, sample_rate_, channels_, written_frames_);
+      status_ = std::fclose(float_file_) == 0 && header_ok && status_;
       float_file_ = nullptr;
     } else if (pcm_writer_) {
       status_ = pcm_writer_->Status() && status_;
@@ -701,6 +707,49 @@ std::string StemFileName(const std::string& display_name, int track_number,
   return file_name;
 }
 
+// Automatic export and repair share a folder with live and completed WAVs.
+// Reserve a private staging directory and leave sibling partials untouched.
+struct StemStagingDirectory {
+  fs::path path;
+
+  bool Reserve(const fs::path& folder) {
+    std::error_code error;
+    for (int i = 1; i <= 1024; ++i) {
+      const auto candidate = folder / (".mrninjam-export-" + std::to_string(i));
+      if (fs::create_directory(candidate, error)) {
+        path = candidate;
+        return true;
+      }
+      if (error && error != std::errc::file_exists) return false;
+    }
+    return false;
+  }
+
+  ~StemStagingDirectory() {
+    if (path.empty()) return;
+    std::error_code ignored;
+    fs::remove(path / "stem.tmp", ignored);
+    fs::remove(path, ignored);
+  }
+};
+
+// The destination may have appeared since discovery. Use an exclusive rename
+// so removable recording volumes need not support hard links.
+void PublishNewStem(const fs::path& source, const fs::path& target, std::error_code& error) {
+#if defined(__APPLE__)
+  if (renamex_np(source.c_str(), target.c_str(), RENAME_EXCL) == 0) return;
+#elif defined(_WIN32)
+  if (_wrename(source.c_str(), target.c_str()) == 0) return;
+#elif defined(__linux__) && defined(SYS_renameat2)
+  if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(),
+              RENAME_NOREPLACE) == 0) return;
+#else
+  fs::create_hard_link(source, target, error);
+  return;
+#endif
+  error = std::error_code(errno, std::generic_category());
+}
+
 ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
                                      const fs::path& output_directory,
                                      const RemixStemExportOptions& options,
@@ -758,6 +807,10 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
     return summary;
   }
 
+  StemStagingDirectory staging;
+  const bool exclusive = options.use_output_directory_directly || options.recover_missing_only;
+  if (exclusive && !staging.Reserve(output_directory)) return summary;
+
   std::unordered_map<std::string, int> filename_counts;
   int track_number = std::max(0, options.track_number_offset) + 1;
   for (const auto& track : selected_tracks) {
@@ -793,10 +846,8 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
       continue;
     }
     error.clear();
-    const fs::path partial_output_path = fs::path(output_path.string() +
-        (options.recover_missing_only ? ".recovering" : ".partial"));
-    std::error_code stale_partial_error;
-    fs::remove(partial_output_path, stale_partial_error);
+    const fs::path partial_output_path = exclusive
+        ? staging.path / "stem.tmp" : fs::path(output_path.string() + ".partial");
 
     int sample_rate = options.recovery_sample_rate;
     int channels = 0;
@@ -854,6 +905,7 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
       if (target_start_frame > written_frames) {
         if (!WriteSilentFrames(
                 *writer, channels, target_start_frame - written_frames)) {
+          record_gap(clip.position_ms, "Could not write WAV silence");
           return summary;
         }
         written_frames = target_start_frame;
@@ -886,9 +938,8 @@ ExportSummary ExportTracksToDirectory(const fs::path& session_directory,
     }
     if (track_wrote_audio) {
       std::error_code promote_error;
-      if (options.recover_missing_only) {
-        // Publishing via a hard link cannot replace a file created since discovery.
-        fs::create_hard_link(partial_output_path, output_path, promote_error);
+      if (exclusive) {
+        PublishNewStem(partial_output_path, output_path, promote_error);
         std::error_code cleanup_error;
         fs::remove(partial_output_path, cleanup_error);
       } else {
@@ -1168,7 +1219,7 @@ void RemixStemExporter::WorkerThreadLoop(const std::string session_directory,
   if (summary.success && !options.recover_missing_only) {
     const auto progress = GetProgress();
     if (!progress.gaps.empty()) {
-      std::ofstream report(output_directory / "Stem gaps.txt");
+      std::ofstream report(output_directory / "Stem gaps.txt", std::ios::app);
       for (const auto& gap : progress.gaps)
         report << fs::path(gap.output_path).filename().string() << "  "
                << DescribeStemGap(gap) << '\n';

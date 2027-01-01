@@ -4,6 +4,90 @@ This document defines the development contract for issue #1. It separates a
 user's recording request from output eligibility, active writing, finalisation,
 and recovery so the editor never has to infer success from a selected toggle.
 
+## Storage and consent
+
+These are release acceptance criteria. See the [0.4.18 investigation and tests](RECORDING_0.4.18.md)
+for known failures in 0.4.17. The [future overview](RECORDING_OVERVIEW.md)
+will expose these distinctions without requiring users to understand codecs.
+
+| User expectation | Examples | Lifetime |
+| --- | --- | --- |
+| Cached | Received Session clips, intermediate sources needed to create WAV stems | Release after the last legitimate use. Clean up on normal close. |
+| Recorded or retained | Selected mix and stems, RAW when requested, explicitly exported media, future saved arrangements | Keep after close. Changing defaults or clearing caches must never delete them. |
+| Awaiting recovery | An unfinished take or the only usable source of a failed export | Protect until recovery succeeds or the user explicitly discards it. Never sweep as abandoned cache. |
+
+- Record admits new eligible audio for the chosen outputs. Stop closes that
+  window. Starting Record never copies prior playback history into RAW.
+  Playing a previously cached part through an armed RECORD path during the
+  window can create a new WAV performance. This does not retain its source.
+- Playback caching can continue with Record off. Transmission, playback,
+  monitor mute and recording are separate. RAW captures eligible transmitted
+  and subscribed received sources, including superseded Session performances.
+  Monitor and Record mix mutes do not guarantee exclusion from RAW.
+- Keep RAW session alone never starts recording. With it off, WAV stems
+  may still need temporary RAW files. Decide retention per take and preserve
+  that decision through finalisation and retries. Later preference changes
+  cannot authorise deletion of an earlier retained take.
+- Explicit export or future arrangement retention can preserve selected
+  cached material independently of Record. Validate the durable copy or
+  ownership transfer before releasing the source. Failure must leave the
+  source available for retry. Never silently retain unrelated history.
+- Preserve complete eligible RAW clips unchanged. For intersecting clips,
+  exclude out-of-window samples, preserve placement and validate independent
+  decoding and native import. Test trimming and re-encoding only where needed.
+  Never byte-cut Vorbis or count missing files as successful capture. If
+  safe representation is unavailable, report incomplete RAW and protect
+  eligible recoverable material. Never silently widen the recording window.
+- Require exclusive ownership and non-overwriting publication across hosts.
+  Reserve files and directories atomically. Test concurrent same-name starts,
+  duplicated instances, restored projects and simultaneous export/recovery.
+  Hold readers through export. Recheck ownership before repair or removal.
+  Never follow links outside managed storage or remove a parent folder.
+- Generate independent clip IDs across processes. On incoming reuse, never
+  truncate the existing source. Disambiguate by sender and transfer where
+  possible, remap consistently in the local standard archive, and flag
+  ambiguous input without replacing valid material.
+- Before automatic removal require temporary status, closed writers, no
+  readers, verified ownership, complete source accounting and successfully
+  validated durable outputs. Check references, stream count, decoding,
+  durations, offsets, gaps and output content. Preserve suspect sources.
+  Exercise disk full, unavailable volumes, crashes and interrupted cleanup.
+  A disconnected drive is not evidence of deletion.
+
+## 0.4.19 recording boundaries
+
+| Scenario | What to expect |
+| --- | --- |
+| Local Session send already playing when Record starts | The archive starts at the first admitted PCM block. The local Session log uses the adjusted project position and recorded duration. |
+| Stop during a local transmission | The recording worker finishes the admitted samples. Transmission continues on the original encoder. Complete clips use the original encoded bytes. |
+| Local Normal or Voice send already mid-clip at Record | The worker saves the admitted tail separately. The interval log lacks a start offset, so the tail stays unindexed and the take is marked incomplete. |
+| Incoming transfer already in progress at Record | Earlier playback data stays in the cache. If more bytes arrive, the archive reports an incomplete take. The remaining encoded bytes alone cannot reconstruct a standalone clip. |
+| Stop before incoming Session transfer or placement finishes | Preserve the available file for recovery. Omit the unresolved Session entry and report incomplete. Later placement cannot amend a closed take. |
+| Incoming clip uses a local file ID | Create the incoming OGG exclusively under a fresh archive ID and log that ID. Keep the network and playback IDs unchanged. |
+
+For aligned local clips, a second encoder on the worker follows the same
+samples while archiving. It supplies a final tail on Stop only if previously
+written bytes match. A mismatch leaves the source incomplete. This costs
+extra encoding work during recording. Test CPU headroom with multiple
+sends. No encoding, file operations or allocation were added to the audio
+callback.
+
+The local regression suite checks decoded marker content, streamed stereo
+duration, metadata arrival order, echoed clip IDs and late loop positions.
+Native partial import, cross-host load and real transport behaviour still
+need [host testing](TEST_BUILD.md#0419-recording-checklist). These checks do
+not establish full media validity, concurrent instance isolation or safe
+recovery in every failure case.
+
+## 0.4.18 implementation boundary
+
+Stop retires the current archive before WAV export. A partial transfer,
+unfinished encoder stream, unresolved incoming descriptor or detected writer
+failure can produce **Recording incomplete**. Preserve the source folder.
+Session playback caching continues independently. A later Record starts with
+a new writer identity. The full storage contract above remains a release gate.
+See [test results and remaining risks](RECORDING_0.4.18.md#local-validation).
+
 ## Session Mix WAV lifecycle
 
 | State | Meaning | Required UI treatment |

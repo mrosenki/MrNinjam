@@ -6,6 +6,39 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
+## 0.4.19 - Recording boundaries and Session playback
+
+- Starting Record during a local Session transmission saves the newly
+  recorded part at its project position. Stop can finish the local RAW
+  file while the sender continues playing.
+- Match incoming Session placement to the completed file, sender, channel
+  and take. Protect local files when the server echoes their clip IDs.
+  See [limitations for partial clips](docs/RECORDING_RELIABILITY.md#0419-recording-boundaries).
+- Correct a missing audio block when a DAW reports a late loop wrap.
+  Recheck empty timeline regions as new clips arrive.
+- Label Session sends and returns. Show **Play DAW** while the receiving
+  transport is stopped.
+- Smooth remote monitor mute and solo changes. Keep the recording mix
+  independent. Wait for decoded Voice audio before indexing a Voice clip.
+
+- Keep separate remote WAV stems after reconnecting during a recording.
+  The first segment keeps its existing names. Later segments use
+  `remote-seg2`, `remote-seg3` and so on. Recovery uses the same names.
+- Protect existing remote WAV files and partials during automatic export
+  and recovery. Preserve the source archive if export cannot publish a stem.
+- Fix the repeating silence in Voice Chat when the DAW requests more
+  than 256 frames at once.
+
+## 0.4.18 - Recording Stop integrity
+
+- Close local and incoming RAW writers on Stop. Continued Normal, Voice Chat
+  and Session transmissions can no longer append new clips through those handles.
+- Keep queued audio and delayed clip references associated with their take.
+  Session playback caching can continue after Stop.
+- Finalise WAV stems when deselected. Preserve requested RAW and flag
+  incomplete captures, including clips interrupted by Stop. A partial source
+  may be unusable. See the [test notes](docs/RECORDING_0.4.18.md).
+
 ## 0.4.17 - Compact routing menus
 
 - Show up to eight channels or pairs at once. Scroll longer lists with

@@ -51,10 +51,11 @@ struct InterruptedTake {
   RemixStemExportOptions options;
 };
 
+std::string RemoteStemScope(int segment);
 void SaveStemRecoveryInfo(const std::string& raw_directory,
                           const std::string& stem_directory,
                           const std::string& mix_partial,
-                          int sample_rate, int bits, int local_count);
+                          int sample_rate, int bits, int local_count, int segment);
 std::vector<InterruptedTake> ScanInterruptedTakes(const std::string& directory);
 
 // Performs read-only discovery and validation. No file is repaired, renamed,

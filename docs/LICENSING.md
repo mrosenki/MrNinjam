@@ -35,6 +35,7 @@ The project patch modifies `ninjam/njclient.cpp` and
 metadata. The patch and repository history identify the modified files and
 record the changes.
 
+The patch also modifies `WDL/wavwrite.h` to report WAV finalisation errors.
 The same integration patch modifies `WDL/rng.cpp` to serialize its
 process-global RNG state for concurrent plug-in instances. The patch plainly
 marks that modification as made by mrosenki for MrNinjam on

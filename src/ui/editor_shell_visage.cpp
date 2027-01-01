@@ -258,6 +258,7 @@ mrninjam::ui::mixer::SessionUiState BuildSessionUiState(
         .audition_record = row.audition_record,
         .output_pair_index = row.output_pair_index,
         .channel_mode = row.channel_mode,
+        .session_waiting = row.session_waiting,
         .activity_left = static_cast<float>(row.activity_left),
         .activity_right = static_cast<float>(row.activity_right),
         .monitor_activity_left =
