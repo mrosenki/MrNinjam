@@ -25,6 +25,31 @@ DAW and rescan. Linux builds may require the system Ogg and Vorbis runtime
 libraries. This test package has no installer and has not been production
 signed or notarized. Host or OS security checks may reject the plug-in.
 
+## 0.4.19 recording checklist
+
+Run these checks on copies of your projects. Note the OS, DAW versions,
+plugin formats, block size, sample rate and which DAW was receiving.
+
+1. **Loop and reconnect.** Send two Session tracks over a four-bar loop
+   at 48 kHz and 512 frames. Check both **SESSION** labels. Stop the
+   receiver transport and look for **Play DAW**. Let the sender complete
+   a pass, then play five loops on the receiver and listen at each wrap.
+   Repeat after reconnect. Report gaps after the clips have arrived
+   separately from missing audio on the first pass.
+2. **Record while sending.** Enable RAW and WAV stems. Start and stop
+   MrNinjam recording partway through a Session clip while both transports
+   keep playing. Start a second take immediately. Continue sending. Verify
+   the first folder stops changing and that neither take contains earlier
+   or later marker tones. Check partial Session timing by importing the
+   sender's .ninjam folder with REAPER's Session option.
+3. **Monitor changes.** Send Voice Chat and Normal together at a low level.
+   Toggle Voice monitor solo and mute several times. Listen for clicks
+   and verify the recorded mix retains the other channel.
+
+Keep the original folders if a take is marked incomplete. Read the
+[boundary rules](RECORDING_RELIABILITY.md#0419-recording-boundaries)
+before interpreting the result. The following regression checks still apply.
+
 ## 0.4.18 recording checklist
 
 Use disposable projects and synthetic signals. Check the version in both
@@ -47,7 +72,7 @@ Test on Windows, Linux or macOS in each format your DAW supports. Use a
 fresh instance first. Work on a copy of older projects because the switch
 from a single multichannel bus to stereo pairs may require repatching.
 
-- [ ] Confirm the header shows 0.4.18. Open **DAW I/O** and compare the
+- [ ] Confirm the header shows 0.4.19. Open **DAW I/O** and compare the
   eight input and output pairs with the buses enabled in the DAW. The DAW
   controls activation. An active bus can still be unpatched. If any pair
   is unreported, the header shows 16 for that direction.

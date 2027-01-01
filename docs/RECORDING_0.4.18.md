@@ -1,6 +1,6 @@
 # 0.4.18 recording lifecycle and Stop integrity
 
-Local implementation under review. Baseline 0.4.17.
+Historical test notes against 0.4.17. See the [0.4.19 follow-up](RECORDING_RELIABILITY.md#0419-recording-boundaries).
 Apply the [storage and consent contract](RECORDING_RELIABILITY.md#storage-and-consent).
 No new controls, storage display, arrangement features, protocol changes or
 playback algorithm changes.

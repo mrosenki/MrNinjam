@@ -54,6 +54,31 @@ will expose these distinctions without requiring users to understand codecs.
   Exercise disk full, unavailable volumes, crashes and interrupted cleanup.
   A disconnected drive is not evidence of deletion.
 
+## 0.4.19 recording boundaries
+
+| Scenario | What to expect |
+| --- | --- |
+| Local Session send already playing when Record starts | The archive starts at the first admitted PCM block. The local Session log uses the adjusted project position and recorded duration. |
+| Stop during a local transmission | The recording worker finishes the admitted samples. Transmission continues on the original encoder. Complete clips use the original encoded bytes. |
+| Local Normal or Voice send already mid-clip at Record | The worker saves the admitted tail separately. The interval log lacks a start offset, so the tail stays unindexed and the take is marked incomplete. |
+| Incoming transfer already in progress at Record | Earlier playback data stays in the cache. If more bytes arrive, the archive reports an incomplete take. The remaining encoded bytes alone cannot reconstruct a standalone clip. |
+| Stop before incoming Session transfer or placement finishes | Preserve the available file for recovery. Omit the unresolved Session entry and report incomplete. Later placement cannot amend a closed take. |
+| Incoming clip uses a local file ID | Create the incoming OGG exclusively under a fresh archive ID and log that ID. Keep the network and playback IDs unchanged. |
+
+For aligned local clips, a second encoder on the worker follows the same
+samples while archiving. It supplies a final tail on Stop only if previously
+written bytes match. A mismatch leaves the source incomplete. This costs
+extra encoding work during recording. Test CPU headroom with multiple
+sends. No encoding, file operations or allocation were added to the audio
+callback.
+
+The local regression suite checks decoded marker content, streamed stereo
+duration, metadata arrival order, echoed clip IDs and late loop positions.
+Native partial import, cross-host load and real transport behaviour still
+need [host testing](TEST_BUILD.md#0419-recording-checklist). These checks do
+not establish full media validity, concurrent instance isolation or safe
+recovery in every failure case.
+
 ## 0.4.18 implementation boundary
 
 Stop retires the current archive before WAV export. A partial transfer,

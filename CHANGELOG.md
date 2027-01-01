@@ -6,7 +6,20 @@ behaviour while patch versions contain compatible fixes and refinements. Host
 identity, parameter identity, and saved-state compatibility are maintained
 independently of the package version.
 
-## Unreleased
+## 0.4.19 - Recording boundaries and Session playback
+
+- Starting Record during a local Session transmission saves the newly
+  recorded part at its project position. Stop can finish the local RAW
+  file while the sender continues playing.
+- Match incoming Session placement to the completed file, sender, channel
+  and take. Protect local files when the server echoes their clip IDs.
+  See [limitations for partial clips](docs/RECORDING_RELIABILITY.md#0419-recording-boundaries).
+- Correct a missing audio block when a DAW reports a late loop wrap.
+  Recheck empty timeline regions as new clips arrive.
+- Label Session sends and returns. Show **Play DAW** while the receiving
+  transport is stopped.
+- Smooth remote monitor mute and solo changes. Keep the recording mix
+  independent. Wait for decoded Voice audio before indexing a Voice clip.
 
 - Keep separate remote WAV stems after reconnecting during a recording.
   The first segment keeps its existing names. Later segments use

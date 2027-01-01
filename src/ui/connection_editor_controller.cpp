@@ -266,6 +266,7 @@ std::vector<RemoteMixerRowViewState> BuildRemoteMixerRows(
           .audition_record = channel.audition_record,
           .output_pair_index = channel.output_pair_index,
           .channel_mode = channel.channel_mode,
+          .session_waiting = channel.session_waiting,
           .activity_level = std::max(activity_left, activity_right),
           .activity_left = activity_left,
           .activity_right = activity_right,

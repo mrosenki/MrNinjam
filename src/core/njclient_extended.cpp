@@ -1693,6 +1693,7 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
     int count = static_cast<int>(std::min<std::int64_t>(
         kPacketFrames, render_end - cursor));
     const double render_position = static_cast<double>(cursor) / sample_rate;
+    bool upcoming_clip = false;
     std::vector<Descriptor> descriptors;
     descriptors.reserve(static_cast<std::size_t>(
         std::max(0, state.session_count.load(std::memory_order_acquire))));
@@ -1732,7 +1733,11 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
           if (descriptor.remaining < static_cast<double>(count) / sample_rate)
             count = std::clamp(static_cast<int>(std::llround(
                 descriptor.remaining * sample_rate)), 1, count);
-          if (!found) continue;
+          if (!found) {
+            if (descriptor.remaining * sample_rate < render_end - cursor)
+              upcoming_clip = true;
+            continue;
+          }
           descriptor.user = user_index;
           descriptor.channel = channel_index;
           descriptor.output = channel.out_chan_index + m_remote_chanoffs;
@@ -1744,6 +1749,9 @@ void MrNinjamNJClient::RenderSessionRemote(std::int64_t start_frame) {
       }
       m_users_cs.Leave();
     }
+    // Do not commit speculative trailing silence. A newly arrived placement
+    // can then fill the next callback. Still render across known short gaps.
+    if (descriptors.empty() && !upcoming_clip) break;
     std::lock_guard<std::mutex> path_lock(state.path_mutex);
     if (state.connection_generation.load(std::memory_order_acquire) != connection) return;
     const auto& work_directory = state.cache.Directory();

@@ -468,6 +468,19 @@ static bool CheckLoopTransport() {
     const auto next = step(0.010666666552);
     if (wrap.position_seconds != 0 || !wrap.seeked || next.seeked) return false;
   }
+  // When a callback straddles the wrap, the bridge already rendered the
+  // first 424 frames. Some hosts report the next position on the old pass.
+  for (int offset : {1, 127, 424, 511}) {
+    for (double start : {0., 2.}) {
+      const double over = offset / 48000.;
+      step(8. + over - block, start);
+      const auto resumed = step(8. + over, start);
+      if (std::abs(resumed.position_seconds - start - over) * 48000. > 0.5 ||
+          resumed.seeked || step(start + over + block, start).seeked) return false;
+      step(8. + over - block, start);
+      if (step(8. + over + 0.1, start).position_seconds < 8.) return false;
+    }
+  }
   step(8. - block, 2.);
   if (step(8., 2.).position_seconds != 2.) return false;
   step(3.);
@@ -935,17 +948,37 @@ int main(int argc, char** argv) {
   constexpr int parked = 2048;
   constexpr int loop = 4608;
   constexpr std::array<int, 4> sizes{512, 128, 257, 64};
+  mrninjam::format::clap::SessionTransport playback_clock;
   for (int frame = -parked; frame < loop * 4;) {
     const int offset = frame < 0 ? 0 : frame % loop;
     int count = frame < 0 ? 512 : std::min(loop - offset, sizes[static_cast<std::size_t>(frame / loop)]);
     if (frame == loop - 512) count = 511;
     if (frame == loop - 1) count = 512;
     if (frame == loop * 2 - 129) count = 257;
+    // Report the unwrapped continuation immediately after both split blocks.
+    const bool late = frame == loop + 511 || frame == loop * 2 + 128;
+    mrninjam::core::HostTransportState host{frame >= 0, false,
+        (offset + (late ? loop : 0)) / 48000.0, 0.0, loop / 48000.0};
+    playback_clock.Advance(host, count / 48000.0, 48000.0);
 
     if (!secondary_bridge.ProcessAudio(silent_inputs, 6, secondary_left.data(),
           secondary_right.data(), static_cast<std::size_t>(count), 1.0F, false,
-          {frame >= 0, frame >= 0 && offset == 0, offset / 48000.0, 0.0, loop / 48000.0})) return 5;
+          host)) return 5;
     tick_both();
+    if (frame == -parked || frame == 0) {
+      bool saw_session = false;
+      for (const auto& user : secondary_bridge.GetSessionOverview().remote_users) {
+        for (const auto& channel : user.channels) {
+          const bool session = channel.channel_mode == NinjamBridge::kChannelModeSession;
+          saw_session |= session;
+          if (channel.session_waiting != (session && frame < 0)) {
+            std::cerr << "Session playback prompt disagrees with host transport\n";
+            return 5;
+          }
+        }
+      }
+      if (!saw_session) return 5;
+    }
     std::this_thread::sleep_for(std::chrono::microseconds(count * 22));
     frame += count;
   }
@@ -1209,7 +1242,9 @@ int main(int argc, char** argv) {
   }
   report_phase("reconnected");
   bridge.SetRealtimeWorkerPausedForTesting(false);
-  for (int block = 0; block < 300; ++block) {
+  // Let a full two-second Voice transfer reach the receiver. Stopping at
+  // 0.8 s could leave only identification headers for the recovery test.
+  for (int block = 0; block < 1000; ++block) {
     reconnect_server.SetCurrentAudioBlock(block);
     g_allocation_count = 0U;
     g_c_allocation_count = 0U;

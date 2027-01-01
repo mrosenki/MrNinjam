@@ -85,9 +85,12 @@ official binary release.
 
 ## Current preview and proposed milestones
 
-**0.4.18 is under local review.** Stabilise the existing public feature set before
+**0.4.19 is a test preview.** Stabilise the existing public feature set before
 expanding it. Follow the [recording and storage contract](RECORDING_RELIABILITY.md#storage-and-consent)
-and the [0.4.18 test plan](RECORDING_0.4.18.md). Host validation is pending. Later targets remain planned.
+and the [recording checklist](TEST_BUILD.md#0419-recording-checklist).
+Native partial import and host validation remain open. The 0.4.19
+archive writer protects against a server echo reusing a local file ID.
+Full concurrent instance isolation remains scheduled for 0.4.20.
 
 | Proposed build | Required outcome |
 | --- | --- |

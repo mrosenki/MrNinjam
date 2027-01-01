@@ -2126,6 +2126,8 @@ SessionOverview NinjamBridge::GetSessionOverview() const {
                                       ? kChannelModeVoiceChat
                                       : ((channel_flags & 4) != 0 ? kChannelModeSession
                                                                  : kChannelModeNormal);
+      channel_info.session_waiting = channel_info.channel_mode == kChannelModeSession &&
+          !host_playing_.load(std::memory_order_relaxed);
       const int decoder_channel_count =
           client_->GetUserChannelCount(user_index, channel_id);
       channel_info.channel_count = decoder_channel_count;
@@ -2483,11 +2485,10 @@ void NinjamBridge::MixRemoteChannelAudio(
   const float record_pan = static_cast<float>(
       std::clamp(slot.record_pan.load(std::memory_order_relaxed), -1.0, 1.0));
   const float monitor_level =
-      monitor_audible
-          ? static_cast<float>(ClampRemoteChannelLevel(
-                slot.monitor_level.load(std::memory_order_relaxed))) *
-                participant_level * receive_master
-          : 0.0f;
+      static_cast<float>(ClampRemoteChannelLevel(
+          slot.monitor_level.load(std::memory_order_relaxed))) * participant_level * receive_master;
+  // Smooth monitor gating with the per-lane live gain. Leave RECORD and AUD independent.
+  const float monitor_target = monitor_audible ? target_gain : 0.0f;
   const float monitor_pan = static_cast<float>(
       std::clamp(slot.monitor_pan.load(std::memory_order_relaxed), -1.0, 1.0));
   const float output_level = bus_audible ? (audition ? record_level : monitor_level) : 0.0f;
@@ -2500,7 +2501,7 @@ void NinjamBridge::MixRemoteChannelAudio(
   float record_peak_right = 0.0f;
   float monitor_peak_left = 0.0f;
   float monitor_peak_right = 0.0f;
-  float live_gain = live_send_gain && *live_send_gain >= 0.0f ? *live_send_gain : target_gain;
+  float live_gain = live_send_gain && *live_send_gain >= 0.0f ? *live_send_gain : monitor_target;
   PlaybackStem* playback = nullptr;
 #if MRNINJAM_HAS_NJCLIENT_RUNTIME
   if (capturing_playback_block_ && client_->CurrentSessionUserId() != 0) {
@@ -2522,7 +2523,7 @@ void NinjamBridge::MixRemoteChannelAudio(
     const float record_right =
         source_right * record_level *
         (record_pan < 0.0f ? 1.0f + record_pan : 1.0f) * (1.0 + std::min(0.0, group.pan));
-    live_gain += std::clamp(target_gain - live_gain, -live_step, live_step);
+    live_gain += std::clamp(monitor_target - live_gain, -live_step, live_step);
     const float monitor_left =
         source_left * (monitor_level * live_gain) *
         (monitor_pan > 0.0f ? 1.0f - monitor_pan : 1.0f) * (1.0 - std::max(0.0, group.monitor_pan));
@@ -4046,6 +4047,7 @@ bool NinjamBridge::ProcessAudio(const float* const* input_channels,
         ? click_route * 2 + 1 < active_output_channel_count
         : click_route - kMonoOutputRouteBase < active_output_channel_count;
     client_->SetMetronomeChannel(EncodeOutputRoute(route_available ? click_route : 0));
+    host_playing_.store(transport.playing, std::memory_order_relaxed);
     current_remote_mix_frame_count_ = frame_count;
     current_remote_mix_output_channel_count_ = active_output_channel_count;
     std::array<float*, kMaxSupportedAudioChannels> runtime_out{};
@@ -4428,6 +4430,17 @@ bool NinjamBridge::ProtocolSelfTest() const {
             probe.session_capture_left_buffer_.end(), 0.0f);
   std::fill(probe.routed_output_buffers_[0].begin(),
             probe.routed_output_buffers_[0].end(), 0.0f);
+  for (bool solo_other : {false, true}) {
+    probe.SetRemoteUserSolo(1, solo_other);
+    probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
+                                static_cast<int>(kFrames), 1.0f, &live_gain);
+    for (std::size_t i = 0; i < kFrames; ++i) {
+      const float gain = solo_other ? (3 - i) * 0.25f : (i + 1) * 0.25f;
+      if (!close(probe.routed_output_buffers_[0][i], left[i] * 0.125f * gain) ||
+          !close(probe.session_capture_left_buffer_[i], left[i] * 0.5f)) return false;
+      probe.routed_output_buffers_[0][i] = probe.session_capture_left_buffer_[i] = 0.0f;
+    }
+  }
   probe.SetRemoteUserSolo(1, true);
   probe.MixRemoteChannelAudio(0, 0, left.data(), right.data(), 2, 0,
                               static_cast<int>(kFrames));

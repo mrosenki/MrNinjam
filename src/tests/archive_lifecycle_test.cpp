@@ -76,13 +76,7 @@ struct Probe : NJClient {
     if (end) queue.AddBlock(0, 0, nullptr, 0);
   }
 
-  void Local(const fs::path& root) {
-    const auto take = root / "first";
-    Begin(take);
-    Queue(0, true, true);
-    Check(Stop() && Stop(), "queued complete clip or repeated Stop failed");
-    const auto saved = Snapshot(take);
-    Check(saved.size() == 3, "expected log, optional WAV and OGG");
+  void CheckMarker(const fs::path& take, const Files& saved, bool indexed) {
     for (const auto& [path, data] : saved) {
       if (path.extension() == ".wav") Check(data.first.size() == 44+3*12000, "WAV length");
       else if (path.extension() != ".log") {
@@ -101,10 +95,20 @@ struct Probe : NJClient {
           outside += decoder->Get()[i] * std::sin(phase * 2);
         }
         Check(inside > 1200 && std::abs(outside) < 15, "wrong recorded marker");
-        Check(saved.at(take / "clipsort.log").first.find(path.stem().string()) !=
-              std::string::npos, "missing GUID");
+        Check((saved.at(take / "clipsort.log").first.find(path.stem().string()) !=
+              std::string::npos) == indexed, "wrong archive placement");
       }
     }
+  }
+
+  void Local(const fs::path& root) {
+    const auto take = root / "first";
+    Begin(take);
+    Queue(0, true, true);
+    Check(Stop() && Stop(), "queued complete clip or repeated Stop failed");
+    const auto saved = Snapshot(take);
+    Check(saved.size() == 3, "expected log, optional WAV and OGG");
+    CheckMarker(take, saved, true);
     for (int i = 1; i <= 40; ++i) {
       Queue(i, true, true);
       RunEncoder(nullptr);
@@ -115,15 +119,66 @@ struct Probe : NJClient {
     Begin(partial);
     Queue(43, true, false);
     RunEncoder(nullptr);
-    Check(!Stop(), "unfinished encoder reported success");
+    Check(Stop(), "independent Stop failed");
     const auto frozen = Snapshot(partial);
     Check(frozen.size() == 3, "old queued audio entered new take");
+    CheckMarker(partial, frozen, true);
+    // Keep sending an excluded 880 Hz marker in the same network stream.
+    Queue(43, false, false);
     Begin(root / "next");
     Queue(43, false, true);
+    Check(Stop() == (mode == 4), "joined interval must not be shifted to frame zero");
+    const auto restarted = Snapshot(root / "next");
+    Check(restarted.size() == 3, "missing joined tail");
+    CheckMarker(root / "next", restarted, mode == 4);
+    if (mode == 4)
+      Check(restarted.at(root / "next" / "clipsort.log").first.find(
+          "43.5000000000 0.2500000000") != std::string::npos, "wrong source offset");
+    Begin(root / "following");
     Queue(44, true, true);
-    Check(Stop(), "new take failed");
-    Check(Snapshot(root / "next").size() == 3, "clip tail leaked across restart");
+    Check(Stop(), "subsequent full take failed");
+    CheckMarker(root / "following", Snapshot(root / "following"), true);
     Check(frozen == Snapshot(partial) && saved == Snapshot(take), "old take mutated");
+  }
+
+  void StereoStop(const fs::path& root) {
+    Begin(root);
+    config_savelocalaudio = 1;
+    auto* lane = m_locchannels.Get(0);
+    lane->src_channel = 1024;
+    auto& queue = lane->m_bq;
+    if (mode == 4) queue.AddBlock(0, 6.0, nullptr, -1);
+    float left[512], right[512];
+    unsigned seed = 77;
+    for (int block = 0; block < 160; ++block) {
+      for (int i = 0; i < 512; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        left[i] = static_cast<float>(seed >> 16) / 131072.0f - 0.25f;
+        right[i] = -left[i];
+      }
+      queue.AddBlock(2, 0, left, 512, right, archiveAdmission.load());
+      RunEncoder(nullptr);
+    }
+    Check(Snapshot(root).size() == 2 && lane->m_enc_header_needsend == nullptr,
+          "fixture never streamed before Stop");
+    Check(Stop(), "could not finish a streamed prefix");
+    const auto frozen = Snapshot(root);
+    for (const auto& [path, data] : frozen) {
+      if (path.extension() == ".log") continue;
+      const auto& ogg = data.first;
+      const auto last = ogg.rfind("OggS");
+      Check(last != std::string::npos && (ogg.at(last + 5) & 4), "missing EOS");
+      std::unique_ptr<I_NJDecoder> decoder(CreateNJDecoder());
+      const int n = static_cast<int>(ogg.size());
+      std::memcpy(decoder->DecodeGetSrcBuffer(n), ogg.data(), n);
+      decoder->DecodeWrote(n);
+      Check(decoder->GetNumChannels() == 2 && decoder->Available() == 160 * 512 * 2,
+            "streamed stereo duration");
+    }
+    queue.AddBlock(2, 0, left, 512, right, 0);
+    queue.AddBlock(0, 0, nullptr, 0);
+    RunEncoder(nullptr);
+    Check(Snapshot(root) == frozen, "network end mutated archived prefix");
   }
 
   void Retire(const fs::path& root, int transition) {
@@ -136,7 +191,8 @@ struct Probe : NJClient {
     if (transition == 2) Disconnect();
     FlushLogFile();
     const auto files = Snapshot(root);
-    Check(!Stop() && files.size() == 3, "retired partial clip reported success");
+    Check(Stop() && files.size() == 3, "retired clip did not finish");
+    CheckMarker(root, files, true);
     Check(Snapshot(root) == files, "retired writer still active");
   }
 
@@ -172,7 +228,7 @@ struct Probe : NJClient {
     Begin(root / "restarted");
     download->Write("later", 5);
     download->Close();
-    Check(Stop(), "restarted capture failed");
+    Check(!Stop(), "unrepresentable incoming tail reported success");
     Check(frozen == Snapshot(root / "received"), "old download changed closed archive");
     Check(Snapshot(root / "restarted").size() == 1, "late download migrated");
     if (mode == 4)
@@ -191,6 +247,69 @@ struct Probe : NJClient {
     SessionClipUser = nullptr;
     OpenSessionClip = nullptr;
   }
+  void Echo(const fs::path& root) {
+    Begin(root);
+    Queue(0, true, false);
+    RunEncoder(nullptr);
+    auto* local = m_locchannels.Get(0);
+    RemoteDownload echo;
+    std::memcpy(echo.guid, local->m_curwritefile.guid, 16);
+    char wire[64];
+    guidtostr(echo.guid, wire);
+    echo.Open(this, NJ_ENCODER_FMT_TYPE, true, true, "peer", 1);
+    const auto incoming = pendingRemoteLogs.at(wire).archiveId;
+    Check(incoming != wire, "echo reused local destination");
+    for (const auto& [path, data] : Snapshot(root.parent_path() / "first"))
+      if (path.extension() != ".wav" && path.extension() != ".log")
+        echo.Write(data.first.data(), static_cast<int>(data.first.size()));
+    echo.CloseArchive(true);
+    ArchiveSessionDescriptor(wire, "peer", 1, "track", 9, 0.25);
+    Check(Stop(), "echo failed");
+    const auto saved = Snapshot(root);
+    Check(saved.size() == 4, "missing echo or local file");
+    CheckMarker(root, saved, true);
+    const auto log = saved.at(root / "clipsort.log").first;
+    Check(log.find("sessionlog " + incoming) != std::string::npos &&
+          log.find(std::string("localsessionlog ") + wire) != std::string::npos,
+          "misplaced echo or local file");
+  }
+
+  void Placement(const fs::path& root, bool descriptor_first, bool interrupt) {
+    Begin(root);
+    auto* download = new RemoteDownload;
+    m_downloads.Add(download);
+    download->guid[0] = 9;
+    char id[64];
+    guidtostr(download->guid, id);
+    download->Open(this, NJ_ENCODER_FMT_TYPE, true, true, "peer", 1);
+    auto place = [&] { ArchiveSessionDescriptor(id, "peer", 1, "track", 4, 0.25); };
+    ArchiveSessionDescriptor(id, "wrong", 1, "track", 2, 1);
+    ArchiveSessionDescriptor(id, "peer", 2, "track", 2, 1);
+    if (descriptor_first) place();
+    const auto original = Snapshot(root.parent_path() / "first");
+    for (const auto& [path, data] : original)
+      if (path.extension() != ".wav" && path.extension() != ".log")
+        download->Write(data.first.data(), static_cast<int>(data.first.size()));
+    FlushLogFile();
+    Check(Snapshot(root).at(root / "clipsort.log").first.empty(), "premature log");
+    // Also cover a complete source whose descriptor only arrives next take.
+    if (!interrupt || !descriptor_first) download->CloseArchive(true);
+    if (!interrupt) {
+      if (!descriptor_first) place();
+      place();
+    }
+    Check(Stop() == !interrupt, "incorrect descriptor status");
+    const auto saved = Snapshot(root);
+    const auto log = saved.at(root / "clipsort.log").first;
+    Check(interrupt ? log.find(id) == std::string::npos :
+          (log.find("4.0000000000 0.2500000000") != std::string::npos &&
+           log.find(id) == log.rfind(id)), "wrong placement or duplicate");
+    Begin(root.string() + "-restart");
+    place();
+    Check(Stop() && saved == Snapshot(root), "late metadata changed a retired take");
+    Check(Snapshot(root.string() + "-restart").begin()->second.first.find(id) ==
+          std::string::npos, "late descriptor crossed takes");
+  }
   int mode;
 };
 }  // namespace
@@ -204,7 +323,15 @@ int main() {
       const auto dir = root / std::to_string(mode);
       fs::create_directory(dir);
       Probe(mode).Local(dir);
+      Probe(mode).StereoStop(dir / "stereo");
       Probe(mode).Incoming(dir);
+      if (mode == 4) {
+        Probe(mode).Echo(dir / "echo");
+        Probe(mode).Placement(dir / "early", true, false);
+        Probe(mode).Placement(dir / "late", false, false);
+        Probe(mode).Placement(dir / "interrupted", true, true);
+        Probe(mode).Placement(dir / "missing", false, true);
+      }
       for (int transition = 0; transition < 3; ++transition)
         Probe(mode).Retire(dir / ("retire" + std::to_string(transition)), transition);
       Probe(mode).Failure(dir / "failed");
